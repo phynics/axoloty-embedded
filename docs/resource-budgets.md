@@ -60,6 +60,35 @@ A numerical threshold does not transfer to another platform, Core revision, or
 toolchain. Relocking Core or changing the SDK means measuring again and
 resetting the budgets with new evidence.
 
+## Application state limit
+
+`capacities.applicationStateBytes` in `app.json` limits the stride of the
+application's `State`. The build fails when the state is over the limit:
+
+```text
+error: application state limit: the State of application 'sensor-node' is 8032 B (stride), 864 B over its applicationStateBytes limit of 7168 B in app.json. [...]
+```
+
+The size budgets above cannot find this error. The entry compares two constants,
+so for an over-limit state the compiler keeps only `return -102` and removes the
+application. The image becomes smaller and passes every size budget.
+
+`Tools/EmbeddedApplicationMacros/application_state_limit.py` makes the check on
+the linked ELF. `static-storage-build-gate.sh` runs it for every image that has a
+Swift application, before any artifact is published. Only the C-only
+qualification image, which does not start the application, is exempt. The check
+needs no declaration in the profile and has no switch.
+
+The check compares the stride, as the entry does. `nm -S` shows the size of the
+state symbol, which can be smaller: the stride rounds the size up to the
+alignment, and the ELF does not record the alignment. The
+`@EmbeddedApplication` macro therefore also emits the stride as a 4-byte
+read-only constant, `__axoloty_state_stride`, and the check reads its value.
+
+The build also fails when the image does not have exactly one state symbol and
+exactly one stride constant. An empty `State` has no storage and no symbol, so
+an application needs at least one stored byte in its `State` to build an image.
+
 ## What is not covered
 
 - **The network-configured variant of a smoke profile.** The smoke build
@@ -180,7 +209,7 @@ measurements of the production application. The sensor-node columns repeat the
 `profile.json` budgets next to the measurement they came from.
 
 Application state: the `State` of the application is 6,661 B (from `nm` on the
-ELF, both profiles), so `applicationStateBytes` is 7,168 (7 KiB).
+ELF, both profiles) with a stride of 6,664 B, so `applicationStateBytes` is 7,168 (7 KiB).
 
 ### Stack: the 16 KB target was evaluated and is not met
 
@@ -273,7 +302,7 @@ declares 128 and 512 in `Applications/sensor-node/app.json`.
   (`axoloty_mqtt_oversized_frame_count`) and logged at WARN. The session and the
   frames behind it are unaffected. For Zenoh, a frame beyond the composed bounds
   is dropped in the sample guard before it is queued and counted
-  (`framesOversized`); the facade reports it once, the carrier counts it and keeps
+  (`framesOversized`); the facade reports each one once, the carrier counts it and keeps
   polling, and the session, the subscriptions and the frames behind it are
   unaffected. A peer that sends oversized frames cannot force a reconnect.
 - The metrics line carries `readingLastUs`, `readingMaxUs`, `frameLastUs` and

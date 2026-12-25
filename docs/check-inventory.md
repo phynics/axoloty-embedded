@@ -192,7 +192,7 @@ stays in Axoloty.
 |---|---|---|---|---|---|
 | `zenoh-host-seam` | New in this repository (`Transports/zenoh-pico/main/ZenohCarrier.swift` + `Tests/embedded/zenoh-host-test.swift`) | The bounded adapter enforces operation order, handle lifetime, and the 256/2048 bounds over Core's session API; the bounded queue and counters behave as the facade contract states | **Landed** (tier `build`). Compiles the Core session module, checks queue conformance against the real `zenoh_pico_queue.c`, and checks unsupported will, router polling, timeout, and error outcomes; needs the prepared Core and skips without it | `Tests/embedded/run-zenoh-host-test.sh` | certain |
 | zenoh-pico compile and C-only pub/sub | Axoloty #797, embedded half | The pinned `zenoh-pico 1.10.0` compiles for `esp32c6` and a C-only round trip runs | MOVE TO AXOLOTY-EMBEDDED | Proposed **ZP-1**; tiers `build` + `device` | certain on disposition |
-| zenoh-pico backend conformance | Axoloty #805, embedded half | The pico backend satisfies the same facade suite as `zenoh-c`, with divergence documented | MOVE TO AXOLOTY-EMBEDDED | Proposed **ZP-2**; tiers `build` + `device` | certain |
+| zenoh-pico backend conformance | Axoloty #805, embedded half | The pico backend satisfies the same facade suite as `zenoh-c`, with divergence documented | **Landed** (tier `build`, host only) | `Tests/embedded/run-zenoh-contract-suite.sh`; the exceptions are in `Tests/zenoh-contract/known-failures.json` | certain |
 | pinned zenoh-pico ESP-IDF component | Axoloty #813 | A pinned `zenoh-pico` builds through `idf.py` with only the required features | MOVE TO AXOLOTY-EMBEDDED | `Platforms/esp32c6-idf/components/zenoh_pico/` (pin and unverified wrapper landed), completed by **ZP-3** | certain |
 | zenoh-pico backend of the facade | Axoloty #814 | The pico backend implements the `axoloty_zenoh_*` facade ABI | MOVE TO AXOLOTY-EMBEDDED | `Transports/zenoh-pico/main/zenoh_pico_facade.c` + `zenoh_pico_queue.c`, over the Core-owned header; image builds | certain on build; device behavior unexecuted |
 | Core session client composition | Axoloty #815 | open/subscribe/publish/poll/unsubscribe/close through Core's bounded session types | MOVE TO AXOLOTY-EMBEDDED | `axoloty_zenoh_core` component compiles Core sources in place; `Transports/zenoh-pico/main/ZenohCarrier.swift` adapts them | certain |
@@ -206,6 +206,14 @@ installation are in the firmware image. Neither profile has been run on a
 board in this task, so no device result is claimed. The exact proposed issue titles and bodies are in
 [proposed-issues.md](./proposed-issues.md). The pin and its source are in
 [zenoh-embedded.md](./zenoh-embedded.md).
+
+## 7. Application state limit (issue #159)
+
+New in this repository, not a file move.
+
+| Check | Where defined today | What it proves | Disposition | Where it lands | Confidence |
+|---|---|---|---|---|---|
+| application state limit | `Tools/EmbeddedApplicationMacros/application_state_limit.py`, run by `static-storage-build-gate.sh` | The stride of the application's `State` in the linked ELF is within `applicationStateBytes`; a missing state symbol or stride constant fails | **Landed** (tier `build`, in every profile image build). Its cases, with an exact limit and one byte over, run on synthetic ELF files in tier `repo` through `Tools/test-application-static-storage-capacity.py` | `Platforms/esp32c6-idf/tools/build.sh` | certain; CI builds no image, so CI runs only the synthetic cases |
 
 [axoloty#853]: https://github.com/phynics/axoloty/issues/853
 [axoloty#796]: https://github.com/phynics/axoloty/issues/796

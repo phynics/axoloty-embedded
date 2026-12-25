@@ -79,7 +79,7 @@ jobs:
       - name: Install host test dependencies
         run: |
           apt-get update -qq
-          apt-get install -y -qq build-essential clang cmake ca-certificates curl llvm
+          apt-get install -y -qq build-essential clang cmake ca-certificates curl llvm unzip pkg-config python3
           curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
           apt-get install -y -qq nodejs
 
@@ -122,6 +122,7 @@ jobs:
           --require build:manifest-generator
           --require build:zenoh-host-seam
           --require build:zenoh-report-contract
+          --require build:zenoh-contract-suite
           --require build:cmake-escape
           --require build:host-smoke
           --require build:macro-first-init

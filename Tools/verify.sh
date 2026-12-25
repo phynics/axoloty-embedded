@@ -265,6 +265,12 @@ if wanted build; then
     check_script zenoh-c-only-scenario \
         'a host C compiler or node is not available for the C-only carrier scenario check' \
         Tests/embedded/run-zenoh-c-only-check.sh
+    # The checks above use a fake facade. This runs Core's shared contract suite
+    # against the real zenoh-pico backend and a local router. It downloads the
+    # pinned zenohd and zenoh-c.
+    check_script zenoh-contract-suite \
+        'Swift, clang, cmake, node, unzip, pkg-config, or a prepared Core is not available for the Zenoh contract suite' \
+        Tests/embedded/run-zenoh-contract-suite.sh
     # The seam above trusts the preparation report. This proves it refuses a
     # report that breaks the contract, so the refusals are observed rather than
     # assumed; a seam that rejected every report would otherwise look identical.

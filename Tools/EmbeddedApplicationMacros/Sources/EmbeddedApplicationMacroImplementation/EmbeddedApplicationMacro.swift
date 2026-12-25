@@ -72,6 +72,13 @@ public struct EmbeddedApplicationMacro: PeerMacro, ExtensionMacro {
         return [
             DeclSyntax(stringLiteral:
                 "nonisolated(unsafe) private var __axoloty_application_state: \(appName).State = .init()"),
+            // The post-link check reads this constant. The state symbol gives
+            // only the size, and the entry below compares the stride.
+            // `truncatingIfNeeded` keeps it constant data with no lazy
+            // initializer; `@used` keeps it in the image.
+            DeclSyntax(stringLiteral:
+                "@used private let __axoloty_state_stride: UInt32 = "
+                    + "UInt32(truncatingIfNeeded: MemoryLayout<\(appName).State>.stride)"),
             DeclSyntax(stringLiteral: """
                 @_cdecl("axoloty_application_main")
                 func axoloty_application_main(

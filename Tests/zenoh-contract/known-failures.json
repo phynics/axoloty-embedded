@@ -1,0 +1,7 @@
+[
+  {
+    "test": "connectedRouterCount()",
+    "kind": "divergence",
+    "reason": "the suite expects 0 routers in a peer session; the harness opens a client session through a router, so it counts 1"
+  }
+]
