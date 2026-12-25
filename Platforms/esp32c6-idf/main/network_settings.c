@@ -15,6 +15,21 @@
 #include "axoloty_network_config.h"
 #endif
 
+#if !defined(AXOLOTY_NETWORK_SETTINGS_IN_FLASH)
+
+int axoloty_network_storage_init(void) {
+    esp_err_t error = nvs_flash_init();
+    if (error == ESP_ERR_NVS_NO_FREE_PAGES || error == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        if (nvs_flash_erase() != ESP_OK) return 0;
+        error = nvs_flash_init();
+    }
+    return error == ESP_OK;
+}
+
+int axoloty_network_settings_ready(void) { return 1; }
+
+#else
+
 static const char log_tag[] = "axoloty_network";
 
 int axoloty_network_storage_init(void) {
@@ -23,12 +38,6 @@ int axoloty_network_storage_init(void) {
     ESP_LOGE(log_tag, "NVS cannot be opened (error 0x%x); this firmware does not erase it", (unsigned)error);
     return 0;
 }
-
-#if !defined(AXOLOTY_NETWORK_SETTINGS_IN_FLASH)
-
-int axoloty_network_settings_ready(void) { return 1; }
-
-#else
 
 AxolotyNetworkSettings axoloty_network_settings;
 

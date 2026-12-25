@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 # Compile the real settings loader, with the configuration header the production
 # build stages, against an in-memory NVS and check what it refuses. Also check
-# that no firmware source erases NVS and that a private header is refused.
+# that this image never erases NVS, that an image with compiled settings still
+# erases and retries, and that a private header is refused.
 #
 # Exit status: 0 passed, 1 failed, 69 no C compiler.
 
@@ -25,10 +26,12 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# An NVS error must be reported, never repaired by deleting the settings.
-if grep -rnE '(nvs_flash_erase|nvs_erase|esp_partition_erase|esp_wifi_restore)[a-z_]*[[:space:]]*\(' \
+# An NVS error must not delete stored settings. Only network_settings.c may erase,
+# and only with compiled settings: the test of settings in flash defines no erase
+# function, so a call on that path does not link.
+if grep -rnE --exclude=network_settings.c '(nvs_flash_erase|nvs_erase|esp_partition_erase|esp_wifi_restore)[a-z_]*[[:space:]]*\(' \
     "$platform/main" "$repo_root/Transports" "$repo_root/Applications" "$repo_root/Interop"; then
-    echo "network settings test: firmware may not erase NVS; it holds the network settings" >&2
+    echo "network settings test: only network_settings.c may erase NVS" >&2
     exit 1
 fi
 
@@ -55,15 +58,8 @@ axoloty_stage_network_config_header "" "$tmp/project" flash
     "$script_dir/network-settings-test.c" -o "$tmp/network-settings-test"
 "$tmp/network-settings-test"
 
-# With compiled settings, as the smoke profiles have, the image is always ready.
-cat > "$tmp/compiled.c" <<'C'
-#include "network_settings.h"
-#include "nvs.h"
-#include <stdarg.h>
-void stub_log_error(const char *tag, const char *format, ...) { (void)tag; (void)format; }
-esp_err_t nvs_flash_init(void) { return ESP_ERR_NVS_NO_FREE_PAGES; }
-int main(void) { return axoloty_network_settings_ready() == 1 && axoloty_network_storage_init() == 0 ? 0 : 1; }
-C
+# With compiled settings, as the smoke profiles have, the image is always ready, and
+# a full partition or one with a newer format is erased once and opened again.
 "$compiler" -std=gnu11 -Wall -Wextra -Werror -I "$script_dir/fixtures/network-settings" -I "$platform/main" \
-    "$platform/main/network_settings.c" "$tmp/compiled.c" -o "$tmp/compiled"
+    "$platform/main/network_settings.c" "$script_dir/network-settings-compiled-test.c" -o "$tmp/compiled"
 "$tmp/compiled"

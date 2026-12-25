@@ -115,10 +115,10 @@ unsigned int axoloty_network_prepare(unsigned int overall_deadline_ms) {
     network_session_established = 0;
     if (!axoloty_transport_network_prepare()) return 0;
 
-    // A storage or settings failure is reported and ends the bring-up. Never erase
-    // NVS to recover from one: it may hold the settings of a provisioned node. The
-    // Wi-Fi driver has not started here, so the data it keeps in NVS stays too.
-    // An operator repairs the partition (docs/network-settings.md).
+    // An image that reads its settings from flash never erases NVS: a failure is
+    // reported and ends the bring-up. The Wi-Fi driver has not started here, so the
+    // data it keeps in NVS stays too. An operator repairs the partition
+    // (docs/network-settings.md). An image with compiled settings erases and retries.
     if (!axoloty_network_storage_init() || !axoloty_network_settings_ready()) return 0;
     if (esp_netif_init() != ESP_OK || esp_event_loop_create_default() != ESP_OK) return 0;
     network_event_loop_ready = 1;

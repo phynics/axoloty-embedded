@@ -82,10 +82,11 @@ stopped until a reset. The log names the key, never a value:
 | `not configured: the stored setting 'schema' is not a version this firmware reads` | settings for another firmware version | write the settings with the tool of this firmware's revision |
 | `NVS cannot be opened (error 0x...); this firmware does not erase it` | ESP-IDF cannot use the partition | write the settings, which replaces the partition |
 
-### The firmware never erases the settings
+### A sensor node never erases its settings
 
 ESP-IDF examples erase the partition when `nvs_flash_init` reports no free page or a
-newer format. This firmware does not, in any profile. It reports the error and does not
+newer format. The smoke profiles do the same: their settings are compiled in, so NVS holds
+none. An image that reads its settings from flash does not. It reports the error and does not
 start the Wi-Fi driver, so the driver's data stays in the partition too, and nothing
 reads or changes it. Writing the settings replaces both.
 

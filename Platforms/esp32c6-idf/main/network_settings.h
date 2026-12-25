@@ -24,8 +24,11 @@ typedef struct {
 // Zero until axoloty_network_settings_ready() returned 1.
 extern AxolotyNetworkSettings axoloty_network_settings;
 
-// Opens the NVS partition. On failure it logs the error and returns 0. It never
-// erases: only the operator may delete the settings.
+// Opens the NVS partition and returns 1, or 0 on failure. It may be called again:
+// ESP-IDF 5.4 returns at once when the partition is already open. An image that
+// reads its settings from flash logs the error and never erases: only the operator
+// may delete the settings. An image with compiled settings has none to lose, so it
+// erases a partition that is full or has a newer format, and opens it again.
 int axoloty_network_storage_init(void);
 
 // Returns 1 when the image can join a network. An image that reads its settings
