@@ -225,6 +225,11 @@ backend; each is visible in the code or in a returned result code.
   flag. The backend inserts it into the Zenoh configuration, and
   `Z_FEATURE_SCOUTING` and `Z_FEATURE_LINK_UDP_MULTICAST` are 0 in the pinned
   profile, so Zenoh ignores it. The backend does not pretend otherwise.
+- **A publication must ask zenoh-pico to wait for the send lock.** By default
+  `z_put` fails at once when another task holds the lock, for example while it
+  sends a keep-alive. `sensor-node` ends its session after a failed publication.
+  On a host, 494 of 7,500 publications failed that way in a tight loop, and none
+  with `Z_CONGESTION_CONTROL_BLOCK`, which the backend sets.
 - **A late callback is rejected by generation, not by Zenoh.** zenoh-pico
   exposes no "wait for callbacks" primitive. The backend deactivates the
   subscriber, undeclares it, and then waits with a bounded spin for the
