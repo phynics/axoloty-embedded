@@ -237,6 +237,7 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
     for (;;) {
         read = load_u32(&queue->read_index);
         if (write - read >= ZENOH_PICO_QUEUE_CAPACITY) {
+            // The report first: whoever sees the count then also finds the report.
             record_gap(queue, write);
             add_u32(&queue->dropped, 1u);
             return 0;
