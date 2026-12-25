@@ -12,6 +12,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 // What ESP-IDF writes for partitions.csv: each offset, and the file it gets.
 const artifactName = "axoloty-swift.bin";
@@ -64,7 +65,7 @@ export function stageFlashImage(buildDir, provenancePath, stageDir) {
 
 // A runner that Node reads from standard input imports this with "-" as argv[1].
 const invoked = process.argv[1];
-if (invoked && fs.existsSync(invoked) && fs.realpathSync(invoked) === import.meta.filename) {
+if (invoked && fs.existsSync(invoked) && fs.realpathSync(invoked) === fileURLToPath(import.meta.url)) {
   const [buildDir, provenancePath, stageDir] = process.argv.slice(2);
   if (!buildDir || !provenancePath || !stageDir) {
     console.error("usage: verify-flash-image.mjs BUILD_DIR BUILD_PROVENANCE EMPTY_STAGE_DIR");

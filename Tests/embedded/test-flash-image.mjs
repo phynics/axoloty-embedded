@@ -67,7 +67,7 @@ function writeBuild() {
 script(path.join(work, "bin/python3"), `#!/bin/sh
 printf '%s\\n' "$*" >>'${flashedCall}'
 ls -ld . | cut -c1-10 >'${flashedMode}'
-if [ -n "\${ON_FLASH:-}" ]; then "$ON_FLASH" || exit 1; fi
+if [ -n "\${ON_FLASH:-}" ]; then "$ON_FLASH" || exit $?; fi
 while read -r offset file; do
     if [ "$offset" = 0x10000 ]; then cp "$file" '${flashedImage}'; fi
 done <flash_args
@@ -100,7 +100,7 @@ until [ -e '${release}' ]; do
 done
 `);
 const failFlash = path.join(work, "fail.sh");
-script(failFlash, "#!/bin/sh\nexit 1\n");
+script(failFlash, "#!/bin/sh\nexit 7\n");
 process.env.PATH = `${path.join(work, "bin")}:${process.env.PATH}`;
 process.env.TMPDIR = temporary;
 
@@ -114,10 +114,10 @@ fs.writeFileSync(process.argv[3], JSON.stringify({ runId: "embedded-swift-smoke-
 `);
 const flashScriptEnvironment = Object.fromEntries(Object.entries(process.env)
   .filter(([name]) => !/^(AXOLOTY|EMBEDDED)_/.test(name)));
-const runFlashScript = (onFlash = "", device = "/dev/null") => spawnSync(path.join(harness, tools, "flash.sh"), [], {
+const runFlashScript = (onFlash = "", device = "/dev/null", workspace = { EMBEDDED_PROOF_ROOT: root }) => spawnSync(path.join(harness, tools, "flash.sh"), [], {
   encoding: "utf8",
   env: {
-    ...flashScriptEnvironment, ON_FLASH: onFlash, IDF_PATH: path.join(work, "idf"), EMBEDDED_PROOF_ROOT: root,
+    ...flashScriptEnvironment, ON_FLASH: onFlash, IDF_PATH: path.join(work, "idf"), ...workspace,
     AXOLOTY_DEVICE_PORT: device, AXOLOTY_CORPUS_MANIFEST: path.join(evidence, "preparation.json"),
   },
 });
@@ -174,7 +174,7 @@ try {
 
   writeBuild();
   process.env.ON_FLASH = failFlash;
-  assert.throws(() => flash(size));
+  assert.throws(() => flash(size), error => error.status === 7, "a runner does not get esptool's exit status");
   assert.deepEqual(fs.readdirSync(temporary), [], "a failed flash left the private copy behind");
   writeBuild();
   assert.equal(runFlashScript(failFlash).status, 1);
@@ -215,6 +215,34 @@ flashFirmware("esptool.py", "/dev/none", process.argv[2]);
       assert.equal(fs.existsSync(path.join(evidence, name)), false, `a refused flash kept ${name} of the previous one`);
     }
   }
+
+  // The shared default workspace can hold any profile's records. A run that names no
+  // profile, also through a directory whose name is not one, must not touch them. A
+  // named workspace is cleaned, whatever its path holds.
+  const old = ["flashed-provenance.json", "swift-smoke-result.json", "go-proof.json"];
+  const seed = workspace => {
+    fs.mkdirSync(path.join(workspace, "working-evidence"), { recursive: true });
+    for (const name of old) fs.writeFileSync(path.join(workspace, "working-evidence", name), "old");
+  };
+  const left = workspace => old.filter(name => fs.existsSync(path.join(workspace, "working-evidence", name)));
+  const scratch = path.join(work, "scratch");
+  const shared = path.join(scratch, "firmware");
+  for (const profile of ["", ".", "Profiles/esp32c6-mqtt/.", "/", "-"]) {
+    seed(shared);
+    const result = runFlashScript("", "/dev/null", { AXOLOTY_SCRATCH: scratch, AXOLOTY_PROFILE_DIR: profile });
+    assert.equal(result.status, 64, `profile "${profile}": the shared workspace was accepted`);
+    assert.match(result.stderr, /shared default proof workspace/);
+    assert.deepEqual(left(shared), old, `profile "${profile}": records in the shared workspace were removed`);
+  }
+  const noDevice = path.join(work, "no-such-device");
+  const spaced = path.join(work, "a work space");
+  seed(spaced);
+  assert.equal(runFlashScript("", noDevice, { EMBEDDED_PROOF_ROOT: spaced }).status, 1);
+  assert.deepEqual(left(spaced), [], "a workspace path with a space was not cleaned");
+  const ofProfile = path.join(scratch, "firmware-esp32c6-mqtt");
+  seed(ofProfile);
+  assert.equal(runFlashScript("", noDevice, { AXOLOTY_SCRATCH: scratch, AXOLOTY_PROFILE_DIR: "Profiles/esp32c6-mqtt" }).status, 1);
+  assert.deepEqual(left(ofProfile), [], "the workspace of a named profile was not cleaned");
 
   const setArgs = text => () => fs.writeFileSync(path.join(build, "flash_args"), text);
   const writeOther = () => fs.writeFileSync(path.join(build, "other.bin"), "another image");

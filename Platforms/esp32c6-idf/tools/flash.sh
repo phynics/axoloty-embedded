@@ -43,8 +43,11 @@ deadline=${EMBEDDED_DEADLINE:-240}
 # fall back to the legacy shared proof root, which can hold any profile's
 # image. Refuse that ambiguity before touching any board: profile wrappers
 # (qualify.sh) set AXOLOTY_PROFILE_DIR, and callers with their own workspace
-# (run-network-test.sh) set EMBEDDED_PROOF_ROOT explicitly. Either suffices.
-if [ -z "${AXOLOTY_PROFILE_DIR:-}" ] && [ -z "${EMBEDDED_PROOF_ROOT:-}" ]; then
+# (run-network-test.sh) set EMBEDDED_PROOF_ROOT explicitly. Either suffices. A
+# profile directory that names no profile, such as ".", resolves to the shared root
+# too, so compare the resolved root with the one an unset profile gives.
+shared_proof_root=$(AXOLOTY_PROFILE_DIR='' axoloty_default_proof_root "$scratch")
+if [ -z "${EMBEDDED_PROOF_ROOT:-}" ] && [ "$default_proof_root" = "$shared_proof_root" ]; then
     echo "error: refusing the shared default proof workspace with no profile selection; flash through Profiles/<name>/qualify.sh or set EMBEDDED_PROOF_ROOT explicitly" >&2
     exit 64
 fi
@@ -52,7 +55,7 @@ fi
 # Never allow a previous attempt's device or GO records to survive a retry. This
 # comes before every other refusal: a caller that records a refused flash must not
 # find the previous one's result or checksum. Above, no workspace was named.
-rm -f "$evidence_dir/device-manifest.json" "$evidence_dir/device-info-raw.txt" \
+rm -f -- "$evidence_dir/device-manifest.json" "$evidence_dir/device-info-raw.txt" \
     "$evidence_dir/flash.log" "$evidence_dir/swift-smoke-log.txt" \
     "$evidence_dir/swift-smoke-result.json" "$evidence_dir/go-proof.json" \
     "$evidence_dir/flashed-provenance.json"
