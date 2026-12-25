@@ -195,6 +195,13 @@ clang -std=gnu11 -O1 -g -Wall -Wextra -I "$stage/Sources/CAxolotyZenoh/include" 
 in_flight_status=0
 python3 "$harness/unsubscribe-in-flight.py" "$port" "$work/unsubscribe-in-flight" || in_flight_status=1
 
+# The suite opens peer sessions only, so it cannot tell what the backend refuses.
+clang -std=gnu11 -O1 -g -Wall -Wextra -I "$stage/Sources/CAxolotyZenoh/include" \
+    "$harness/refused-configurations.c" -L "$backend" -laxoloty_zenoh_pico -Wl,-rpath,"$backend" \
+    -o "$work/refused-configurations"
+refused_status=0
+"$work/refused-configurations" "$AXOLOTY_ZENOH_CONTRACT_ROUTER" || refused_status=1
+
 echo "Zenoh facade contract $contract, Core $core_sha"
 python3 "$script_dir/check-zenoh-contract-results.py" \
     "$work/results-swift-testing.xml" "$harness/known-failures.json" "$suite_status" || {
@@ -211,4 +218,4 @@ python3 "$script_dir/check-zenoh-contract-results.py" \
     echo "Zenoh contract suite: the full log is $work/suite.log" >&2
     exit 1
 }
-exit "$in_flight_status"
+[ "$in_flight_status" -eq 0 ] && [ "$refused_status" -eq 0 ]

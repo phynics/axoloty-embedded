@@ -212,6 +212,8 @@ The runner also checks one case that the suite reaches only by chance: a frame
 that the router sends while an unsubscribe is on its way.
 `Tests/zenoh-contract/unsubscribe-in-flight.py` delays the backend's messages to
 the router, so the case occurs every time.
+`Tests/zenoh-contract/refused-configurations.c` checks the configurations that the
+backend must refuse.
 
 `Tests/zenoh-contract/known-failures.json` lists the tests that fail, each with a
 reason. A `divergence` is a consequence of the router and stays. A `gap` is a
@@ -289,7 +291,13 @@ backend; each is visible in the code or in a returned result code.
 - **Multicast scouting is a no-op in this profile.** The contract carries the
   flag. The backend inserts it into the Zenoh configuration, and
   `Z_FEATURE_SCOUTING` and `Z_FEATURE_LINK_UDP_MULTICAST` are 0 in the pinned
-  profile, so Zenoh ignores it. The backend does not pretend otherwise.
+  profile, so Zenoh ignores it. The backend does not pretend otherwise. Gossip
+  scouting is a no-op too: zenoh-pico has no such option.
+- **One endpoint, no listener, no router.** zenoh-pico reads one locator for each
+  mode: a client connects to it and a peer listens on it. The backend returns
+  `AXOLOTY_ZENOH_INVALID_ARGUMENT` for further connect endpoints, for listen
+  endpoints and for router mode, as the contract requires. Clear the
+  configuration structure before use: a field that is not zero asks for more.
 - **A publication must ask zenoh-pico to wait for the send lock.** By default
   `z_put` fails at once when another task holds the lock, for example while it
   sends a keep-alive. `sensor-node` ends its session after a failed publication.

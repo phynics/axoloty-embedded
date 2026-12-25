@@ -228,6 +228,11 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
     if (config->mode != AXOLOTY_ZENOH_MODE_CLIENT && config->mode != AXOLOTY_ZENOH_MODE_PEER) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
+    // zenoh-pico reads one locator for each mode, so this backend supports one
+    // endpoint and no separate listener. The contract's answer is a refusal.
+    if (config->further_connect_endpoint_count > 0u || config->listen_endpoint_count > 0u) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
     if (!endpoint_is_valid(config)) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
 
     struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();

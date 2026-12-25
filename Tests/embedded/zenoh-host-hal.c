@@ -226,6 +226,9 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
     if (config->mode != AXOLOTY_ZENOH_MODE_CLIENT && config->mode != AXOLOTY_ZENOH_MODE_PEER) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
+    if (config->further_connect_endpoint_count > 0u || config->listen_endpoint_count > 0u) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
     if (config->connect_endpoint_length > AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES ||
         (config->connect_endpoint_length > 0u && !config->connect_endpoint)) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
