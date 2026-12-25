@@ -86,6 +86,18 @@ actual_sha=$(sha256sum "$stage/Sources/CAxolotyZenoh/include/axoloty_zenoh.h" | 
     echo "Zenoh contract suite: the facade header does not match the preparation report" >&2
     exit 1
 }
+# The suite reads the receive queue length from the header, where Core has its host
+# length. The staged copy gets the firmware's. A second #define does not work:
+# Swift keeps reading the first one.
+queue_frames=$(sed -n 's/^#define ZENOH_PICO_QUEUE_CAPACITY \([0-9]*\)$/\1/p' "$transport_main/zenoh_carrier_bounds.h")
+sed -i "s/^#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY .*/#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY $queue_frames/" \
+    "$stage/Sources/CAxolotyZenoh/include/axoloty_zenoh.h"
+[ -n "$queue_frames" ] &&
+    grep -qx "#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY $queue_frames" \
+        "$stage/Sources/CAxolotyZenoh/include/axoloty_zenoh.h" || {
+    echo "Zenoh contract suite: cannot set the firmware's receive queue length" >&2
+    exit 1
+}
 contract=$(node -p 'require(process.argv[1]).contractVersion' \
     "$stage/Sources/AxolotyZenohContract/Resources/axoloty-zenoh-facade-v2.json")
 

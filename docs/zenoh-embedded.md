@@ -207,8 +207,8 @@ CI. It is not a device result.
 - The test publisher uses the pinned zenoh-c, as hosts do. zenoh-c and zenoh-pico
   define the same names, so the backend is a shared library that exports the
   facade only.
-- The harness sets the receive queue length that the suite reads to the
-  firmware's four frames.
+- The runner sets the receive queue length in the staged header, which the suite
+  reads, to the firmware's four frames.
 
 **The suite runs through a router.** It opens peer sessions without an endpoint.
 zenoh-pico cannot do that (see [below](#why-peer-mode-and-scouting-are-off)), and
