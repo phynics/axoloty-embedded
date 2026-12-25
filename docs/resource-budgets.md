@@ -270,7 +270,7 @@ declares 128 and 512 in `Applications/sensor-node/app.json`.
   (`axoloty_mqtt_oversized_frame_count`) and logged at WARN. The session and the
   frames behind it are unaffected. For Zenoh, a frame beyond the composed bounds
   is dropped in the sample guard before it is queued and counted
-  (`framesOversized`); the facade reports it once, the carrier counts it and keeps
+  (`framesOversized`); the facade reports each one once, the carrier counts it and keeps
   polling, and the session, the subscriptions and the frames behind it are
   unaffected. A peer that sends oversized frames cannot force a reconnect.
 - The metrics line carries `readingLastUs`, `readingMaxUs`, `frameLastUs` and

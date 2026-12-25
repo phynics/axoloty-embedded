@@ -82,9 +82,9 @@ static bool endpoint_is_valid(const axoloty_zenoh_config_t *config) {
     if (!config->connect_endpoint) return false;
     for (uint32_t index = 0; index < config->connect_endpoint_length; ++index) {
         uint8_t byte = config->connect_endpoint[index];
-        // Printable ASCII, and neither a quote nor a backslash, which the
-        // JSON5 configuration value cannot carry unescaped.
-        if (byte < 0x20u || byte > 0x7Eu || byte == '"' || byte == '\\') return false;
+        // Printable ASCII without a space, and neither a quote nor a backslash,
+        // which the JSON5 configuration value cannot carry unescaped.
+        if (byte <= 0x20u || byte > 0x7Eu || byte == '"' || byte == '\\') return false;
     }
     return true;
 }
@@ -147,6 +147,12 @@ static void receive_sample(z_loaned_sample_t *sample, void *context) {
         !axoloty_zenoh_sample_is_valid(key, (int)key_length, payload, (int)payload_length)) {
         zenoh_pico_queue_note_oversized(queue);
     } else {
+        // The encoding is a hint and never decides admission. A label other than
+        // CBOR, or none, is counted before the frame can be polled.
+        const z_loaned_encoding_t *encoding = z_sample_encoding(sample);
+        if (!encoding || !z_encoding_equals(encoding, z_encoding_application_cbor())) {
+            zenoh_pico_queue_note_unsupported_encoding(queue);
+        }
         (void)zenoh_pico_queue_admit(queue, key, (uint32_t)key_length, payload, (uint32_t)payload_length);
     }
 
@@ -323,9 +329,10 @@ axoloty_zenoh_result_t axoloty_zenoh_state(const axoloty_zenoh_session_t *sessio
 
 axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_session_t *session,
                                                             uint32_t *out_count) {
-    int session_index = zenoh_pico_session_index(session);
-    if (session_index < 0 || !out_count) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    if (!out_count) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     *out_count = 0u;
+    int session_index = zenoh_pico_session_index(session);
+    if (session_index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (session->state != AXOLOTY_ZENOH_SESSION_OPEN) return AXOLOTY_ZENOH_NOT_OPEN;
     uint32_t count = 0u;
     z_owned_closure_zid_t closure;
@@ -363,6 +370,8 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     if (payload_length > AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES || (payload_length > 0u && !payload)) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
+    // zenoh-pico accepts a zero byte in a key expression. The contract does not.
+    if (memchr(key, 0, (size_t)key_length)) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
 
     // Both values are Zenoh-owned before Zenoh sees them, so the borrowed
     // caller buffers are never retained.
@@ -514,5 +523,16 @@ axoloty_zenoh_result_t axoloty_zenoh_oversized_frame_count(const axoloty_zenoh_s
     axoloty_zenoh_result_t resolved = zenoh_pico_subscription_resolve(session, subscription, &record);
     if (resolved != AXOLOTY_ZENOH_OK) return resolved;
     *out_count = zenoh_pico_queue_oversized(record->queue);
+    return AXOLOTY_ZENOH_OK;
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_unsupported_encoding_count(
+    const axoloty_zenoh_session_t *session, const axoloty_zenoh_subscription_t *subscription, uint32_t *out_count) {
+    int session_index = zenoh_pico_session_index(session);
+    if (session_index < 0 || !out_count) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    struct axoloty_zenoh_subscription *record = NULL;
+    axoloty_zenoh_result_t resolved = zenoh_pico_subscription_resolve(session, subscription, &record);
+    if (resolved != AXOLOTY_ZENOH_OK) return resolved;
+    *out_count = zenoh_pico_queue_unsupported_encodings(record->queue);
     return AXOLOTY_ZENOH_OK;
 }

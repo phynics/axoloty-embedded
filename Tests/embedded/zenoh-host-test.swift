@@ -903,6 +903,15 @@ private struct EmbeddedZenohHostTest {
         check(poll(&carrier) == 1, "a legal frame after an oversize frame is delivered")
         check(metric(framesReceived) == 2, "the frame after an oversize frame is received")
 
+        // A foreign encoding label is a hint about a delivered frame. It is not an
+        // error, so a peer that sets no label cannot end the session.
+        let sessionFailuresBeforeLabel = metric(sessionFailures)
+        host_zenoh_set_failures(UInt32(HOST_ZENOH_REPORT_UNSUPPORTED_ENCODING))
+        check(poll(&carrier) == 0, "a foreign encoding is not an error")
+        host_zenoh_set_failures(0)
+        check(metric(pollErrors) == 0, "a foreign encoding is not a poll error")
+        check(metric(sessionFailures) == sessionFailuresBeforeLabel, "a foreign encoding is not a session failure")
+
         // A genuine transport failure during receive is its own counter.
         let errorsBefore = metric(pollErrors)
         host_zenoh_set_failures(UInt32(HOST_ZENOH_FAIL_POLL))

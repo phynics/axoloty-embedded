@@ -106,8 +106,8 @@ private func notePublishRefusedLocally() {
     _ = carrier_diagnostics_add(CARRIER_METRIC_PUBLISH_FAILURES, 1)
 }
 
-/// Counts facade notifications. Drop and oversize reports can each coalesce
-/// several rejected frames; they are observations, not exact frame-loss totals.
+/// Counts facade notifications. A drop report can coalesce several rejected
+/// frames, so it is an observation, not an exact frame-loss total.
 @inline(__always)
 private func notePollOutcome(_ result: ZenohResult) {
     switch result {
@@ -115,7 +115,8 @@ private func notePollOutcome(_ result: ZenohResult) {
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1)
     case .frameTooLarge:
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1)
-    case .success, .queueEmpty:
+    case .success, .queueEmpty, .unsupportedEncoding:
+        // A foreign encoding is a hint about a frame that was delivered.
         break
     case .notOpen:
         _ = carrier_diagnostics_add(CARRIER_METRIC_SESSION_FAILURES, 1)
@@ -637,6 +638,10 @@ struct ZenohCarrier: ~Copyable {
                     // The backend dropped the newest frames while the queue was
                     // full, and reports that once. Counted above. The session is
                     // sound, so a burst costs messages, not a reconnect.
+                    continue
+                case .unsupportedEncoding:
+                    // The frame was delivered. Its label says nothing about the
+                    // session, so a peer that sets none cannot end it.
                     continue
                 default:
                     return .failed

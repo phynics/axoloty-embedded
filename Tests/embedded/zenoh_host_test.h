@@ -34,6 +34,7 @@ enum {
     // vector satisfy another test's assertion.
     HOST_ZENOH_REPORT_QUEUE_FULL = 1 << 12,
     HOST_ZENOH_REPORT_FRAME_TOO_LARGE = 1 << 13,
+    HOST_ZENOH_REPORT_UNSUPPORTED_ENCODING = 1 << 14,
 };
 
 /// Frames one subscription of the fake holds before it drops the newest.
