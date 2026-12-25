@@ -11,7 +11,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { flashFirmware } from "./esptool-tools.mjs";
 import { writePassedDeviceEvidence } from "./write-device-evidence.mjs";
 
@@ -24,6 +25,7 @@ const evidence = path.join(root, "working-evidence");
 const provenancePath = path.join(evidence, "build-provenance.json");
 const flashedImage = path.join(work, "flashed.bin");
 const flashedCall = path.join(work, "flashed.txt");
+const flashedMode = path.join(work, "flashed-mode.txt");
 const temporary = path.join(work, "tmp");
 const flashArgs = [
   "--flash_mode dio --flash_freq 80m --flash_size 2MB",
@@ -49,7 +51,7 @@ const script = (file, text) => {
 
 /** Leaves the state of a finished build, and no trace of a flash. */
 function writeBuild() {
-  for (const left of [root, temporary, flashedImage, flashedCall]) fs.rmSync(left, { recursive: true, force: true });
+  for (const left of [root, temporary, flashedImage, flashedCall, flashedMode]) fs.rmSync(left, { recursive: true, force: true });
   for (const directory of ["bootloader", "partition_table"]) fs.mkdirSync(path.join(build, directory), { recursive: true });
   fs.mkdirSync(evidence, { recursive: true });
   fs.mkdirSync(temporary);
@@ -65,6 +67,7 @@ function writeBuild() {
 // and the application the way the real tool does, after it has started.
 script(path.join(work, "bin/python3"), `#!/bin/sh
 printf '%s\\n' "$*" >>'${flashedCall}'
+ls -ld . | cut -c1-10 >'${flashedMode}'
 if [ -n "\${ON_FLASH:-}" ]; then "$ON_FLASH" || exit 1; fi
 while read -r offset file; do
     if [ "$offset" = 0x10000 ]; then cp "$file" '${flashedImage}'; fi
@@ -84,6 +87,19 @@ cp '${work}/swapped.bin' '${build}/other.bin'
 printf '0x10000 other.bin\\n' >'${build}/flash_args'
 cp '${work}/swapped-provenance.json' '${provenancePath}'
 `);
+// Holds the flash until the test lets it go on, or gives up after ten seconds.
+const started = path.join(work, "started");
+const release = path.join(work, "release");
+const holdFlash = path.join(work, "hold.sh");
+script(holdFlash, `#!/bin/sh
+: >'${started}'
+tries=0
+until [ -e '${release}' ]; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || exit 1
+    sleep 0.1
+done
+`);
 const failFlash = path.join(work, "fail.sh");
 script(failFlash, "#!/bin/sh\nexit 1\n");
 process.env.PATH = `${path.join(work, "bin")}:${process.env.PATH}`;
@@ -99,14 +115,21 @@ fs.writeFileSync(process.argv[3], JSON.stringify({ runId: "embedded-swift-smoke-
 `);
 const flashScriptEnvironment = Object.fromEntries(Object.entries(process.env)
   .filter(([name]) => !/^(AXOLOTY|EMBEDDED)_/.test(name)));
-const runFlashScript = (onFlash = "") => spawnSync(path.join(harness, tools, "flash.sh"), [], {
+const runFlashScript = (onFlash = "", device = "/dev/null") => spawnSync(path.join(harness, tools, "flash.sh"), [], {
   encoding: "utf8",
   env: {
     ...flashScriptEnvironment, ON_FLASH: onFlash, IDF_PATH: path.join(work, "idf"), EMBEDDED_PROOF_ROOT: root,
-    AXOLOTY_DEVICE_PORT: "/dev/null", AXOLOTY_CORPUS_MANIFEST: path.join(evidence, "preparation.json"),
+    AXOLOTY_DEVICE_PORT: device, AXOLOTY_CORPUS_MANIFEST: path.join(evidence, "preparation.json"),
   },
 });
 const flash = report => flashFirmware("esptool.py", "/dev/none", root, report);
+/** Polls until `condition` holds, for at most ten seconds. */
+async function waitFor(condition, message) {
+  for (let tries = 0; !condition(); tries += 1) {
+    assert.ok(tries < 200, message);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
 const goProof = path.join(evidence, "go-proof.json");
 
 /** Fails unless the board got nothing and no private copy was left behind. */
@@ -124,6 +147,7 @@ try {
     const provenance = flash(size);
     assert.match(fs.readFileSync(flashedCall, "utf8"), /^esptool\.py .*write_flash @flash_args\n$/);
     assert.equal(sha256(fs.readFileSync(flashedImage)), sha256(image), `${name}: other bytes were flashed`);
+    assert.equal(fs.readFileSync(flashedMode, "utf8"), "drwx------\n", `${name}: the copy is not private`);
     assert.equal(provenance.artifact.sha256, sha256(image), `${name}: the flash step returned another build`);
     assert.deepEqual(fs.readdirSync(temporary), [], `${name}: the private copy was left behind`);
     if (onFlash) assert.equal(sha256(fs.readFileSync(path.join(build, "axoloty-swift.bin"))), sha256(swapped), "the build was not replaced");
@@ -141,6 +165,7 @@ try {
     writeBuild();
     const result = runFlashScript(onFlash);
     assert.equal(result.status, 0, `${name}: flash.sh failed: ${result.stderr}`);
+    assert.equal(fs.readFileSync(flashedMode, "utf8"), "drwx------\n", `${name}: the copy of flash.sh is not private`);
     const bytes = sha256(fs.readFileSync(flashedImage));
     assert.equal(bytes, sha256(image), `${name}: flash.sh flashed other bytes`);
     assert.equal(JSON.parse(fs.readFileSync(goProof, "utf8")).firmwareSha256, bytes, `${name}: the GO proof names other bytes`);
@@ -157,6 +182,38 @@ try {
   assert.equal(fs.existsSync(goProof), false, "a failed flash has a GO proof");
   assert.deepEqual(fs.readdirSync(temporary), [], "a failed flash.sh left the private copy behind");
   process.env.ON_FLASH = "";
+
+  // A signal ends a runner at once, as before, and the private copy still goes:
+  // when only the runner gets it, and when its whole process group does.
+  for (const [signal, group] of [["SIGTERM", false], ["SIGTERM", true], ["SIGINT", true]]) {
+    writeBuild();
+    for (const left of [started, release]) fs.rmSync(left, { force: true });
+    const runner = spawn(process.execPath, ["--input-type=module", "-e",
+      "const { flashFirmware } = await import(process.argv[1]); flashFirmware('esptool.py', '/dev/none', process.argv[2]);",
+      pathToFileURL(path.join(import.meta.dirname, "esptool-tools.mjs")).href, root],
+    { detached: true, stdio: "ignore", env: { ...process.env, ON_FLASH: holdFlash } });
+    const ended = new Promise(resolve => runner.once("exit", (code, by) => resolve(by)));
+    const name = `${signal} to ${group ? "the process group" : "the runner"}`;
+    await waitFor(() => fs.existsSync(started), `${name}: the flash did not start`);
+    assert.equal(fs.readdirSync(temporary).length, 1, `${name}: there is no private copy to remove`);
+    process.kill(group ? -runner.pid : runner.pid, signal);
+    assert.equal(await ended, signal, `${name}: the runner did not end by the signal`);
+    fs.writeFileSync(release, "");
+    await waitFor(() => fs.readdirSync(temporary).length === 0, `${name}: the private copy was left behind`);
+  }
+
+  // A flash that is refused early leaves nothing of the flash before it: a caller
+  // would record that one's result and checksum for a run that never happened.
+  for (const [device, status] of [[path.join(work, "no-such-device"), 1], ["", 64]]) {
+    writeBuild();
+    assert.equal(runFlashScript().status, 0);
+    const records = ["flashed-provenance.json", "swift-smoke-result.json", "device-manifest.json", "go-proof.json"];
+    for (const name of records) assert.ok(fs.existsSync(path.join(evidence, name)), `the first flash wrote no ${name}`);
+    assert.equal(runFlashScript("", device).status, status);
+    for (const name of records) {
+      assert.equal(fs.existsSync(path.join(evidence, name)), false, `a refused flash kept ${name} of the previous one`);
+    }
+  }
 
   const setArgs = text => () => fs.writeFileSync(path.join(build, "flash_args"), text);
   const writeOther = () => fs.writeFileSync(path.join(build, "other.bin"), "another image");

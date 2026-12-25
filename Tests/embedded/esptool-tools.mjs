@@ -9,6 +9,20 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { stageFlashImage } from "../../Platforms/esp32c6-idf/tools/verify-flash-image.mjs";
 
+// Runs a command in the private copy "$1" and removes the copy when the command
+// ends. A signal ends Node without its `finally`, so this shell cleans up even then,
+// and Node needs no handler: it still dies of the signal at once. Only SIGKILL, or a
+// signal in the moment before this shell starts, leaves the copy behind.
+const runInStage = `stage=$1
+shift
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cd "$stage" || exit 1
+"$@"
+exit $?`;
+
 // Flashes the image a profile build left in <proofRoot>/build and leaves the
 // chip in its bootloader, so capture can start before the firmware runs. It
 // flashes a private copy that it checked first, and refuses an image or a
@@ -22,10 +36,10 @@ export function flashFirmware(esptool, device, proofRoot, sizeReport = null) {
     if (sizeReport !== null && sizeReport.image?.sha256 !== provenance.artifact.sha256) {
       throw new Error("the size report describes another image");
     }
-    execFileSync("python3", [
+    execFileSync("sh", ["-c", runInStage, "sh", stage, "python3",
       esptool, "--chip", "esp32c6", "--port", device,
       "--before", "default_reset", "--after", "no_reset", "write_flash", "@flash_args",
-    ], { cwd: stage, stdio: "inherit" });
+    ], { stdio: "inherit" });
     return provenance;
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });

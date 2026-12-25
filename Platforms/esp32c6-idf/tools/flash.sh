@@ -49,6 +49,14 @@ if [ -z "${AXOLOTY_PROFILE_DIR:-}" ] && [ -z "${EMBEDDED_PROOF_ROOT:-}" ]; then
     exit 64
 fi
 
+# Never allow a previous attempt's device or GO records to survive a retry. This
+# comes before every other refusal: a caller that records a refused flash must not
+# find the previous one's result or checksum. Above, no workspace was named.
+rm -f "$evidence_dir/device-manifest.json" "$evidence_dir/device-info-raw.txt" \
+    "$evidence_dir/flash.log" "$evidence_dir/swift-smoke-log.txt" \
+    "$evidence_dir/swift-smoke-result.json" "$evidence_dir/go-proof.json" \
+    "$evidence_dir/flashed-provenance.json"
+
 if [ -z "$device" ]; then
     echo "error: AXOLOTY_DEVICE_PORT is unset; name the board explicitly" >&2
     exit 64
@@ -69,12 +77,6 @@ if [ -z "$corpus_manifest" ] || [ ! -f "$corpus_manifest" ]; then
     echo "error: AXOLOTY_CORPUS_MANIFEST must name the corpus manifest" >&2
     exit 64
 fi
-
-# Never allow a previous attempt's device or GO records to survive a retry.
-rm -f "$evidence_dir/device-manifest.json" "$evidence_dir/device-info-raw.txt" \
-    "$evidence_dir/flash.log" "$evidence_dir/swift-smoke-log.txt" \
-    "$evidence_dir/swift-smoke-result.json" "$evidence_dir/go-proof.json" \
-    "$evidence_dir/flashed-provenance.json"
 
 idf_root=${IDF_PATH:-/opt/esp/idf}
 # shellcheck source=/dev/null
