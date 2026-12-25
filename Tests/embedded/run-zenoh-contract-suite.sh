@@ -186,9 +186,19 @@ suite_status=0
 swift test --skip-build --package-path "$stage" --scratch-path "$work/swift" \
     --xunit-output "$work/results.xml" > "$work/suite.log" 2>&1 || suite_status=$?
 
+# The suite cannot hold an unsubscribe on its way to the router, so this does.
+clang -std=gnu11 -O1 -g -Wall -Wextra -I "$stage/Sources/CAxolotyZenoh/include" \
+    -I "$stage/Sources/CAxolotyZenohTestSupport/include" -isystem "$zenoh_c/include" \
+    "$harness/unsubscribe-in-flight.c" "$stage/Sources/CAxolotyZenohTestSupport/test_publisher.c" \
+    -L "$backend" -laxoloty_zenoh_pico -Wl,-rpath,"$backend" -L "$zenoh_c/lib" -lzenohc \
+    -o "$work/unsubscribe-in-flight"
+in_flight_status=0
+python3 "$harness/unsubscribe-in-flight.py" "$port" "$work/unsubscribe-in-flight" || in_flight_status=1
+
 echo "Zenoh facade contract $contract, Core $core_sha"
 python3 "$script_dir/check-zenoh-contract-results.py" \
     "$work/results-swift-testing.xml" "$harness/known-failures.json" "$suite_status" || {
     echo "Zenoh contract suite: the full log is $work/suite.log" >&2
     exit 1
 }
+exit "$in_flight_status"

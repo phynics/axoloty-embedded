@@ -206,6 +206,11 @@ firmware does not ship peer mode. `Tests/zenoh-contract/backend/contract_backend
 opens a client session to a local `zenohd` instead, so the suite tests the mode
 that firmware ships.
 
+The runner also checks one case that the suite reaches only by chance: a frame
+that the router sends while an unsubscribe is on its way.
+`Tests/zenoh-contract/unsubscribe-in-flight.py` delays the backend's messages to
+the router, so the case occurs every time.
+
 `Tests/zenoh-contract/known-failures.json` lists the tests that fail, each with a
 reason. A `divergence` is a consequence of the router and stays. A `gap` is a
 missing part of the backend. The check fails when another test fails, and also
@@ -288,6 +293,16 @@ backend; each is visible in the code or in a returned result code.
   sends a keep-alive. `sensor-node` ends its session after a failed publication.
   On a host, 494 of 7,500 publications failed that way in a tight loop, and none
   with `Z_CONGESTION_CONTROL_BLOCK`, which the backend sets.
+- **An unsubscribe must not undeclare the key's prefix.** zenoh-pico declares
+  the part of a subscribed key before its first wildcard under a numeric id. It
+  forgets the id before it sends the undeclare, and the router uses the id until
+  it reads that message. A frame in between ends in `_Z_ERR_KEYEXPR_UNKNOWN`:
+  every other subscription loses it, and zenoh-pico closes and reopens the link.
+  With 50 ms between the backend and the router, every unsubscribe under traffic
+  did this. The backend holds the prefix declared instead, for up to 16 prefixes
+  per session, including those of live subscriptions. A session that uses more
+  undeclares the one that is idle for longest, and only a frame for that prefix
+  in that moment can still hit the fault.
 - **A late callback is rejected by generation, not by Zenoh.** zenoh-pico
   exposes no "wait for callbacks" primitive. The backend deactivates the
   subscriber, undeclares it, and then waits with a bounded spin for the
