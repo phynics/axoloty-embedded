@@ -73,7 +73,8 @@ fi
 # Never allow a previous attempt's device or GO records to survive a retry.
 rm -f "$evidence_dir/device-manifest.json" "$evidence_dir/device-info-raw.txt" \
     "$evidence_dir/flash.log" "$evidence_dir/swift-smoke-log.txt" \
-    "$evidence_dir/swift-smoke-result.json" "$evidence_dir/go-proof.json"
+    "$evidence_dir/swift-smoke-result.json" "$evidence_dir/go-proof.json" \
+    "$evidence_dir/flashed-provenance.json"
 
 idf_root=${IDF_PATH:-/opt/esp/idf}
 # shellcheck source=/dev/null
@@ -92,11 +93,17 @@ fi
 node "$script_dir/write-device-manifest.mjs" \
     "$device" "$evidence_dir/device-info-raw.txt" "$evidence_dir/device-manifest.json"
 
-artifact=$(realpath -e -- "$build_dir/axoloty-swift.bin")
-# Only the recorded image may reach the board.
-node "$script_dir/verify-flash-image.mjs" "$build_dir" "$evidence_dir/build-provenance.json"
+# Only the recorded image may reach the board. Flash a private copy of the build
+# that was checked, so a file replaced after the check cannot reach it, and take
+# the proof below from the same copy. The image can hold credentials.
+stage_dir=$(mktemp -d "${TMPDIR:-/tmp}/axoloty-flash.XXXXXX")
+trap 'rm -rf "$stage_dir"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+node "$script_dir/verify-flash-image.mjs" "$build_dir" "$evidence_dir/build-provenance.json" "$stage_dir"
 if ! (
-    cd "$build_dir"
+    cd "$stage_dir"
     python3 "$idf_root/components/esptool_py/esptool/esptool.py" \
         --chip esp32c6 --port "$device" \
         --before default_reset --after no_reset write_flash @flash_args
@@ -105,6 +112,8 @@ if ! (
     echo "error: flashing failed for $device" >&2
     exit 1
 fi
+# What reached the board, for a caller that writes its own record.
+cp "$stage_dir/build-provenance.json" "$evidence_dir/flashed-provenance.json"
 
 echo "== monitor (deadline ${deadline}s, smoke protocol) =="
 set +e
@@ -182,7 +191,7 @@ fi
 # protocol would fail on that mismatch and print an error for a run that passed.
 if [ "${EMBEDDED_SKIP_GO_PROOF:-0}" != 1 ]; then
     node "$script_dir/write-go-proof.mjs" \
-        "$evidence_dir/build-provenance.json" "$smoke_result" \
-        "$evidence_dir/device-manifest.json" "$evidence_dir/go-proof.json" "$artifact"
+        "$stage_dir/build-provenance.json" "$smoke_result" \
+        "$evidence_dir/device-manifest.json" "$evidence_dir/go-proof.json" "$stage_dir/axoloty-swift.bin"
 fi
 echo "Firmware flash and smoke validation passed: $device"

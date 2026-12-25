@@ -152,7 +152,7 @@ const capture = unit => {
 };
 
 for (const unit of units) {
-  flashFirmware(process.env.ESPTOOL, unit.device, unit.root);
+  unit.provenance = flashFirmware(process.env.ESPTOOL, unit.device, unit.root);
 }
 for (const unit of units) {
   await drainSerial(unit.device);
@@ -174,7 +174,7 @@ for (const result of results) {
     continue;
   }
   writePassedDeviceEvidence({
-    evidenceDir,
+    provenance: result.provenance,
     devicePath: result.devicePath,
     validation: result.validation,
     profile: process.env.PROFILE_NAME,

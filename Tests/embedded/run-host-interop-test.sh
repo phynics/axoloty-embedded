@@ -174,7 +174,7 @@ const { writePassedDeviceEvidence } = await import(process.env.EVIDENCE_WRITER);
 const { flashFirmware, runFirmware } = await import(process.env.ESPTOOL_TOOLS);
 
 const [device, root] = process.argv.slice(2);
-flashFirmware(process.env.ESPTOOL, device, root);
+const provenance = flashFirmware(process.env.ESPTOOL, device, root);
 await drainSerial(device);
 
 const validator = agentValidators[process.env.AGENT_VALIDATOR_FACTORY]();
@@ -237,7 +237,7 @@ try {
   }
 
   writePassedDeviceEvidence({
-    evidenceDir,
+    provenance,
     devicePath: path.join(evidenceDir, "device-manifest.json"),
     validation,
     profile: process.env.PROFILE_NAME,

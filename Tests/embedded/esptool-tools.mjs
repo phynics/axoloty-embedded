@@ -3,25 +3,33 @@
 // esptool invocations shared by the device runners. Each takes the esptool.py
 // path explicitly; the runner resolves it from the ESP-IDF environment.
 
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { verifyFlashImage } from "../../Platforms/esp32c6-idf/tools/verify-flash-image.mjs";
+import { stageFlashImage } from "../../Platforms/esp32c6-idf/tools/verify-flash-image.mjs";
 
 // Flashes the image a profile build left in <proofRoot>/build and leaves the
 // chip in its bootloader, so capture can start before the firmware runs. It
-// refuses an image or a flash_args that is not the recorded build, and a size
-// report, when one is given, of another image. Returns the provenance it checked:
-// a record takes its checksum and revisions from there, not from a later read.
+// flashes a private copy that it checked first, and refuses an image or a
+// flash_args that is not the recorded build, and a size report, when one is
+// given, of another image. Returns the provenance of the copy: a record takes its
+// checksum and revisions from there, never from a later read of the build.
 export function flashFirmware(esptool, device, proofRoot, sizeReport = null) {
-  const provenance = verifyFlashImage(path.join(proofRoot, "build"), path.join(proofRoot, "working-evidence", "build-provenance.json"));
-  if (sizeReport !== null && sizeReport.image?.sha256 !== provenance.artifact.sha256) {
-    throw new Error("the size report describes another image");
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), "axoloty-flash."));
+  try {
+    const provenance = stageFlashImage(path.join(proofRoot, "build"), path.join(proofRoot, "working-evidence", "build-provenance.json"), stage);
+    if (sizeReport !== null && sizeReport.image?.sha256 !== provenance.artifact.sha256) {
+      throw new Error("the size report describes another image");
+    }
+    execFileSync("python3", [
+      esptool, "--chip", "esp32c6", "--port", device,
+      "--before", "default_reset", "--after", "no_reset", "write_flash", "@flash_args",
+    ], { cwd: stage, stdio: "inherit" });
+    return provenance;
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
   }
-  execFileSync("python3", [
-    esptool, "--chip", "esp32c6", "--port", device,
-    "--before", "default_reset", "--after", "no_reset", "write_flash", "@flash_args",
-  ], { cwd: path.join(proofRoot, "build"), stdio: "inherit" });
-  return provenance;
 }
 
 // Replaces the board's NVS partition with the network settings in this process's

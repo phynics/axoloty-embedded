@@ -55,11 +55,10 @@ export function writeDeviceEvidence(record, outputPath) {
 
 /**
  * Writes the record for a run whose validation passed, taking the firmware
- * checksum and Core revision from the build provenance the profile build wrote
- * into `evidenceDir`. Throws, writing nothing, when the validation failed.
+ * checksum and the revisions from `provenance`, which `flashFirmware` returned for
+ * the bytes it flashed. Throws, writing nothing, when the validation failed.
  */
-export function writePassedDeviceEvidence({ evidenceDir, devicePath, validation, profile, check, cases, output }) {
-  const provenance = JSON.parse(fs.readFileSync(path.join(evidenceDir, "build-provenance.json"), "utf8"));
+export function writePassedDeviceEvidence({ provenance, devicePath, validation, profile, check, cases, output }) {
   const device = JSON.parse(fs.readFileSync(devicePath, "utf8"));
   const proof = {
     result: "passed",

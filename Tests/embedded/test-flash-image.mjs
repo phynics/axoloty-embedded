@@ -1,24 +1,30 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 // A device record names the checksum the build recorded, so nothing else may
-// reach the board. This runs the runners' real flash step against a build
-// directory in which the image or flash_args changed after the build, with a
-// stand-in for esptool that only notes that it was started. No board is used.
+// reach the board. This runs both real flash steps, the runners' flashFirmware
+// and flash.sh with its GO proof, against a build directory that changed after the
+// build, and against one that changes while esptool starts. A stand-in for esptool
+// keeps the bytes it was told to write. No board or toolchain is used.
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { flashFirmware } from "./esptool-tools.mjs";
+import { writePassedDeviceEvidence } from "./write-device-evidence.mjs";
 
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+const tools = "Platforms/esp32c6-idf/tools";
 const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "axoloty-flash-image.")));
 const root = path.join(work, "root");
 const build = path.join(root, "build");
-const provenancePath = path.join(root, "working-evidence", "build-provenance.json");
-const flashed = path.join(work, "flashed");
-const verifier = path.resolve(import.meta.dirname, "../../Platforms/esp32c6-idf/tools/verify-flash-image.mjs");
+const evidence = path.join(root, "working-evidence");
+const provenancePath = path.join(evidence, "build-provenance.json");
+const flashedImage = path.join(work, "flashed.bin");
+const flashedCall = path.join(work, "flashed.txt");
+const temporary = path.join(work, "tmp");
 const flashArgs = [
   "--flash_mode dio --flash_freq 80m --flash_size 2MB",
   "0x0 bootloader/bootloader.bin",
@@ -28,33 +34,129 @@ const flashArgs = [
 const sha256 = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const image = Buffer.from("the built image");
 const size = { image: { sha256: sha256(image) } };
-
-fs.mkdirSync(path.join(work, "bin"));
-fs.writeFileSync(path.join(work, "bin", "python3"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${flashed}'\n`, { mode: 0o755 });
-process.env.PATH = `${path.join(work, "bin")}:${process.env.PATH}`;
+const revision = "a".repeat(40);
+const provenanceOf = bytes => JSON.stringify({
+  status: "passed",
+  core: { sha: "b".repeat(40) },
+  firmware: { revision },
+  artifact: { path: path.join(build, "axoloty-swift.bin"), sha256: sha256(bytes) },
+  firmwareSha256: sha256(bytes),
+});
+const script = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, { mode: 0o755 });
+};
 
 /** Leaves the state of a finished build, and no trace of a flash. */
 function writeBuild() {
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.rmSync(flashed, { force: true });
+  for (const left of [root, temporary, flashedImage, flashedCall]) fs.rmSync(left, { recursive: true, force: true });
   for (const directory of ["bootloader", "partition_table"]) fs.mkdirSync(path.join(build, directory), { recursive: true });
-  fs.mkdirSync(path.dirname(provenancePath), { recursive: true });
+  fs.mkdirSync(evidence, { recursive: true });
+  fs.mkdirSync(temporary);
   fs.writeFileSync(path.join(build, "bootloader/bootloader.bin"), "bootloader");
   fs.writeFileSync(path.join(build, "partition_table/partition-table.bin"), "partitions");
   fs.writeFileSync(path.join(build, "axoloty-swift.bin"), image);
   fs.writeFileSync(path.join(build, "flash_args"), flashArgs);
-  fs.writeFileSync(provenancePath, JSON.stringify({
-    artifact: { path: path.join(build, "axoloty-swift.bin"), sha256: sha256(image) }, firmwareSha256: sha256(image),
-  }));
+  fs.writeFileSync(path.join(evidence, "preparation.json"), "{}");
+  fs.writeFileSync(provenancePath, provenanceOf(image));
 }
+
+// esptool.py: note the call, let the case change the build, then read flash_args
+// and the application the way the real tool does, after it has started.
+script(path.join(work, "bin/python3"), `#!/bin/sh
+printf '%s\\n' "$*" >>'${flashedCall}'
+if [ -n "\${ON_FLASH:-}" ]; then "$ON_FLASH" || exit 1; fi
+while read -r offset file; do
+    if [ "$offset" = 0x10000 ]; then cp "$file" '${flashedImage}'; fi
+done <flash_args
+`);
+script(path.join(work, "bin/esptool.py"), "#!/bin/sh\nprintf 'Chip is ESP32-C6\\nMAC: 00:00:00:00:00:01\\n'\n");
+script(path.join(work, "bin/script"), "#!/bin/sh\necho '{\"caseId\":\"completion\"}'\n");
+script(path.join(work, "idf/export.sh"), "");
+const swapped = Buffer.from("an image swapped in after the check");
+const swap = path.join(work, "swap.sh");
+fs.writeFileSync(path.join(work, "swapped.bin"), swapped);
+fs.writeFileSync(path.join(work, "swapped-provenance.json"), provenanceOf(swapped));
+script(swap, `#!/bin/sh
+set -e
+cp '${work}/swapped.bin' '${build}/axoloty-swift.bin'
+cp '${work}/swapped.bin' '${build}/other.bin'
+printf '0x10000 other.bin\\n' >'${build}/flash_args'
+cp '${work}/swapped-provenance.json' '${provenancePath}'
+`);
+const failFlash = path.join(work, "fail.sh");
+script(failFlash, "#!/bin/sh\nexit 1\n");
+process.env.PATH = `${path.join(work, "bin")}:${process.env.PATH}`;
+process.env.TMPDIR = temporary;
+
+// flash.sh runs from a copy of its directory. Only the smoke validator, which
+// would need a board's serial log, is replaced.
+const harness = path.join(work, "repo");
+fs.cpSync(path.join(repoRoot, tools), path.join(harness, tools), { recursive: true });
+execFileSync("git", ["init", "-q", harness]);
+fs.writeFileSync(path.join(harness, tools, "validate-smoke.mjs"), `import fs from "node:fs";
+fs.writeFileSync(process.argv[3], JSON.stringify({ runId: "embedded-swift-smoke-v2", validation: { passed: true } }));
+`);
+const flashScriptEnvironment = Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => !/^(AXOLOTY|EMBEDDED)_/.test(name)));
+const runFlashScript = (onFlash = "") => spawnSync(path.join(harness, tools, "flash.sh"), [], {
+  encoding: "utf8",
+  env: {
+    ...flashScriptEnvironment, ON_FLASH: onFlash, IDF_PATH: path.join(work, "idf"), EMBEDDED_PROOF_ROOT: root,
+    AXOLOTY_DEVICE_PORT: "/dev/null", AXOLOTY_CORPUS_MANIFEST: path.join(evidence, "preparation.json"),
+  },
+});
 const flash = report => flashFirmware("esptool.py", "/dev/none", root, report);
-const runVerifier = () => spawnSync(process.execPath, [verifier, build, provenancePath], { encoding: "utf8" });
+const goProof = path.join(evidence, "go-proof.json");
+
+/** Fails unless the board got nothing and no private copy was left behind. */
+function assertNothingFlashed(name) {
+  assert.equal(fs.existsSync(flashedCall), false, `${name} reached the board`);
+  assert.deepEqual(fs.readdirSync(temporary), [], `${name} left a private copy`);
+}
 
 try {
+  // An unchanged build, and one that is replaced once esptool has started. The
+  // bytes on the board, and every record of them, are the recorded build's.
+  for (const [name, onFlash] of [["an unchanged build", ""], ["a build replaced during the flash", swap]]) {
+    writeBuild();
+    process.env.ON_FLASH = onFlash;
+    const provenance = flash(size);
+    assert.match(fs.readFileSync(flashedCall, "utf8"), /^esptool\.py .*write_flash @flash_args\n$/);
+    assert.equal(sha256(fs.readFileSync(flashedImage)), sha256(image), `${name}: other bytes were flashed`);
+    assert.equal(provenance.artifact.sha256, sha256(image), `${name}: the flash step returned another build`);
+    assert.deepEqual(fs.readdirSync(temporary), [], `${name}: the private copy was left behind`);
+    if (onFlash) assert.equal(sha256(fs.readFileSync(path.join(build, "axoloty-swift.bin"))), sha256(swapped), "the build was not replaced");
+
+    const devicePath = path.join(work, "device.json");
+    const output = path.join(work, "record.json");
+    fs.writeFileSync(devicePath, JSON.stringify({ device: "/dev/none" }));
+    writePassedDeviceEvidence({
+      provenance, devicePath, validation: { passed: true, counts: { passed: 1 } },
+      profile: "profile", check: "check", cases: "cases", output,
+    });
+    assert.equal(JSON.parse(fs.readFileSync(output, "utf8")).firmwareSHA256, sha256(fs.readFileSync(flashedImage)),
+      `${name}: the device record names bytes that were not flashed`);
+
+    writeBuild();
+    const result = runFlashScript(onFlash);
+    assert.equal(result.status, 0, `${name}: flash.sh failed: ${result.stderr}`);
+    const bytes = sha256(fs.readFileSync(flashedImage));
+    assert.equal(bytes, sha256(image), `${name}: flash.sh flashed other bytes`);
+    assert.equal(JSON.parse(fs.readFileSync(goProof, "utf8")).firmwareSha256, bytes, `${name}: the GO proof names other bytes`);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(evidence, "flashed-provenance.json"), "utf8")).artifact.sha256, bytes);
+    assert.deepEqual(fs.readdirSync(temporary), [], `${name}: flash.sh left the private copy behind`);
+  }
+
   writeBuild();
-  assert.equal(flash(size).artifact.sha256, sha256(image), "the flash step returns the provenance it checked");
-  assert.match(fs.readFileSync(flashed, "utf8"), /^esptool\.py .*write_flash @flash_args\n$/);
-  assert.equal(runVerifier().status, 0);
+  process.env.ON_FLASH = failFlash;
+  assert.throws(() => flash(size));
+  assert.deepEqual(fs.readdirSync(temporary), [], "a failed flash left the private copy behind");
+  writeBuild();
+  assert.equal(runFlashScript(failFlash).status, 1);
+  assert.equal(fs.existsSync(goProof), false, "a failed flash has a GO proof");
+  assert.deepEqual(fs.readdirSync(temporary), [], "a failed flash.sh left the private copy behind");
+  process.env.ON_FLASH = "";
 
   const setArgs = text => () => fs.writeFileSync(path.join(build, "flash_args"), text);
   const writeOther = () => fs.writeFileSync(path.join(build, "other.bin"), "another image");
@@ -63,6 +165,9 @@ try {
     ["flash_args that name another image", () => {
       writeOther();
       setArgs(flashArgs.replace("axoloty-swift.bin", "other.bin"))();
+    }, /does not write the built axoloty-swift\.bin at 0x10000/],
+    ["flash_args that name the image outside the checked copy", () => {
+      setArgs(flashArgs.replace("axoloty-swift.bin", path.join(build, "axoloty-swift.bin")))();
     }, /does not write the built axoloty-swift\.bin at 0x10000/],
     ["flash_args that name another image beside the built one", () => {
       writeOther();
@@ -83,19 +188,21 @@ try {
     writeBuild();
     change();
     assert.throws(() => flash(size), reason, name);
-    assert.equal(fs.existsSync(flashed), false, `${name} reached the board`);
-    const result = runVerifier();
-    assert.equal(result.status, 1, `${name}: the command flash.sh runs accepted it`);
+    assertNothingFlashed(name);
+    const result = runFlashScript();
+    assert.equal(result.status, 1, `${name}: flash.sh accepted it`);
     assert.match(result.stderr, reason);
+    assertNothingFlashed(`${name} (flash.sh)`);
+    assert.equal(fs.existsSync(goProof), false, `${name}: flash.sh wrote a GO proof`);
   }
 
   writeBuild();
   assert.throws(() => flash({ image: { sha256: sha256("another image") } }), /size report/);
-  assert.equal(fs.existsSync(flashed), false, "the size report of another image reached the board");
+  assertNothingFlashed("the size report of another image");
   writeBuild();
   fs.rmSync(provenancePath);
   assert.throws(() => flash(size), /ENOENT/);
-  assert.equal(fs.existsSync(flashed), false, "a build without provenance reached the board");
+  assertNothingFlashed("a build without provenance");
   console.log("flash-image: all cases passed");
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
