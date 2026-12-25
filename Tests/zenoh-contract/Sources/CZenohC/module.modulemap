@@ -1,0 +1,5 @@
+module CZenohC [system] {
+    header "shim.h"
+    link "zenohc"
+    export *
+}

@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_timer.h"
@@ -45,6 +46,32 @@
 static z_owned_session_t zenoh_pico_open_sessions[AXOLOTY_ZENOH_MAX_SESSIONS];
 static z_owned_subscriber_t
     zenoh_pico_declared_subscribers[AXOLOTY_ZENOH_MAX_SUBSCRIBERS][AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
+
+// zenoh-pico declares the part of a subscribed key before its first wildcard to
+// the router under a numeric id, and forgets the id when the last subscriber
+// that uses it goes. The router sends that id until it has read the undeclare.
+// A frame that it sends in between fails with _Z_ERR_KEYEXPR_UNKNOWN: the frame
+// is lost to every other subscriber, and zenoh-pico closes and reopens the link.
+//
+// So the backend holds each prefix declared after the last unsubscribe. The
+// table has room for every live subscriber and as many idle prefixes. Only a
+// session that goes beyond that undeclares one, the one idle for longest.
+#define ZENOH_PICO_MAX_HELD_PREFIXES (2 * AXOLOTY_ZENOH_MAX_SUBSCRIBERS)
+
+typedef struct {
+    z_owned_keyexpr_t declared;
+    uint32_t users;
+    uint32_t idle_since;
+} ZenohPicoHeldPrefix;
+
+typedef struct {
+    ZenohPicoHeldPrefix prefixes[ZENOH_PICO_MAX_HELD_PREFIXES];
+    ZenohPicoHeldPrefix *used_by[AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
+    uint32_t releases;
+} ZenohPicoHeldPrefixes;
+
+// Allocated while the session is open.
+static ZenohPicoHeldPrefixes *zenoh_pico_held_prefixes[AXOLOTY_ZENOH_MAX_SESSIONS];
 
 // An endpoint is configuration, not a routing key. It is validated before any
 // Zenoh call so a malformed one never reaches the protocol. A zero-length
@@ -127,6 +154,51 @@ static void receive_sample(z_loaned_sample_t *sample, void *context) {
     zenoh_pico_callback_leave(record);
 }
 
+// The length of the part of a key that zenoh-pico declares: the whole key, or
+// everything before the first chunk with a wildcard. Zero when it declares none.
+static size_t declared_prefix_length(const char *key, size_t key_length) {
+    const char *wildcard = memchr(key, '*', key_length);
+    if (!wildcard) return key_length;
+    while (wildcard != key && *wildcard != '/') --wildcard;
+    return (size_t)(wildcard - key);
+}
+
+static bool holds_prefix(const ZenohPicoHeldPrefix *prefix, const char *key, size_t length) {
+    z_view_string_t view;
+    if (!z_internal_check(prefix->declared) || z_keyexpr_as_view_string(z_loan(prefix->declared), &view) < 0) {
+        return false;
+    }
+    const z_loaned_string_t *text = z_view_string_loan(&view);
+    return z_string_len(text) == length && memcmp(z_string_data(text), key, length) == 0;
+}
+
+// Returns the held declaration of a prefix, declaring it when it is new, or
+// NULL when that fails.
+static ZenohPicoHeldPrefix *hold_prefix(int session_index, const char *key, size_t length) {
+    ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
+    ZenohPicoHeldPrefix *slot = NULL;
+    for (int index = 0; index < ZENOH_PICO_MAX_HELD_PREFIXES; ++index) {
+        ZenohPicoHeldPrefix *prefix = &held->prefixes[index];
+        if (holds_prefix(prefix, key, length)) return prefix;
+        if (prefix->users > 0u) continue;
+        // Prefer an empty slot, then the prefix that is idle for longest.
+        if (!slot || (z_internal_check(slot->declared) &&
+                      (!z_internal_check(prefix->declared) ||
+                       held->releases - prefix->idle_since > held->releases - slot->idle_since))) {
+            slot = prefix;
+        }
+    }
+    if (!slot) return NULL;
+    z_drop(z_move(slot->declared));
+    z_view_keyexpr_t view;
+    if (z_view_keyexpr_from_substr(&view, key, length) < 0 ||
+        z_declare_keyexpr(session_loan(session_index), &slot->declared, z_loan(view)) < 0) {
+        z_internal_null(&slot->declared);
+        return NULL;
+    }
+    return slot;
+}
+
 static void remove_subscription(const axoloty_zenoh_session_t *session, int subscriber_index) {
     struct axoloty_zenoh_subscription *record = zenoh_pico_session_subscriber(session, subscriber_index);
     if (!record) return;
@@ -135,6 +207,10 @@ static void remove_subscription(const axoloty_zenoh_session_t *session, int subs
     // already copying are waited for before the queue is released.
     zenoh_pico_subscription_deactivate(record);
     (void)z_undeclare_subscriber(z_move(zenoh_pico_declared_subscribers[session_index][subscriber_index]));
+    ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
+    ZenohPicoHeldPrefix *prefix = held->used_by[subscriber_index];
+    held->used_by[subscriber_index] = NULL;
+    if (prefix && --prefix->users == 0u) prefix->idle_since = ++held->releases;
     zenoh_pico_subscription_release(record);
 }
 
@@ -197,6 +273,17 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
 
+    ZenohPicoHeldPrefixes *held = calloc(1, sizeof *held);
+    if (!held) {
+        z_drop(z_move(zenoh_session));
+        zenoh_pico_session_release(session);
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+    for (int index = 0; index < ZENOH_PICO_MAX_HELD_PREFIXES; ++index) {
+        z_internal_null(&held->prefixes[index].declared);
+    }
+    zenoh_pico_held_prefixes[session_index] = held;
+
     zenoh_pico_open_sessions[session_index] = zenoh_session;
     *out_session = session;
     return AXOLOTY_ZENOH_OK;
@@ -211,6 +298,13 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
         if (session->subscribers[index].queue) remove_subscription(session, index);
     }
     int closed = z_close(session_loan_mutable(session_index), NULL);
+    // The session is closed, so this only frees memory and sends nothing.
+    ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
+    for (int index = 0; index < ZENOH_PICO_MAX_HELD_PREFIXES; ++index) {
+        z_drop(z_move(held->prefixes[index].declared));
+    }
+    free(held);
+    zenoh_pico_held_prefixes[session_index] = NULL;
     // Every release path frees the handle, so a reported close failure still
     // leaves the slot closed.
     z_drop(z_move(zenoh_pico_open_sessions[session_index]));
@@ -323,8 +417,22 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
     if (reserved != AXOLOTY_ZENOH_OK) return reserved;
     int subscriber_index = (int)record->subscriber_index;
 
+    // A key built on a held declaration makes zenoh-pico use that one.
+    const char *text = (const char *)key;
+    size_t prefix_length = declared_prefix_length(text, (size_t)key_length);
+    ZenohPicoHeldPrefix *prefix = NULL;
+    if (prefix_length > 0u) {
+        prefix = hold_prefix(session_index, text, prefix_length);
+        if (!prefix) {
+            zenoh_pico_subscription_release(record);
+            return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+        }
+    }
     z_owned_keyexpr_t zenoh_key;
-    if (z_keyexpr_from_substr(&zenoh_key, (const char *)key, (size_t)key_length) < 0) {
+    int built = prefix ? z_keyexpr_concat(&zenoh_key, z_loan(prefix->declared), text + prefix_length,
+                                          (size_t)key_length - prefix_length)
+                       : z_keyexpr_from_substr(&zenoh_key, text, (size_t)key_length);
+    if (built < 0) {
         zenoh_pico_subscription_release(record);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
@@ -338,6 +446,8 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
         zenoh_pico_subscription_release(record);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
+    if (prefix) ++prefix->users;
+    zenoh_pico_held_prefixes[session_index]->used_by[subscriber_index] = prefix;
     *out_subscription = handle;
     return AXOLOTY_ZENOH_OK;
 }
