@@ -68,6 +68,12 @@ int main(int count, char **arguments) {
     config.mode = AXOLOTY_ZENOH_MODE_PEER;
     axoloty_zenoh_session_t *session = NULL;
     if (axoloty_zenoh_open(&config, &session) != AXOLOTY_ZENOH_OK) return 1;
+    // Core's suite checks a key with a zero byte only for a publication.
+    axoloty_zenoh_subscription_t *refused = NULL;
+    if (axoloty_zenoh_subscribe(session, (const uint8_t *)"a\0b", 3, &refused) != AXOLOTY_ZENOH_INVALID_ARGUMENT) {
+        fprintf(stderr, "a subscription to a key with a zero byte was not refused\n");
+        return 1;
+    }
     setenv("AXOLOTY_ZENOH_CONTRACT_ROUTER", arguments[1], 1);
     void *publisher = axoloty_zenoh_test_publisher_open();
     if (!publisher) return 1;

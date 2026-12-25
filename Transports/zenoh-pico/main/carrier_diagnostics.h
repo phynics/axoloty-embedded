@@ -42,8 +42,8 @@ typedef struct {
     /// Queue-full notifications observed by polling. Several dropped frames
     /// can coalesce into one notification; this is not an exact loss total.
     uint32_t frames_dropped;
-    /// Oversized-frame notifications observed by polling. Several rejected
-    /// frames can coalesce into one notification.
+    /// Oversized-frame notifications observed by polling, one for each rejected
+    /// frame. A rejected frame is missing here until its notification is polled.
     uint32_t frames_oversized;
     /// Facade poll errors other than not-open, drop, oversize, or empty queue.
     uint32_t poll_errors;

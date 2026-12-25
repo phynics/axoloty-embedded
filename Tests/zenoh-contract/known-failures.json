@@ -3,40 +3,5 @@
     "test": "connectedRouterCount()",
     "kind": "divergence",
     "reason": "the suite expects 0 routers in a peer session; the harness opens a client session through a router, so it counts 1"
-  },
-  {
-    "test": "connectedRouterCountInvalidArguments()",
-    "kind": "gap",
-    "reason": "the output is not cleared for a null or foreign session"
-  },
-  {
-    "test": "externalRouteForeignEncodingIsAdmitted()",
-    "kind": "gap",
-    "reason": "the backend has no axoloty_zenoh_unsupported_encoding_count and does not report the encoding"
-  },
-  {
-    "test": "malformedArguments()",
-    "kind": "gap",
-    "reason": "an endpoint of one space is not refused as an invalid argument"
-  },
-  {
-    "test": "oversizedFramesAreNotTruncated()",
-    "kind": "gap",
-    "reason": "two oversized frames are reported once, not twice"
-  },
-  {
-    "test": "profileRouteForeignEncodingIsAdmitted()",
-    "kind": "gap",
-    "reason": "the backend has no axoloty_zenoh_unsupported_encoding_count and does not report the encoding"
-  },
-  {
-    "test": "profileRouteUnlabeledSampleIsAdmitted()",
-    "kind": "gap",
-    "reason": "the backend has no axoloty_zenoh_unsupported_encoding_count and does not report the encoding"
-  },
-  {
-    "test": "rejectsMalformedPublicationArguments()",
-    "kind": "gap",
-    "reason": "a key with a zero byte is published"
   }
 ]

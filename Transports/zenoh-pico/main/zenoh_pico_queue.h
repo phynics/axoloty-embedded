@@ -50,15 +50,18 @@ typedef struct {
 
 /// One subscription's bounded receive queue and its cumulative counters.
 ///
-/// The counters are cumulative for the lifetime of the queue, and the two
-/// report flags carry the pending one-shot poll notifications.
+/// The counters are cumulative for the lifetime of the queue. The report fields
+/// carry the pending poll notifications: one for all frames that a full queue
+/// dropped, and one for each oversized frame and each foreign encoding.
 typedef struct {
     uint32_t read_index;
     uint32_t write_index;
     uint32_t dropped;
     uint32_t oversized;
+    uint32_t unsupported_encodings;
     uint32_t report_full;
     uint32_t report_oversized;
+    uint32_t report_unsupported_encodings;
     uint32_t session_index;
     uint32_t subscriber_index;
     uint32_t generation;
@@ -160,9 +163,13 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
                            const void *key, uint32_t key_length,
                            const void *payload, uint32_t payload_length);
 
-/// Counts one frame that the bounded-sample guard rejected and queues the
-/// one-shot oversized-frame notification.
+/// Counts one frame that the bounded-sample guard rejected and queues its
+/// oversized-frame notification.
 void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue);
+
+/// Counts one frame whose advisory encoding is not `application/cbor` and
+/// queues its notification. The frame itself is admitted like any other.
+void zenoh_pico_queue_note_unsupported_encoding(ZenohPicoQueue *queue);
 
 /// Copies the oldest complete frame into caller storage.
 axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
@@ -178,5 +185,8 @@ uint32_t zenoh_pico_queue_dropped(const ZenohPicoQueue *queue);
 
 /// Reads the cumulative oversized-frame count.
 uint32_t zenoh_pico_queue_oversized(const ZenohPicoQueue *queue);
+
+/// Reads the cumulative count of frames with a foreign encoding.
+uint32_t zenoh_pico_queue_unsupported_encodings(const ZenohPicoQueue *queue);
 
 #endif

@@ -178,6 +178,11 @@ static int queue_tests(void) {
     (void)zenoh_pico_queue_admit(queue, sample_key, 0u, sample_payload, 0u);
     if (zenoh_pico_queue_oversized(queue) != 2) return 0;
     if (zenoh_pico_queue_depth(queue) != 0) return 0;
+    // Each rejected frame is reported.
+    if (zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload, sizeof(payload), &payload_length) !=
+        AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
+        return 0;
+    }
     if (zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload, sizeof(payload), &payload_length) !=
         AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
         return 0;
@@ -209,6 +214,22 @@ static int queue_tests(void) {
     }
     if (zenoh_pico_queue_dropped(queue) != 2 || zenoh_pico_queue_oversized(queue) != 3) return 0;
 
+    // A foreign encoding is counted and reported once for each frame, after the
+    // frames that are queued.
+    zenoh_pico_queue_note_unsupported_encoding(queue);
+    deliver_frame(record);
+    zenoh_pico_queue_note_unsupported_encoding(queue);
+    if (zenoh_pico_queue_unsupported_encodings(queue) != 2) return 0;
+    static const axoloty_zenoh_result_t after_foreign[] = {
+        AXOLOTY_ZENOH_OK, AXOLOTY_ZENOH_UNSUPPORTED_ENCODING, AXOLOTY_ZENOH_UNSUPPORTED_ENCODING,
+        AXOLOTY_ZENOH_QUEUE_EMPTY};
+    for (size_t index = 0; index < sizeof(after_foreign) / sizeof(after_foreign[0]); ++index) {
+        if (zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload, sizeof(payload), &payload_length) !=
+            after_foreign[index]) {
+            return 0;
+        }
+    }
+
     // A callback from a removed declaration copies nothing, and removal waits
     // for the claims that are in flight.
     zenoh_pico_subscription_deactivate(record);
@@ -224,7 +245,7 @@ static int queue_tests(void) {
 }
 
 // The queue holds frames at the composed bounds, and a frame beyond them is
-// dropped, counted, and reported once, without blocking the frames around it.
+// dropped, counted, and reported, without blocking the frames around it.
 static int bounds_tests(void) {
     // The storage is sized to the composed bounds, not to the facade's own.
     _Static_assert(sizeof(((ZenohPicoFrame *)0)->key) == AXOLOTY_CARRIER_MAX_TOPIC_BYTES,
@@ -280,8 +301,8 @@ static int bounds_tests(void) {
 
     // One byte over the key bound, and one byte over the payload bound, are
     // dropped and counted, never truncated. A frame at the bounds, queued
-    // before and after them, is delivered in order, and the single pending
-    // notification follows the last of them.
+    // before and after them, is delivered in order, and one notification for
+    // each of them follows.
     if (!zenoh_pico_queue_admit(queue, bound_key, AXOLOTY_CARRIER_MAX_TOPIC_BYTES, bound_payload, 4u)) return 0;
     if (zenoh_pico_queue_admit(queue, bound_key, AXOLOTY_CARRIER_MAX_TOPIC_BYTES + 1u, bound_payload, 4u)) return 0;
     if (zenoh_pico_queue_admit(queue, bound_key, 4u, bound_payload, AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES + 1u)) return 0;
@@ -300,11 +321,13 @@ static int bounds_tests(void) {
         out_payload_length != AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES) {
         return 0;
     }
-    if (zenoh_pico_queue_poll(queue, out_key, sizeof(out_key), &out_key_length, out_payload, sizeof(out_payload),
-                              &out_payload_length) != AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
-        return 0;
+    for (int report = 0; report < 2; ++report) {
+        if (zenoh_pico_queue_poll(queue, out_key, sizeof(out_key), &out_key_length, out_payload, sizeof(out_payload),
+                                  &out_payload_length) != AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
+            return 0;
+        }
     }
-    // The notification is one-shot, and the queue carries on.
+    // Each rejected frame is reported once, and the queue carries on.
     if (zenoh_pico_queue_poll(queue, out_key, sizeof(out_key), &out_key_length, out_payload, sizeof(out_payload),
                               &out_payload_length) != AXOLOTY_ZENOH_QUEUE_EMPTY) {
         return 0;

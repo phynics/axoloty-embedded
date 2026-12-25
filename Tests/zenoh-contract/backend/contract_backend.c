@@ -34,14 +34,3 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
     client.multicast_scouting_enabled = false;
     return axoloty_zenoh_backend_open(&client, out_session);
 }
-
-// A facade function the backend does not have yet. Without it the suite does
-// not link, so no test could run. The tests that need it fail, and are listed
-// in known-failures.json. A real definition in the backend replaces this one.
-__attribute__((weak)) axoloty_zenoh_result_t axoloty_zenoh_unsupported_encoding_count(
-    const axoloty_zenoh_session_t *session, const axoloty_zenoh_subscription_t *subscription, uint32_t *out_count) {
-    (void)session;
-    (void)subscription;
-    (void)out_count;
-    return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-}

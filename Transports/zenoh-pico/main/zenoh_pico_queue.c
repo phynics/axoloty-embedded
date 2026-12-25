@@ -52,6 +52,14 @@ static int take_u32(volatile uint32_t *value) {
     return __atomic_exchange_n(value, 0u, __ATOMIC_ACQ_REL) != 0u;
 }
 
+// Takes one pending notification. Only the consumer decrements, so the value
+// cannot fall below zero between the check and the subtraction.
+static int take_one_u32(volatile uint32_t *value) {
+    if (load_u32(value) == 0u) return 0;
+    sub_u32(value);
+    return 1;
+}
+
 static uintptr_t encode_handle(uint32_t session_index, uint32_t subscriber_index, uint32_t generation) {
     return ((uintptr_t)generation << ZENOH_PICO_HANDLE_GENERATION_SHIFT) |
            ((uintptr_t)session_index << ZENOH_PICO_HANDLE_SESSION_SHIFT) | (uintptr_t)subscriber_index;
@@ -230,8 +238,15 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
 
 void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue) {
     if (!queue) return;
+    // The report first: whoever sees the count then also finds the report.
+    add_u32(&queue->report_oversized, 1u);
     add_u32(&queue->oversized, 1u);
-    store_u32(&queue->report_oversized, 1u);
+}
+
+void zenoh_pico_queue_note_unsupported_encoding(ZenohPicoQueue *queue) {
+    if (!queue) return;
+    add_u32(&queue->report_unsupported_encodings, 1u);
+    add_u32(&queue->unsupported_encodings, 1u);
 }
 
 axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
@@ -244,9 +259,10 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     uint32_t read = __atomic_load_n(&queue->read_index, __ATOMIC_RELAXED);
     uint32_t write = load_u32(&queue->write_index);
     if (read == write) {
-        // The queue is drained, so a pending drop is reported once here.
+        // The queue is drained, so the pending notifications are reported here.
         if (take_u32(&queue->report_full)) return AXOLOTY_ZENOH_QUEUE_FULL;
-        if (take_u32(&queue->report_oversized)) return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
+        if (take_one_u32(&queue->report_oversized)) return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
+        if (take_one_u32(&queue->report_unsupported_encodings)) return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
         return AXOLOTY_ZENOH_QUEUE_EMPTY;
     }
     ZenohPicoFrame *frame = &queue->frames[read % ZENOH_PICO_QUEUE_CAPACITY];
@@ -282,4 +298,8 @@ uint32_t zenoh_pico_queue_dropped(const ZenohPicoQueue *queue) {
 
 uint32_t zenoh_pico_queue_oversized(const ZenohPicoQueue *queue) {
     return queue ? load_u32(&queue->oversized) : 0u;
+}
+
+uint32_t zenoh_pico_queue_unsupported_encodings(const ZenohPicoQueue *queue) {
+    return queue ? load_u32(&queue->unsupported_encodings) : 0u;
 }
