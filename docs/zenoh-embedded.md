@@ -179,9 +179,67 @@ session. `framesDropped` counts reports, and one report can cover several frames
 The queue length is firmware's own. `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` in
 Core's facade header is the length for hosts, which is 1,024 frames since Core
 1.4.0. The facade contract allows each implementation its own length of at least
-four frames. The shared contract suite reads the length from that macro, so a
-harness that runs the suite against this backend must supply a `CAxolotyZenoh`
-module whose header sets the macro to `ZENOH_PICO_QUEUE_CAPACITY`.
+four frames.
+
+## The shared contract suite
+
+Core owns one test suite for every implementation of the facade.
+`Tests/embedded/run-zenoh-contract-suite.sh` runs it against the zenoh-pico
+backend, on a host. It is part of `Tools/verify.sh --tier build` and required in
+CI. It is not a device result.
+
+- The suite, its fixture and the facade header come from the prepared Core commit
+  through `git archive`, into scratch. Nothing of Core is copied into this
+  repository.
+- The backend is the production source, over the pinned zenoh-pico built with the
+  options of `Platforms/esp32c6-idf/components/zenoh_pico/CMakeLists.txt`. The
+  runner stops when one of them differs.
+- The test publisher uses the pinned zenoh-c, as hosts do. zenoh-c and zenoh-pico
+  define the same names, so the backend is a shared library that exports the
+  facade only.
+- The harness sets the receive queue length that the suite reads to the
+  firmware's four frames.
+
+**The suite runs through a router.** It opens peer sessions without an endpoint.
+zenoh-pico cannot do that (see [below](#why-peer-mode-and-scouting-are-off)), and
+firmware does not ship peer mode. `Tests/zenoh-contract/backend/contract_backend.c`
+opens a client session to a local `zenohd` instead, so the suite tests the mode
+that firmware ships.
+
+`Tests/zenoh-contract/known-failures.json` lists the tests that fail, each with a
+reason. A `divergence` is a consequence of the router and stays. A `gap` is a
+missing part of the backend. The check fails when another test fails, and also
+when a listed test passes.
+
+## Why peer mode and scouting are off
+
+The first release was planned as a client of a router, so every other feature was
+compiled out. Core's `docs/dependencies/zenoh.md` calls these options a starting
+point for a constrained target, not a measured optimum. No technical problem was
+the reason. Router-less boards are a separate question
+([#60](https://github.com/phynics/axoloty-embedded/issues/60)).
+
+Turning them on is cheap in flash. `esp32c6-sensor-node-zenoh`, Core 1.0.1, built
+on 2026-12-25; static RAM did not change, and heap was not measured:
+
+| Options | Image | Added |
+|---|---:|---:|
+| As shipped | 739,552 B | |
+| `Z_FEATURE_UNICAST_PEER` | 745,744 B | 6,192 B |
+| Also `Z_FEATURE_SCOUTING` and `Z_FEATURE_LINK_UDP_MULTICAST` | 750,384 B | 10,832 B |
+
+It would not let the contract suite open its peer sessions. The same zenoh-pico
+revision on a host gave:
+
+| Peer session | As shipped | All options on |
+|---|---|---|
+| No endpoint | fails | fails |
+| No endpoint, finds another zenoh-pico peer by scouting | fails | fails |
+| Listens on, or connects to, a given address | fails | works |
+
+zenoh-pico needs an address or a host that answers its scouting message, and its
+own peers do not answer. zenoh-c opens such a session because it listens on a port
+that the system chooses. Boards without a router therefore need given addresses.
 
 ## zenoh-pico incompatibilities
 
