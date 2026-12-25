@@ -12,7 +12,7 @@ stays Embedded-Swift compatible. The split is tracked by
 | Profile | Application × platform × transport | Builds | Device qualification |
 |---|---|---|---|
 | [`esp32c6-mqtt`](./Profiles/esp32c6-mqtt) | device-smoke-agent × ESP32-C6 (ESP-IDF) × ESP-IDF MQTT | yes; not checked for reproducibility at the locked Core | **none for the locked Core**: the certificates up to `1.0.1-embedded.1` are for an older Core and [revoked](./releases/revocations/esp32c6-mqtt) |
-| [`esp32c6-zenoh`](./Profiles/esp32c6-zenoh) | device-smoke-agent × ESP32-C6 (ESP-IDF) × zenoh-pico 1.10.0 | yes; not checked for reproducibility at the locked Core | **none for the locked Core**: `1.0.1-embedded.1` is for Core 1.0.1 and [superseded](./releases/revocations/esp32c6-zenoh). History: C-only carrier scenario passed on device ([#8](https://github.com/phynics/axoloty-embedded/issues/8)); open work is in the [roadmap](https://github.com/phynics/axoloty-embedded/issues/162) |
+| [`esp32c6-zenoh`](./Profiles/esp32c6-zenoh) | device-smoke-agent × ESP32-C6 (ESP-IDF) × zenoh-pico 1.10.2 | yes; not checked for reproducibility at the locked Core | **none for the locked Core**: `1.0.1-embedded.1` is for Core 1.0.1 and [superseded](./releases/revocations/esp32c6-zenoh). History: C-only carrier scenario passed on device ([#8](https://github.com/phynics/axoloty-embedded/issues/8)); open work is in the [roadmap](https://github.com/phynics/axoloty-embedded/issues/162) |
 
 Both profiles requalify on hardware against a tagged Core release under the
 [finalization plan](https://github.com/phynics/axoloty/issues/796#issuecomment-6047498382).

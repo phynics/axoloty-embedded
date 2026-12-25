@@ -12,10 +12,10 @@ import { analyzeRecovery, analyzeRouterRestart, parseRouterLog } from "./router-
 const SCENARIOS = {
   "wifi-recovery": {
     protocol: "Wi-Fi drop forced once at boot by the firmware (esp_wifi_disconnect), before application traffic; "
-      + "a pinned zenohd 1.10.0 kept its debug log; a Core host peer then completed a CBOR exchange",
+      + "a pinned zenohd 1.10.2 kept its debug log; a Core host peer then completed a CBOR exchange",
   },
   "router-restart": {
-    protocol: "the pinned zenohd 1.10.0 process was stopped and a new one started on the same port after the device "
+    protocol: "the pinned zenohd 1.10.2 process was stopped and a new one started on the same port after the device "
       + "had connected, before the host peer attached; the router logs were kept; a Core host peer then completed a CBOR exchange",
   },
 };

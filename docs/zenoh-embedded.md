@@ -42,15 +42,13 @@ instead, which is why the two are alternatives rather than stages.
 | Field | Value |
 |---|---|
 | Component | `eclipse-zenoh/zenoh-pico` |
-| Version | `1.10.0` |
-| Revision | `96006957fddef401c20c8c2d813c2a630b666974` |
+| Version | `1.10.2` |
+| Revision | `6a881c21dad1f778d0529eb9f297bea339016526` |
 | License | `Apache-2.0 OR EPL-2.0` |
 
-The version and revision come from `phynics/axoloty` issue `#797` and its
-`docs/dependencies/zenoh.md` (fetched branch `exploration/zenoh`). This
-repository did not choose them and cannot verify them here. `#797` records the
-`1.10.0` tag as an annotated tag object and gives the commit it points at; the
-revision above is that commit. All three Zenoh components (`zenoh`, `zenoh-c`,
+The version and revision come from `docs/dependencies/zenoh.md` of `phynics/axoloty`
+at v1.7.0. This repository does not choose them. The `1.10.2` tag is an annotated tag
+object; the revision above is the commit it points at. All three Zenoh components (`zenoh`, `zenoh-c`,
 `zenoh-pico`) ship as one release train and must move together, so this pin
 must move whenever the host `zenoh-c` pin in Axoloty moves.
 
@@ -181,7 +179,7 @@ A dropped frame found the queue full when the callback looked; the consumer may
 have made room before the drop was complete.
 
 The queue accepts several producers, although it has only one today. zenoh-pico
-1.10.0 runs the read, lease, keep-alive and reconnect jobs of a session on one
+1.10.2 runs the read, lease, keep-alive and reconnect jobs of a session on one
 thread, its background executor, and calls a subscriber only from the read job.
 The other ways to a callback are not used here: delivery of a session's own
 publications (`Z_FEATURE_LOCAL_SUBSCRIBER`) and liveliness are compiled out, and
@@ -221,6 +219,13 @@ CI. It is not a device result.
   facade only.
 - The runner sets the receive queue length in the staged header, which the suite
   reads, to the firmware's four frames.
+- The backend leaves out `axoloty_zenoh_link_status()`,
+  `axoloty_zenoh_declare_liveliness()`, `axoloty_zenoh_watch_liveliness()` and
+  `axoloty_zenoh_poll_liveliness()`. The facade contract marks them as host only and
+  lets firmware leave them out; hosts then use the presence lease of the device.
+  The shared suite does not call them, so they need no entry in
+  `known-failures.json`. They are a decision, not a gap
+  ([#160](https://github.com/phynics/axoloty-embedded/issues/160)).
 
 **The suite runs through a router.** It opens peer sessions without an endpoint.
 zenoh-pico cannot do that (see [below](#why-peer-mode-and-scouting-are-off)), and
@@ -273,7 +278,7 @@ that the system chooses. Boards without a router therefore need given addresses.
 ## zenoh-pico incompatibilities
 
 These are real differences between the facade contract and what pinned
-`zenoh-pico 1.10.0` can do. None of them is hidden behind a special case in the
+`zenoh-pico 1.10.2` can do. None of them is hidden behind a special case in the
 backend; each is visible in the code or in a returned result code.
 
 - **The fixed five-second unicast open is an acceptance check, not a
@@ -361,7 +366,8 @@ works around pinned `zenoh-pico 1.10.0` on ESP-IDF
 A scratch copy of zenoh-pico that set `SO_RCVTIMEO` from `tout`, also with the
 workaround disabled, gave a keep-alive cadence of about 3.4 s and no lease expiry.
 That was an experiment only: this repository has no patch mechanism for pinned
-source. Remove the workaround when the pinned zenoh-pico sets a receive timeout on
+source. zenoh-pico 1.10.2 has the same socket and executor code, so the workaround
+stays. Remove it when the pinned zenoh-pico sets a receive timeout on
 that socket, and rerun `router-restart` and `wifi-recovery` when you do.
 
 `router_absent_then_present` is unavailable by design in the device carrier

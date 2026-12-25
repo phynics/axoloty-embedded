@@ -9,9 +9,9 @@
 
 set -eu
 
-version=1.10.0
+version=1.10.2
 archive="zenoh-$version-x86_64-unknown-linux-gnu-standalone.zip"
-sha256=43de097382e3db4f95903cbadbbf472a21fbea53d6a3193606ae12b034a20881
+sha256=319a29fe9a5883103d2f96acc31643435a9453e95d2350f5f2572c56d85092a5
 destination="$1/zenohd-$version"
 
 if [ ! -x "$destination/zenohd" ]; then

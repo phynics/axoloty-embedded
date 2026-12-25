@@ -290,7 +290,8 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 # `sleeping_idx` in `_z_executor_get_next_fut` as maybe uninitialized. It is a
 # false positive: the queue pop that writes it follows a non-empty peek, and the
 # compiler cannot see that across the call. Keep the warning for this one file
-# of pinned upstream source, without failing the build on it.
+# of pinned upstream source, without failing the build on it. zenoh-pico 1.10.2
+# initializes the variable, so this option can go in a change of its own.
 set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/executor.c"
     PROPERTIES COMPILE_OPTIONS "-Wno-error=maybe-uninitialized"
 )

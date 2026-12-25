@@ -570,7 +570,7 @@ struct ZenohCarrier: ~Copyable {
     /// router had closed the session. Sending from the polling thread does not
     /// depend on that executor. Three seconds is about a third of the lease.
     ///
-    /// Remove this when the pinned zenoh-pico sets a receive timeout on that socket.
+    /// zenoh-pico 1.10.2 has the same code there. Remove this when the pinned one sets a receive timeout on that socket.
     static let keepAliveIntervalMS: UInt64 = 3_000
 
     /// Sends a keep-alive when the session has been silent for

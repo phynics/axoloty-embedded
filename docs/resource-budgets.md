@@ -61,10 +61,9 @@ toolchain. Relocking Core or changing the SDK means measuring again and
 resetting the budgets with new evidence.
 
 **The budgets still have Core v1.0.1 as their basis.** The Core lock is at
-v1.6.1, and no limit was changed for it. The images were measured again and pass
-the old limits, but no device ran them, so the heap and stack floors have no
-measurement at v1.6.1. The figures are in
-[Core v1.6.1: sizes only](#core-v161-sizes-only).
+v1.7.0, and no limit was changed for it. No device ran an image after v1.0.1, so the
+heap and stack floors have no measurement at the lock. The sizes are in
+[Sizes after Core v1.0.1](#sizes-after-core-v101).
 
 ## Application state limit
 
@@ -494,10 +493,12 @@ The smoke application runs with the 128 KiB main stack of `sdkconfig.defaults`; 
 production configuration uses 36 KiB. The parse timings are in
 [esp32c6-wire-parse-time.md](evidence/esp32c6-wire-parse-time.md).
 
-## Core v1.6.1: sizes only
+## Sizes after Core v1.0.1
 
-The lock moved to Core `v1.6.1` (`26f1b920a56cab5d8a6265bbe08b55fd4113e765`) under
-[#162](https://github.com/phynics/axoloty-embedded/issues/162). These are local
+The lock moved from Core v1.0.1 to v1.7.0 under
+[#178](https://github.com/phynics/axoloty-embedded/issues/178). The images were not
+measured at v1.7.0 yet. The table is an intermediate measurement at Core v1.6.1
+(`26f1b920a56cab5d8a6265bbe08b55fd4113e765`) with zenoh-pico 1.10.0. These are local
 builds in the development container, not release artifacts: the smoke images at
 firmware revision `47e1dee`, the sensor-node images (placeholder network header) at
 `f4dfe5b`. The Core v1.0.1 figure is in parentheses. Sizes in bytes.
@@ -511,9 +512,9 @@ firmware revision `47e1dee`, the sensor-node images (placeholder network header)
 | Flash text left in the budget | 1,870 | 2,744 | 40,066 | 29,336 |
 
 All four pass their budgets, and no budget changed. The smoke images have almost no
-flash text left: the next Core revision can exceed the limit.
+flash text left: the next change can exceed the limit.
 
-**Not measured at Core v1.6.1:** the minimum free heap, the main stack remaining and
+**Not measured after Core v1.0.1:** the minimum free heap, the main stack remaining and
 every timing. They need a device run. The runtime floors in `profile.json` and every
 heap, stack and timing figure in this document are from Core v1.0.1 or older. The
 `basis` strings in `profile.json` name Core v1.0.1 and stay, because the limits come
