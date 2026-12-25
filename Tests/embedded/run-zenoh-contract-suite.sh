@@ -198,6 +198,16 @@ python3 "$harness/unsubscribe-in-flight.py" "$port" "$work/unsubscribe-in-flight
 echo "Zenoh facade contract $contract, Core $core_sha"
 python3 "$script_dir/check-zenoh-contract-results.py" \
     "$work/results-swift-testing.xml" "$harness/known-failures.json" "$suite_status" || {
+    # CI keeps no files, so the output has to be enough to diagnose a failure.
+    issues=$(awk '/recorded an issue/ { show = 1; print; next } /^↳/ { if (show) print; next } { show = 0 }' \
+        "$work/suite.log")
+    if [ -n "$issues" ]; then
+        echo "Every failed assertion, known failures included:" >&2
+        printf '%s\n' "$issues" | head -n 200 >&2
+    else
+        echo "The suite recorded no failed assertion. The end of its log:" >&2
+        tail -n 40 "$work/suite.log" >&2
+    fi
     echo "Zenoh contract suite: the full log is $work/suite.log" >&2
     exit 1
 }
