@@ -10,8 +10,7 @@
 #
 # On MQTT, SwiftPM builds the host peer from the pinned Core revision in
 # axoloty-core.lock.json, and nothing is read from a sibling Core checkout. On
-# Zenoh, AxolotyZenoh is a subdirectory package SwiftPM cannot resolve from a URL,
-# so the peer builds from the checkout the Core preparation report names, which
+# Zenoh, the peer builds from the checkout the Core preparation report names, which
 # must be clean and at the locked revision. This repository vendors no Core source.
 #
 # Environment:
