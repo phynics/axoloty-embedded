@@ -204,7 +204,7 @@ int main(void) {
     if (axoloty_wifi_ssid_length != 32 || axoloty_wifi_password_length != 63) fail("a length is wrong");
     if (strcmp(axoloty_mqtt_host, entry("host")->bytes) != 0 || axoloty_mqtt_port != 65535) fail("the broker is wrong");
     unsigned char endpoint[128];
-    char expected[128];
+    char expected[sizeof(((Entry *)0)->bytes) + sizeof("tcp/:65535")];
     const int length = axoloty_zenoh_copy_endpoint(endpoint, (int)sizeof(endpoint));
     snprintf(expected, sizeof(expected), "tcp/%s:65535", entry("host")->bytes);
     if (length != (int)strlen(expected) || memcmp(endpoint, expected, (size_t)length) != 0) fail("the endpoint is wrong");
