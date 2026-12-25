@@ -123,23 +123,26 @@ This also holds for the smoke profiles: **the smoke harness budgets in the table
 below describe images built without a network stack** and must not be read as
 the cost of a node that can join a network.
 
-A build of a profile that selects `"configuration": "production"` with no
-`AXOLOTY_NETWORK_CONFIG_HEADER` therefore stages a sizing-only placeholder header
-(documentation-range address 192.0.2.1, SSID `sizing-only`, port 1883, no secret).
-It links the network stack, so the size gate measures the right image. The size
-report records `configuration.networkConfigured` and, for a placeholder,
-`configuration.networkPlaceholder: true`. The placeholder image is never device
-evidence: the device runners always generate a real header, and the evidence
-writer refuses an image whose report says placeholder or unconfigured.
+A profile that selects `"configuration": "production"` reads its network settings
+from flash ([network settings](network-settings.md)). Its image links the network
+stack and holds no setting, so the size gate, the device runs and the release all use
+the same file. The size report records `configuration.networkConfigured: true` and
+`configuration.networkSettings: "flash"`. The device runners refuse any other image.
 
-The placeholder and the real-credential image differ in constants only:
+**The measurements below are older.** They come from images with compiled settings:
+"placeholder" is an image built with documentation-range values, and "credentialed" is
+one built with a real private header. The two have nearly the same size, but they are
+different images. Settings of another length move the code behind them: two builds that
+differed only in their settings differed in 556,115 of about 739,600 bytes
+([#167](https://github.com/phynics/axoloty-embedded/issues/167)). A result from one
+therefore says nothing exact about the other.
 
 | Profile | Placeholder image | Real-credential image | Difference |
 |---|---|---|---|
 | `esp32c6-sensor-node-mqtt` | 840,128 B | 840,192 B | 64 B |
 | `esp32c6-sensor-node-zenoh` | 737,360 B | 737,408 B | 48 B |
 
-Static RAM and `.bss` are identical. The budgets below leave 10 percent, far
+Static RAM and `.bss` have the same size. The budgets below leave 10 percent, far
 more than this difference.
 
 ### Per-profile table
@@ -223,7 +226,7 @@ minimum free heap (277,940 and 272,736 B) and stack remaining (7,292 and
 7,684 B) stayed above the floors. The evidence is in
 `docs/evidence/<profile>-sensor-node-recovery-cycles.json`. The MQTT carrier now
 also resets its will, subscriptions and reconnect baseline on disconnect.
-The run script refuses a placeholder or unconfigured image before flashing.
+The run script refuses an image that does not read its settings from flash.
 
 ### Other notes
 
@@ -239,10 +242,10 @@ The run script refuses a placeholder or unconfigured image before flashing.
   on TCP 1883 but not on 7447. The firewall rule was not read, so the cause is not
   known. An operator picks a port the board can reach.
 - **Not covered.** The deferred independence exercises (#79) and the D8/D9
-  exercises were not run. The runtime evidence binds to the credentialed image,
-  whose SHA-256 differs from the placeholder release image, so a release
-  certificate that requires the `sensor-node-runtime` check for the release
-  artifact stays unqualified until that binding is decided.
+  exercises were not run. The runtime evidence above ran on images with compiled
+  settings, so it does not count for the release image. The three required checks
+  must run again on that image before a sensor-node profile can be certified
+  ([releases](releases.md#sensor-node-certificates)).
 
 ## F6: carrier buffers sized from the application's capacities
 

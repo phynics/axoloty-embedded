@@ -54,6 +54,9 @@ architectural assumption.
 See the [Embedded application and platform ABI](./docs/embedded-abi.md) for
 the entry contract, capability tables, manifests, and extension workflow.
 
+The sensor-node profiles take their Wi-Fi and router settings from flash. See
+[network settings](./docs/network-settings.md).
+
 ## Exact Core dependency
 
 [`axoloty-core.lock.json`](./axoloty-core.lock.json) names the exact Axoloty

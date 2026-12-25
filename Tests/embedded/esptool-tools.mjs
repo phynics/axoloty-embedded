@@ -15,6 +15,20 @@ export function flashFirmware(esptool, device, proofRoot) {
   ], { cwd: path.join(proofRoot, "build"), stdio: "inherit" });
 }
 
+// Replaces the board's NVS partition with the network settings in this process's
+// environment and leaves the chip in its bootloader. The settings are not part of
+// the image, so the flashed file stays the release file. The tool gets the values
+// from the environment only; the command line names none.
+export function writeNetworkSettings(device, transport) {
+  const names = { "zenoh-pico": "zenoh", "mqtt-espidf": "mqtt" };
+  if (!Object.hasOwn(names, transport)) throw new Error(`no network settings for transport ${transport}`);
+  execFileSync("python3", [
+    path.resolve(import.meta.dirname, "../../Platforms/esp32c6-idf/tools/network-settings.py"),
+    "write", "--transport", names[transport], "--port", device,
+    "--before", "default_reset", "--after", "no_reset",
+  ], { stdio: ["ignore", "inherit", "inherit"] });
+}
+
 // Starts the flashed firmware.
 export function runFirmware(esptool, device) {
   execFileSync("python3", [esptool, "--chip", "esp32c6", "--port", device, "run"], { stdio: "inherit" });

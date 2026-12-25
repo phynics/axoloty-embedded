@@ -2,6 +2,9 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 # Build and run one production sensor profile. The caller supplies a compiled
 # host peer, expected board MAC, device, private network environment and scratch.
+# The image is the release image: it holds no network setting. The runner flashes
+# it, then writes the settings from the environment to the NVS partition with
+# network-settings.py, which replaces what the board held there.
 set -eu
 umask 077
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -19,10 +22,7 @@ require_network_env "$network"
 require_broker_reachable "$network"
 [ -x "$SENSOR_HOST_PEER" ] || { echo "host peer missing" >&2; exit 69; }
 root="$AXOLOTY_SCRATCH/device/$profile"
-config="$root/axoloty_network_config.h"
 mkdir -p "$root/working-evidence"
-trap 'rm -f "$config" "$root/platform/main/axoloty_network_config.h"' EXIT
-AXOLOTY_NETWORK_PROFILE="$network" node "$script_dir/generate-network-config.mjs" "$config"
 # A failed build must not leave the previous run's `passed` result in place.
 clear_run_results "$root/working-evidence"
 case "${SENSOR_MODE:-normal}" in
@@ -31,7 +31,7 @@ case "${SENSOR_MODE:-normal}" in
 esac
 build_status=0
 AXOLOTY_PROOF_RUN_ID="$profile" EMBEDDED_PROOF_ROOT="$root" EMBEDDED_BUILD_DIR="$root/build" \
-  EMBEDDED_EVIDENCE_DIR="$root/working-evidence" AXOLOTY_NETWORK_CONFIG_HEADER="$config" \
+  EMBEDDED_EVIDENCE_DIR="$root/working-evidence" \
   CMAKE_BUILD_PARALLEL_LEVEL=4 "$repo_root/Profiles/$profile/build.sh" || build_status=$?
 if [ "$build_status" -ne 0 ]; then
   write_unexecuted_evidence "$repo_root/docs/evidence/$profile-$check.json" "$check" \

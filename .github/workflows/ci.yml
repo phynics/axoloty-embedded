@@ -112,6 +112,7 @@ jobs:
           --require build:runtime-identity
           --require build:shared-flags
           --require build:network-cleanup
+          --require build:network-settings
           --require build:mqtt-host-seam
           --require build:profile-isolation
           --require build:unsupported-validator

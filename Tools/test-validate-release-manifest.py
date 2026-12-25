@@ -299,7 +299,7 @@ with tempfile.TemporaryDirectory() as temporary:
             document["compatibility"]["status"] = status
             return document
 
-        for state in ("configured", "placeholder"):
+        for state in ("configured", "flash"):
             net_report = variant_report_for(state)
             assert net_report["enforcement"]["status"] == "not-applicable", state
             assert net_report["configuration"]["networkConfigured"] is True
@@ -345,8 +345,8 @@ with tempfile.TemporaryDirectory() as temporary:
             lambda r: r["configuration"].update(name="production"),
             lambda r: r["configuration"].update(sdkconfigSha256="z"),
             lambda r: r["configuration"].update(networkConfigured="yes"),
-            lambda r: r["configuration"].update(networkPlaceholder=True, networkConfigured=False),
-            lambda r: r["configuration"].update(networkPlaceholder=False),
+            lambda r: r["configuration"].update(networkSettings="flash", networkConfigured=False),
+            lambda r: r["configuration"].update(networkSettings="header"),
             lambda r: r["configuration"].update(extra=1),
             lambda r: r.update(enforcement={"status": "not-configured", "reason": "the profile declares no build budgets"}, budgets=None),
         ]
@@ -372,10 +372,10 @@ with tempfile.TemporaryDirectory() as temporary:
         assert module.validate_size_report(variant["resources"]["report"], variant, variant_profile) == []
         variant["qualification"]["status"] = "qualified"
         assert module.validate_size_report(variant["resources"]["report"], variant, variant_profile)
-        # A placeholder-built report is valid and says so; runtime budgets are declared floors.
-        placeholder_doc = copy.deepcopy(with_report)
-        placeholder_doc["resources"]["report"]["configuration"].update(networkPlaceholder=True)
-        assert module.validate_size_report(placeholder_doc["resources"]["report"], placeholder_doc, profile_doc) == []
+        # A report of an image with its settings in flash is valid and says so; runtime budgets are declared floors.
+        flash_doc = copy.deepcopy(with_report)
+        flash_doc["resources"]["report"]["configuration"].update(networkSettings="flash")
+        assert module.validate_size_report(flash_doc["resources"]["report"], flash_doc, profile_doc) == []
         runtime_profile = copy.deepcopy(profile_doc)
         runtime_profile["budgets"]["runtime"] = {"minimumFreeHeapBytes": 242000, "stackRemainingBytes": 2000}
         assert module.validate_size_report(with_report["resources"]["report"], with_report, runtime_profile) == []
@@ -705,6 +705,106 @@ writeEvidenceRecord(record, output, { withheldDir: output + ".withheld" });
                 "reason": "Superseded by the requalification.",
             })
             require(run(dry, published, "--require-qualified", "--allow-revoked"), 0, "%s: the superseded certificate did not leave through its revocation" % profile)
+
+        # --- A sensor-node certificate (#167). ----------------------------------
+        # The tested file is the released file, so all three checks name the release
+        # checksum. The profiles' own check lists are used, the real writers write
+        # the records and the size report, and the real generator the manifest.
+        sensor_checks = ["sensor-node-runtime", "sensor-node-recovery-cycles", "sensor-node-largest-frame"]
+        for profile, transport in (("esp32c6-sensor-node-mqtt", "mqtt-espidf"), ("esp32c6-sensor-node-zenoh", "zenoh-pico")):
+            repo = base / ("sensor-" + profile)
+            published = fixture(repo, profile, transport)
+            published.unlink()
+            shutil.rmtree(repo / "docs" / "evidence")
+            (repo / "Applications" / "sensor-node").mkdir()
+            real_profile = json.loads((ROOT / "Profiles" / profile / "profile.json").read_text(encoding="utf-8"))
+            required_checks = real_profile["qualification"]["requiredChecks"]
+            if [(item["check"], item["artifact"]) for item in required_checks] != [(check, "release") for check in sensor_checks]:
+                raise SystemExit("%s does not require the three sensor-node checks on the release image" % profile)
+            profile_path = repo / "Profiles" / profile / "profile.json"
+            sensor_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+            sensor_profile.update(application="sensor-node", configuration="production",
+                                  qualification={"requiredChecks": required_checks})
+            write_json(profile_path, sensor_profile)
+            build = base / (profile + "-build")
+            build.mkdir()
+            artifact = build / "axoloty-swift.bin"
+            artifact.write_bytes(profile.encode())
+            image = hashlib.sha256(profile.encode()).hexdigest()
+            write_json(build / "policy.json", {"schema": "axoloty.app-static-storage-policy.v1", "profile": profile, "status": "enforced"})
+            write_json(build / "preparation.json", {"schemaVersion": 1, "status": "prepared", "core": {"sha": LOCK["revision"], "dirty": False}, "contractSHA256": "c" * 64})
+            write_json(build / "provenance.json", {"schemaVersion": 1, "status": "passed", "core": {"sha": LOCK["revision"], "dirty": False},
+                                                   "firmware": {"revision": REVISION, "dirty": False},
+                                                   "artifact": {"path": str(artifact), "sha256": image, "byteCount": len(profile)},
+                                                   "toolchain": {"swift": "fixture", "espIdf": "fixture", "target": "esp32c6"}})
+
+            def sensor_manifest(network_state="flash"):
+                """Runs the real size report writer and manifest generator."""
+                subprocess.run(["node", str(writer), str(artifact), str(artifact), str(partition), str(profile_path), str(build / "policy.json"),
+                                str(build / "preparation.json"), str(sdkconfig_path), network_state, str(build / "size.json"), str(size_tool)],
+                               check=True, capture_output=True)
+                environment = {key: value for key, value in os.environ.items() if key != "AXOLOTY_PREVIEW_CORE_REVISION"}
+                subprocess.run(["node", str(GENERATOR), str(repo), str(profile_path), str(repo / "axoloty-core.lock.json"), str(repo / "VERSION"),
+                                str(build / "preparation.json"), str(build / "provenance.json"), str(build / "manifest.json")],
+                               check=True, capture_output=True, env=environment)
+                return json.loads((build / "manifest.json").read_text(encoding="utf-8"))
+
+            records = {check: write_record(repo, profile, check, "0", "passed", image, REVISION, "unit-0") for check in sensor_checks}
+            qualified = sensor_manifest()
+            write_json(published, qualified)
+            require(run(repo, published, "--require-qualified"), 0, "%s: three passed records on the release image were refused" % profile)
+
+            def refuse(document, message, reason):
+                write_json(published, document)
+                result = run(repo, published, "--require-qualified")
+                require(result, 1, "%s: %s" % (profile, message))
+                if reason not in result.stderr:
+                    raise SystemExit("%s: %s: expected %r in:\n%s" % (profile, message, reason, result.stderr))
+
+            def forged():
+                """The generator's manifest for the current records, edited to claim it is qualified."""
+                document = sensor_manifest()
+                if document["qualification"]["status"] != "unqualified":
+                    raise SystemExit("%s: the generator qualified a bad record" % profile)
+                document["qualification"]["status"] = document["compatibility"]["status"] = "qualified"
+                return document
+
+            # Each check on its own must name this image and this Core, and must have
+            # passed. A forged status does not help, and neither does a missing record.
+            for check, record_path in records.items():
+                good = record_path.read_text(encoding="utf-8")
+                for field, value, message in (("firmwareSHA256", "e" * 64, "another checksum"),
+                                              ("coreRevision", "e" * 40, "another Core revision"),
+                                              ("status", "failed", "a failed status")):
+                    write_json(record_path, {**json.loads(good), field: value})
+                    refuse(forged(), "%s with %s was accepted" % (check, message),
+                           "required check %s has a record that did not pass for this build" % check)
+                record_path.unlink()
+                refuse(forged(), "a missing %s was accepted" % check, "required check %s has no record" % check)
+                record_path.write_text(good, encoding="utf-8")
+
+                # The profile itself cannot drop a check, or move it to a variant image.
+                for message, checks in (("dropped", [item for item in required_checks if item["check"] != check]),
+                                        ("ran on a variant", [{**item, "artifact": "variant"} if item["check"] == check else item for item in required_checks])):
+                    write_json(profile_path, {**sensor_profile, "qualification": {"requiredChecks": checks}})
+                    refuse(sensor_manifest(), "a profile where %s %s was accepted" % (check, message),
+                           "must require check %s on the release image" % check)
+                write_json(profile_path, sensor_profile)
+
+            # An image with compiled settings holds credentials; it is never released.
+            for state in ("configured", "unconfigured"):
+                refuse(sensor_manifest(state), "a %s image was accepted" % state, "reads its network settings from flash")
+            write_json(published, sensor_manifest())
+            require(run(repo, published, "--require-qualified"), 0, "%s: restoring the records did not restore the certificate" % profile)
+
+            # The records in this repository come from images with compiled settings.
+            # They must not certify the release image.
+            shutil.rmtree(repo / "docs" / "evidence")
+            for source in sorted((ROOT / "docs" / "evidence").glob(profile + "-*.json")):
+                record = json.loads(source.read_text(encoding="utf-8"))
+                if record.get("firmwareSHA256") != image:
+                    write_json(repo / "docs" / "evidence" / source.name, record)
+            refuse(forged(), "records of other images were accepted", "required check sensor-node-runtime has")
 
     # The writer refuses to record a device run it cannot name a revision for.
     if shutil.which("node"):

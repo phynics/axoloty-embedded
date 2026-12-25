@@ -159,20 +159,20 @@ fi
 axoloty_clear_stale_profile_cache "$build_dir"
 mkdir -p "$build_dir"
 
-# A production configuration is sized with the network stack linked: without a
-# network header no Wi-Fi or TCP/IP code is built, and the size would not be a
-# working node's. With no operator header, such a build stages a sizing-only
-# placeholder (see profile-build-env.sh).
+# A production image reads its network settings from flash
+# (docs/network-settings.md). It holds none, so one file is both tested and
+# released, and it links the network stack a working node needs.
 network_mode=""
 if [ "$build_configuration" = production ]; then
-    network_mode=placeholder
+    network_mode=flash
 fi
 
-# Operator network configuration is a private build input: SSID, password,
-# broker host, role, and scenario live in a generated header, never in the
-# repository. The caller (a device-test harness) generates it into scratch.
-# Stage it and invalidate only the staged bootstrap object so absent, changed,
-# and removed headers are all reflected without retaining credential metadata.
+# For the other configurations the operator network configuration is a private
+# build input: SSID, password, broker host, role, and scenario live in a generated
+# header, never in the repository. The caller (a device-test harness) generates it
+# into scratch. Stage it and invalidate only the staged bootstrap object so absent,
+# changed, and removed headers are all reflected without retaining credential
+# metadata.
 axoloty_stage_network_config_header "${AXOLOTY_NETWORK_CONFIG_HEADER:-}" "$build_project_dir" "$network_mode"
 
 idf_path=${IDF_PATH:-/opt/esp/idf}

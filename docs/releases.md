@@ -142,6 +142,20 @@ from another Core revision, or (for a variant) from another firmware revision,
 blocks the certificate. `Tools/release.sh` refuses to publish an unqualified
 manifest.
 
+### Sensor-node certificates
+
+The `sensor-node` image reads its network settings from flash, so the tested file is
+the released file ([network settings](network-settings.md)). Every required check is
+`artifact: release`:
+
+- `sensor-node-runtime`
+- `sensor-node-recovery-cycles`
+- `sensor-node-largest-frame`
+
+`Profiles/<name>/qualify.sh` runs all three. The validator also holds this list for the
+application (`RELEASE_CHECKS`), so a profile cannot drop a check or accept another image
+for it, and it refuses a certificate for an image with compiled settings.
+
 ### Requalifying
 
 Evidence commits move `HEAD`, and the revision comparison is exact. So one profile

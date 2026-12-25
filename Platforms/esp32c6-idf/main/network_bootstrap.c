@@ -8,7 +8,7 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
-#include "nvs_flash.h"
+#include "network_settings.h"
 #include "embedded_shared_flags.h"
 #include "network_bootstrap.h"
 #include "freertos/FreeRTOS.h"
@@ -115,12 +115,12 @@ unsigned int axoloty_network_prepare(unsigned int overall_deadline_ms) {
     network_session_established = 0;
     if (!axoloty_transport_network_prepare()) return 0;
 
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        if (nvs_flash_erase() != ESP_OK) return 0;
-        err = nvs_flash_init();
-    }
-    if (err != ESP_OK || esp_netif_init() != ESP_OK || esp_event_loop_create_default() != ESP_OK) return 0;
+    // A storage or settings failure is reported and ends the bring-up. Never erase
+    // NVS to recover from one: it may hold the settings of a provisioned node. The
+    // Wi-Fi driver has not started here, so the data it keeps in NVS stays too.
+    // An operator repairs the partition (docs/network-settings.md).
+    if (!axoloty_network_storage_init() || !axoloty_network_settings_ready()) return 0;
+    if (esp_netif_init() != ESP_OK || esp_event_loop_create_default() != ESP_OK) return 0;
     network_event_loop_ready = 1;
     network_events = xEventGroupCreate();
     if (!network_events) goto network_prepare_failed;
@@ -291,7 +291,7 @@ unsigned int axoloty_network_cleanup(void) {
 
 int axoloty_network_configured(void) {
 #if AXOLOTY_NETWORK_CONFIGURED
-    return 1;
+    return axoloty_network_settings_ready();
 #else
     return 0;
 #endif

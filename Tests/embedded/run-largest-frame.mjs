@@ -18,12 +18,13 @@
 //   counts it in the carrier diagnostics (the seam test covers the counter).
 //   Neither session ends and the node does not advertise again.
 //
-// The runner reads build/size.json first and refuses a placeholder image.
+// The runner reads build/size.json first and refuses an image that does not
+// read its network settings from flash; it writes those separately.
 // A passing run writes docs/evidence/<profile>-sensor-node-largest-frame.json.
 import fs from "node:fs";
 import path from "node:path";
 import { captureSerial, drainSerial } from "./serial-tools.mjs";
-import { flashFirmware, runFirmware } from "./esptool-tools.mjs";
+import { flashFirmware, runFirmware, writeNetworkSettings } from "./esptool-tools.mjs";
 import { bootReasons, createRecordAssembler, judgeImageReport } from "./sensor-node-validator.mjs";
 import { deviceEvidenceRecord, writeDeviceEvidence } from "./write-device-evidence.mjs";
 import { judgeSampleEncodings, openMqttBus, openZenohBus, runFrameProbe } from "./frame-probe.mjs";
@@ -65,6 +66,7 @@ try {
   const imageProblem = judgeImageReport(JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8")));
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
   flashFirmware(esptool, device, root);
+  writeNetworkSettings(device, profile.transport);
   await drainSerial(device);
   const capture = captureSerial(device, 600, line => {
     lines.push(line);
