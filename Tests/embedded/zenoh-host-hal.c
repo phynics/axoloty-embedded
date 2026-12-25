@@ -13,6 +13,10 @@
 // definitions is linked into the same test binary, and two different
 // definitions of one type in one program is undefined behavior.
 
+#if defined(__linux__)
+#define _DEFAULT_SOURCE // getentropy, which -std=c11 hides.
+#endif
+
 #include "axoloty_zenoh.h"
 #include "zenoh_carrier_bounds.h"
 #include "zenoh_host_test.h"
@@ -20,7 +24,28 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+void host_test_fail(const char *message) {
+    fprintf(stderr, "embedded Zenoh host test failed: %s\n", message);
+    exit(1);
+}
+
+#if defined(__linux__)
+#include <unistd.h>
+
+// Embedded Swift seeds its hashing with this, and glibc before 2.36 lacks it.
+__attribute__((weak)) void arc4random_buf(void *buffer, size_t length) {
+    for (uint8_t *next = buffer; length > 0;) {
+        size_t chunk = length < 256 ? length : 256;
+        if (getentropy(next, chunk) != 0) abort();
+        next += chunk;
+        length -= chunk;
+    }
+}
+#endif
 
 enum {
     FAIL_OPEN = 1 << 0,
