@@ -36,6 +36,9 @@ enum {
     HOST_ZENOH_REPORT_FRAME_TOO_LARGE = 1 << 13,
 };
 
+/// Frames one subscription of the fake holds before it drops the newest.
+uint32_t host_zenoh_queue_capacity(void);
+
 void host_zenoh_reset(void);
 void host_zenoh_set_failures(unsigned failures);
 unsigned host_zenoh_call_count(unsigned operation);

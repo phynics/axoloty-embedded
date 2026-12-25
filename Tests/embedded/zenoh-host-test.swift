@@ -865,9 +865,11 @@ private struct EmbeddedZenohHostTest {
         // A drop is counted because Core's own poll result said the queue was
         // full, and it is not double-counted as a receive error.
         host_zenoh_set_failures(UInt32(HOST_ZENOH_REPORT_QUEUE_FULL))
-        check(poll(&carrier) == -1, "a drop surfaces as an error to the caller")
+        check(poll(&carrier) == 0, "a drop is counted and polling goes on (no error to the caller)")
         host_zenoh_set_failures(0)
         check(metric(framesDropped) == 1, "one drop")
+        check(poll(&carrier) == 0, "the drop notification is not reported twice")
+        check(metric(framesDropped) == 1, "the drop notification is counted once")
         check(metric(pollErrors) == 0, "a drop is not a poll error")
         check(metric(framesReceived) == 1, "a drop is not a received frame")
 
@@ -896,6 +898,22 @@ private struct EmbeddedZenohHostTest {
         host_zenoh_set_failures(0)
         check(metric(pollErrors) == errorsBefore + 1, "one poll error")
         check(metric(framesReceived) == 2, "a failed poll is not a received frame")
+        check(poll(&carrier) == 1, "the frame behind the failed poll is still delivered")
+
+        // A burst beyond the queue loses only the excess. The queued frames are
+        // delivered, the loss is counted, and the session keeps receiving.
+        let failuresBeforeBurst = metric(sessionFailures)
+        let receivedBeforeBurst = metric(framesReceived)
+        let capacity32 = host_zenoh_queue_capacity()
+        for _ in 0..<(capacity32 + 2) { queueSample() }
+        for _ in 0..<capacity32 { check(poll(&carrier) == 1, "a queued burst frame is delivered") }
+        check(poll(&carrier) == 0, "the excess of a burst is not an error")
+        check(metric(framesReceived) == receivedBeforeBurst + capacity32, "a burst delivers one full queue")
+        check(metric(framesDropped) == 2, "a burst adds one drop notification")
+        queueSample()
+        check(poll(&carrier) == 1, "a frame after a burst is delivered without a reconnect")
+        check(metric(sessionFailures) == failuresBeforeBurst, "a burst is not a session failure")
+        check(metric(sessionOpens) == 1, "a burst does not reopen the session")
 
         // Reconnect is counted only for a loss this carrier actually observed.
         // An already-usable session satisfies the connectivity wait and must not
@@ -943,8 +961,8 @@ private struct EmbeddedZenohHostTest {
         }
         check(text.hasPrefix("{") && text.hasSuffix("}"), "the report is one JSON object")
         check(!text.contains("\n"), "the report carries no newline")
-        check(text.contains("\"framesReceived\":2"), "the report carries the counted frames")
-        check(text.contains("\"framesDropped\":1"), "the report carries the counted drops")
+        check(text.contains("\"framesReceived\":\(metric(framesReceived))"), "the report carries the counted frames")
+        check(text.contains("\"framesDropped\":2"), "the report carries the counted drops")
         check(text.contains("\"sessionOpens\":1"), "the report carries the counted opens")
 
         // A buffer too small must say so. A truncated metric read as a zero is

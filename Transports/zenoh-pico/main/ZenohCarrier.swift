@@ -531,8 +531,9 @@ struct ZenohCarrier: ~Copyable {
 
     /// Copies one complete queued frame into caller-owned fixed storage.
     ///
-    /// Returns 1 for a frame, 0 when every queue is empty, -1 for an error
-    /// or a drop notification, and -2 when the session is closed. A frame
+    /// Returns 1 for a frame, 0 when every queue is empty, -1 for an error,
+    /// and -2 when the session is closed. A dropped frame is counted and is not
+    /// an error. A frame
     /// that does not fit caller storage is retained as pending and reported
     /// as -1, so it is never lost; the next call serves it first.
     /// Subscriptions are drained round-robin starting after the last one
@@ -632,9 +633,12 @@ struct ZenohCarrier: ~Copyable {
                     // so keep polling instead of ending it. The MQTT carrier
                     // does the same for an oversized message.
                     continue
+                case .queueFull:
+                    // The backend dropped the newest frames while the queue was
+                    // full, and reports that once. Counted above. The session is
+                    // sound, so a burst costs messages, not a reconnect.
+                    continue
                 default:
-                    // Drop notifications and transport failures surface as an
-                    // error, matching the sibling transport's overflow code.
                     return .failed
                 }
             }
