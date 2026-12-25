@@ -606,7 +606,17 @@ struct ZenohCarrier: ~Copyable {
             pollCursor = (pollCursor + 1) % Self.maximumSubscriptions
             let slot = slotAt(pollCursor)
             guard slot.active, let handle = slot.subscription else { continue }
-            switch session.poll(from: handle, into: &frames) {
+            var polled = session.poll(from: handle, into: &frames)
+            if case .result(.queueFull) = polled {
+                // The backend dropped frames while the queue was full, and
+                // reports that at the place of the gap. The session is sound, so
+                // a burst costs messages, not a reconnect. Later frames can be
+                // queued behind the report, so poll again: `noEvent` would make
+                // the caller wait although a frame is there.
+                notePollOutcome(.queueFull)
+                polled = session.poll(from: handle, into: &frames)
+            }
+            switch polled {
             case .frame:
                 // A frame is not counted as received here: it is counted when
                 // it is actually copied out into caller storage, because a
@@ -635,9 +645,8 @@ struct ZenohCarrier: ~Copyable {
                     // does the same for an oversized message.
                     continue
                 case .queueFull:
-                    // The backend dropped the newest frames while the queue was
-                    // full, and reports that once. Counted above. The session is
-                    // sound, so a burst costs messages, not a reconnect.
+                    // A second gap opened between the two polls. The next call
+                    // serves the frames behind it.
                     continue
                 case .unsupportedEncoding:
                     // The frame was delivered. Its label says nothing about the

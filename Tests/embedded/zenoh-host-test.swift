@@ -937,6 +937,17 @@ private struct EmbeddedZenohHostTest {
         check(metric(sessionFailures) == failuresBeforeBurst, "a burst is not a session failure")
         check(metric(sessionOpens) == 1, "a burst does not reopen the session")
 
+        // With steady traffic the queue is never empty. The loss is counted at the
+        // gap, and the poll that finds it still delivers the frame behind it.
+        for _ in 0..<(capacity32 + 1) { queueSample() }
+        check(poll(&carrier) == 1, "the first frame of a full queue is delivered")
+        queueSample()
+        for _ in 1..<capacity32 { check(poll(&carrier) == 1, "a frame before the gap is delivered") }
+        check(metric(framesDropped) == 2, "the gap is not reported before its place")
+        check(poll(&carrier) == 1, "the poll that reports the gap delivers the next frame")
+        check(metric(framesDropped) == 3, "the gap is reported before a later frame")
+        check(poll(&carrier) == 0, "nothing is left after the gap")
+
         // Reconnect is counted only for a loss this carrier actually observed.
         // An already-usable session satisfies the connectivity wait and must not
         // manufacture a reconnect.
@@ -984,7 +995,7 @@ private struct EmbeddedZenohHostTest {
         check(text.hasPrefix("{") && text.hasSuffix("}"), "the report is one JSON object")
         check(!containsText(text, "\n"), "the report carries no newline")
         check(containsText(text, "\"framesReceived\":\(metric(framesReceived))"), "the report carries the counted frames")
-        check(containsText(text, "\"framesDropped\":2"), "the report carries the counted drops")
+        check(containsText(text, "\"framesDropped\":3"), "the report carries the counted drops")
         check(containsText(text, "\"sessionOpens\":1"), "the report carries the counted opens")
 
         // A buffer too small must say so. A truncated metric read as a zero is

@@ -48,10 +48,6 @@ static void sub_u32(volatile uint32_t *value) {
     (void)__atomic_fetch_sub(value, 1u, __ATOMIC_ACQ_REL);
 }
 
-static int take_u32(volatile uint32_t *value) {
-    return __atomic_exchange_n(value, 0u, __ATOMIC_ACQ_REL) != 0u;
-}
-
 // Takes one pending notification. Only the consumer decrements, so the value
 // cannot fall below zero between the check and the subtraction.
 static int take_one_u32(volatile uint32_t *value) {
@@ -199,6 +195,30 @@ void zenoh_pico_callback_drain(struct axoloty_zenoh_subscription *record) {
     }
 }
 
+// Marks a gap before `position`. A pending gap at an earlier position stays.
+// Positions wrap, so they are compared by their distance, which is at most the
+// queue length.
+static void record_gap(ZenohPicoQueue *queue, uint32_t position) {
+    uint32_t gap = (position << 1) | 1u;
+    uint32_t pending = __atomic_load_n(&queue->pending_gap, __ATOMIC_RELAXED);
+    do {
+        if (pending != 0u && (int32_t)(gap - pending) >= 0) return;
+    } while (!__atomic_compare_exchange_n(&queue->pending_gap, &pending, gap, 0,
+                                          __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+}
+
+// Takes the pending gap when every frame from before it was polled.
+static int take_gap(ZenohPicoQueue *queue, uint32_t read) {
+    uint32_t pending = load_u32(&queue->pending_gap);
+    while (pending != 0u && (int32_t)(((read << 1) | 1u) - pending) >= 0) {
+        if (__atomic_compare_exchange_n(&queue->pending_gap, &pending, 0u, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
                            const void *key, uint32_t key_length,
                            const void *payload, uint32_t payload_length) {
@@ -217,8 +237,8 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
     for (;;) {
         read = load_u32(&queue->read_index);
         if (write - read >= ZENOH_PICO_QUEUE_CAPACITY) {
+            record_gap(queue, write);
             add_u32(&queue->dropped, 1u);
-            store_u32(&queue->report_full, 1u);
             return 0;
         }
         if (__atomic_compare_exchange_n(&queue->write_index, &write, write + 1u, 0,
@@ -258,15 +278,18 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     }
     uint32_t read = __atomic_load_n(&queue->read_index, __ATOMIC_RELAXED);
     uint32_t write = load_u32(&queue->write_index);
+    ZenohPicoFrame *frame = &queue->frames[read % ZENOH_PICO_QUEUE_CAPACITY];
+    // Read this before the gap: a frame queued after a gap then makes the gap
+    // visible too, and cannot overtake its report.
+    int ready = read != write && load_u32(&frame->published) != 0u;
+    if (take_gap(queue, read)) return AXOLOTY_ZENOH_QUEUE_FULL;
     if (read == write) {
-        // The queue is drained, so the pending notifications are reported here.
-        if (take_u32(&queue->report_full)) return AXOLOTY_ZENOH_QUEUE_FULL;
+        // No frame is queued, so the other notifications are reported here.
         if (take_one_u32(&queue->report_oversized)) return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
         if (take_one_u32(&queue->report_unsupported_encodings)) return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
         return AXOLOTY_ZENOH_QUEUE_EMPTY;
     }
-    ZenohPicoFrame *frame = &queue->frames[read % ZENOH_PICO_QUEUE_CAPACITY];
-    if (load_u32(&frame->published) == 0u) return AXOLOTY_ZENOH_QUEUE_EMPTY;
+    if (!ready) return AXOLOTY_ZENOH_QUEUE_EMPTY;
     if (frame->key_length > key_capacity || frame->payload_length > payload_capacity) {
         // The frame stays queued, so a caller with a large enough buffer still
         // receives it in order.

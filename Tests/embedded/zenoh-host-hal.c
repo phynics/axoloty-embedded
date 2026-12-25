@@ -23,6 +23,7 @@
 #include "zenoh_sample_validation.h"
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,6 +92,8 @@ typedef struct {
     uint32_t generation;
     uint32_t depth;
     uint32_t dropped;
+    uint32_t frames_before_gap;
+    bool has_gap;
     uint32_t key_length;
     uint32_t payload_length;
     uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES];
@@ -200,10 +203,11 @@ static int decode_subscription(const axoloty_zenoh_session_t *session,
 static void host_zenoh_push(HostSubscription *subscription, const void *key, uint32_t key_length,
                             const void *payload, uint32_t payload_length) {
     // Like the production queue: a full queue refuses the newest frame, counts
-    // it, and owes the next drained poll one coalesced notification.
+    // it, and owes one notification after the frames that are queued now.
     if (subscription->depth >= ZENOH_PICO_QUEUE_CAPACITY) {
         subscription->dropped += 1;
-        host_failures |= REPORT_QUEUE_FULL;
+        if (!subscription->has_gap) subscription->frames_before_gap = subscription->depth;
+        subscription->has_gap = true;
         return;
     }
     memcpy(subscription->key, key, key_length);
@@ -387,7 +391,12 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     if (index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (!key || !out_key_length || !payload || !out_payload_length) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     HostSubscription *state = &host_subscriptions[session_index][index];
-    // Like the production queue, emit a coalesced notification only after drain.
+    // Like the production queue, report a gap in its place and the rest only
+    // when no frame is queued.
+    if (state->has_gap && state->frames_before_gap == 0) {
+        state->has_gap = false;
+        return AXOLOTY_ZENOH_QUEUE_FULL;
+    }
     if (state->depth == 0 && (host_failures & REPORT_QUEUE_FULL) != 0) {
         host_failures &= ~(unsigned)REPORT_QUEUE_FULL;
         return AXOLOTY_ZENOH_QUEUE_FULL;
@@ -410,6 +419,7 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     *out_key_length = state->key_length;
     *out_payload_length = state->payload_length;
     state->depth -= 1;
+    if (state->has_gap) state->frames_before_gap -= 1;
     return AXOLOTY_ZENOH_OK;
 }
 

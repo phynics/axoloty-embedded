@@ -51,15 +51,20 @@ typedef struct {
 /// One subscription's bounded receive queue and its cumulative counters.
 ///
 /// The counters are cumulative for the lifetime of the queue. The report fields
-/// carry the pending poll notifications: one for all frames that a full queue
-/// dropped, and one for each oversized frame and each foreign encoding.
+/// carry the pending poll notifications: one for each oversized frame and each
+/// foreign encoding.
+///
+/// `pending_gap` is zero, or holds the position in the queue before which a full
+/// queue dropped frames: twice the position of the first drop, plus one. One
+/// report covers all frames dropped until it is polled, so a flood cannot keep
+/// the consumer busy with reports while the queue stays full.
 typedef struct {
     uint32_t read_index;
     uint32_t write_index;
     uint32_t dropped;
     uint32_t oversized;
     uint32_t unsupported_encodings;
-    uint32_t report_full;
+    uint32_t pending_gap;
     uint32_t report_oversized;
     uint32_t report_unsupported_encodings;
     uint32_t session_index;
@@ -171,7 +176,12 @@ void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue);
 /// queues its notification. The frame itself is admitted like any other.
 void zenoh_pico_queue_note_unsupported_encoding(ZenohPicoQueue *queue);
 
-/// Copies the oldest complete frame into caller storage.
+/// Copies the oldest complete frame into caller storage, or returns the next
+/// notification.
+///
+/// `AXOLOTY_ZENOH_QUEUE_FULL` comes at the place of the gap: after every frame
+/// queued before the first drop, and before any later one. The others come when
+/// no frame is queued.
 axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
                                              uint8_t *key, uint32_t key_capacity, uint32_t *out_key_length,
                                              uint8_t *payload, uint32_t payload_capacity,

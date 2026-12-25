@@ -175,6 +175,9 @@ and returns. A full queue drops the newest frame, an oversized frame is dropped
 rather than truncated, and both counters are cumulative per subscription. The
 carrier counts each of these reports and keeps polling, so neither one ends the
 session. `framesDropped` counts reports, and one report can cover several frames.
+The queue-full report comes at the place of the gap: after every frame queued
+before the first drop, and before any later frame. The other reports come when no
+frame is queued.
 
 The queue length is firmware's own. `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` in
 Core's facade header is the length for hosts, which is 1,024 frames since Core

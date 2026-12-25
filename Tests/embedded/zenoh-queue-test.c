@@ -244,6 +244,60 @@ static int queue_tests(void) {
     return 1;
 }
 
+// One step of a gap test: `K` keeps a frame, `D` drops one, `F` polls a frame,
+// `R` polls the report of a full queue, and `E` polls nothing. Kept frames are
+// numbered, and polled in that order.
+static int runs(ZenohPicoQueue *queue, const char *steps) {
+    static uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES], payload[AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES];
+    uint32_t key_length = 0, payload_length = 0;
+    uint8_t next_in = 0, next_out = 0;
+    for (; *steps; ++steps) {
+        if (*steps == 'K' || *steps == 'D') {
+            if (zenoh_pico_queue_admit(queue, "k", 1u, &next_in, 1u) != (*steps == 'K')) return 0;
+            if (*steps == 'K') ++next_in;
+            continue;
+        }
+        axoloty_zenoh_result_t result = zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload,
+                                                              sizeof(payload), &payload_length);
+        axoloty_zenoh_result_t expected = *steps == 'F' ? AXOLOTY_ZENOH_OK
+                                          : *steps == 'R' ? AXOLOTY_ZENOH_QUEUE_FULL : AXOLOTY_ZENOH_QUEUE_EMPTY;
+        if (result != expected) return 0;
+        if (result == AXOLOTY_ZENOH_OK && payload[0] != next_out++) return 0;
+    }
+    return 1;
+}
+
+// A full queue is reported after every frame from before the first drop, and
+// before any later frame, also when the queue is never empty.
+static int gap_tests(void) {
+    static const char *const sequences[] = {
+        "KKKKDFFFFRE",         // drained
+        "KKKKDFKFFFRFE",       // a later frame waits behind the report
+        "KKKKDDDFKFFFRFE",     // one report for all drops
+        "KKKKDFKDFKDFFRFFE",   // drops after the first gap, before its report
+        "KKKKDFFFFRKKKKDFFFFRE",   // a second gap after the first report
+        "KKKKDFFKKDFFRFFE",    // the oldest gap keeps its place
+        "KKKKDFKFFFRKKKDFFFFRE",   // a new gap while a later frame is queued
+    };
+    // Positions run freely, so start some runs just before the points where they
+    // and the gap's 31-bit position wrap.
+    static const uint32_t starts[] = {0u, 1u, 0x7FFFFFFCu, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFCu, 0xFFFFFFFFu};
+    struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
+    if (!session) return 0;
+    for (size_t start = 0; start < sizeof(starts) / sizeof(starts[0]); ++start) {
+        for (size_t index = 0; index < sizeof(sequences) / sizeof(sequences[0]); ++index) {
+            axoloty_zenoh_subscription_t *handle = NULL;
+            struct axoloty_zenoh_subscription *record = NULL;
+            if (zenoh_pico_subscription_reserve(session, &handle, &record) != AXOLOTY_ZENOH_OK) return 0;
+            record->queue->read_index = record->queue->write_index = starts[start];
+            if (!runs(record->queue, sequences[index])) return 0;
+            zenoh_pico_subscription_release(record);
+        }
+    }
+    zenoh_pico_session_release(session);
+    return 1;
+}
+
 // The queue holds frames at the composed bounds, and a frame beyond them is
 // dropped, counted, and reported, without blocking the frames around it.
 static int bounds_tests(void) {
@@ -369,4 +423,4 @@ static int bounds_tests(void) {
     return 1;
 }
 
-int host_zenoh_queue_tests(void) { return registry_tests() && queue_tests() && bounds_tests(); }
+int host_zenoh_queue_tests(void) { return registry_tests() && queue_tests() && gap_tests() && bounds_tests(); }
