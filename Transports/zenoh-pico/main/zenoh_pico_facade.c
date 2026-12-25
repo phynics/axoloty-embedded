@@ -419,6 +419,7 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
     if (!key || key_length == 0u || key_length > AXOLOTY_ZENOH_MAX_KEY_BYTES) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
+    if (memchr(key, 0, (size_t)key_length)) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
 
     axoloty_zenoh_subscription_t *handle = NULL;
     struct axoloty_zenoh_subscription *record = NULL;

@@ -33,12 +33,12 @@ int axoloty_zenoh_copy_endpoint(unsigned char *buffer, int capacity) {
                           (unsigned)axoloty_zenoh_port);
     if (length <= 0 || length >= capacity) return -1;
     // The facade validates endpoints before any Zenoh call (printable ASCII,
-    // no quote or backslash, at most 512 bytes). Reject here so a malformed
+    // no space, quote or backslash, at most 512 bytes). Reject here so a malformed
     // operator value fails closed before a session is reserved.
     if (length > 512) return -1;
     for (int index = 0; index < length; ++index) {
         unsigned char byte = buffer[index];
-        if (byte < 0x20u || byte > 0x7Eu || byte == '"' || byte == '\\') return -1;
+        if (byte <= 0x20u || byte > 0x7Eu || byte == '"' || byte == '\\') return -1;
     }
     return length;
 #endif

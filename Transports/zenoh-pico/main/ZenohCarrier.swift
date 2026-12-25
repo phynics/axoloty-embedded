@@ -210,8 +210,8 @@ enum ZenohKeyExpression {
         var previousWasPair = false
         while index < length {
             switch key[start + index] {
-            case 0x23, 0x3F, 0x2A:
-                // `#`, `?`, and a `*` that is not the whole chunk or part of `$*`.
+            case 0x00, 0x23, 0x3F, 0x2A:
+                // A zero byte, `#`, `?`, and a `*` that is not the whole chunk or part of `$*`.
                 return false
             case 0x24:
                 guard allowWildcards, index + 1 < length, key[start + index + 1] == 0x2A,

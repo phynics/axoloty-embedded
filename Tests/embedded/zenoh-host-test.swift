@@ -299,14 +299,14 @@ private struct EmbeddedZenohHostTest {
         }
         for key in [
             "", "/", "a/", "/a", "a//b", "a/#", "#", "a/b#", "a/?", "a?b", "a*b", "a/**b",
-            "a/b**", "a/$", "a/$x", "a/b$*$*", "a/***",
+            "a/b**", "a/$", "a/$x", "a/b$*$*", "a/***", "a\0b",
         ] {
             check(!subscription(key), "invalid subscription \(key)")
         }
         for key in ["axoloty/1/ns/ADV/source", "a/b", "a"] {
             check(publication(key), "valid publication \(key)")
         }
-        for key in ["a/*", "a/**", "a/b$*", "a/#", "a//b", ""] {
+        for key in ["a/*", "a/**", "a/b$*", "a/#", "a//b", "a\0b", ""] {
             check(!publication(key), "invalid publication \(key)")
         }
     }

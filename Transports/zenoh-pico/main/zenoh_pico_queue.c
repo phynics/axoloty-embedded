@@ -238,14 +238,15 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
 
 void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue) {
     if (!queue) return;
-    add_u32(&queue->oversized, 1u);
+    // The report first: whoever sees the count then also finds the report.
     add_u32(&queue->report_oversized, 1u);
+    add_u32(&queue->oversized, 1u);
 }
 
 void zenoh_pico_queue_note_unsupported_encoding(ZenohPicoQueue *queue) {
     if (!queue) return;
-    add_u32(&queue->unsupported_encodings, 1u);
     add_u32(&queue->report_unsupported_encodings, 1u);
+    add_u32(&queue->unsupported_encodings, 1u);
 }
 
 axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
