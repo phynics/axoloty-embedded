@@ -174,6 +174,7 @@ static void drop_and_drain(void) {
 // drop shares the report only if both were marked before the report was taken.
 static int drained_drop_test(void) {
     for (int another_drop = 0; another_drop <= 1; ++another_drop) {
+        int marked_after_drain = 0;
         for (int step = 0;; ++step) {
             start(4);
             interrupt_at(step, another_drop ? drop_and_drain : drain);
@@ -189,7 +190,10 @@ static int drained_drop_test(void) {
             if (strcmp(polled, expected) != 0) return fails("drained drop", step);
             uint32_t dropped = (uint32_t)another_drop + (kept ? 0u : 1u);
             if (zenoh_pico_queue_dropped(&queue) != dropped) return fails("drained drop count", step);
+            if (!kept && !marked_before) ++marked_after_drain;
         }
+        // Else the case did not reach the drop that it is for.
+        if (marked_after_drain == 0) return fails("drained drop outcomes", -1);
     }
     return 1;
 }
