@@ -2,5 +2,5 @@
   "schemaVersion": 1,
   "status": "revoked",
   "manifestPath": "releases/esp32c6-zenoh/1.0.1-embedded.1.json",
-  "reason": "Superseded, not found invalid. It certified Core v1.0.1 (78f485fcfdc0) and the lock moved to Core v1.6.1 (26f1b920a56cab5d8a6265bbe08b55fd4113e765) under issue #159, so its certified Core revision no longer matches the lock and its evidence records were reset. A replacement certificate needs the profile requalified at the new lock."
+  "reason": "Superseded, not found invalid. It certified Core v1.0.1 (78f485fcfdc0) and the lock moved to Core v1.6.1 (26f1b920a56cab5d8a6265bbe08b55fd4113e765) under issue #162, so its certified Core revision no longer matches the lock and its evidence records were reset. A replacement certificate needs the profile requalified at the new lock."
 }
