@@ -12,7 +12,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { flashFirmware } from "./esptool-tools.mjs";
 import { writePassedDeviceEvidence } from "./write-device-evidence.mjs";
 
@@ -188,10 +187,12 @@ try {
   for (const [signal, group] of [["SIGTERM", false], ["SIGTERM", true], ["SIGINT", true]]) {
     writeBuild();
     for (const left of [started, release]) fs.rmSync(left, { force: true });
-    const runner = spawn(process.execPath, ["--input-type=module", "-e",
-      "const { flashFirmware } = await import(process.argv[1]); flashFirmware('esptool.py', '/dev/none', process.argv[2]);",
-      pathToFileURL(path.join(import.meta.dirname, "esptool-tools.mjs")).href, root],
-    { detached: true, stdio: "ignore", env: { ...process.env, ON_FLASH: holdFlash } });
+    // Node reads the runner from standard input, as in run-agent-test.sh.
+    const runner = spawn(process.execPath, ["--input-type=module", "-", root],
+      { detached: true, stdio: ["pipe", "ignore", "inherit"], env: { ...process.env, ON_FLASH: holdFlash } });
+    runner.stdin.end(`const { flashFirmware } = await import(${JSON.stringify(path.join(import.meta.dirname, "esptool-tools.mjs"))});
+flashFirmware("esptool.py", "/dev/none", process.argv[2]);
+`);
     const ended = new Promise(resolve => runner.once("exit", (code, by) => resolve(by)));
     const name = `${signal} to ${group ? "the process group" : "the runner"}`;
     await waitFor(() => fs.existsSync(started), `${name}: the flash did not start`);
