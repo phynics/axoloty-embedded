@@ -149,6 +149,10 @@ static int receive_expected(const ScenarioState *state, const ZenohScenarioEnvir
             (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1u);
             return STEP_FAIL;
         }
+        if (result == AXOLOTY_ZENOH_DAMAGED_FRAME) {
+            (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DAMAGED, 1u);
+            return STEP_FAIL;
+        }
         if (result == AXOLOTY_ZENOH_QUEUE_EMPTY) {
             if (environment->delay_ms != NULL) {
                 environment->delay_ms(SCENARIO_RECEIVE_DELAY_MS, environment->context);
@@ -427,6 +431,8 @@ int zenoh_carrier_scenario_run(const ZenohScenarioConfig *config,
             }
             if (result == AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
                 (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1u);
+            } else if (result == AXOLOTY_ZENOH_DAMAGED_FRAME) {
+                (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DAMAGED, 1u);
             } else {
                 (void)carrier_diagnostics_add(CARRIER_METRIC_POLL_ERRORS, 1u);
                 note_session_failure();

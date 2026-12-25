@@ -178,6 +178,14 @@ The queue-full report comes at the place of the gap: after every frame queued
 before the first drop, and before any later frame. The other reports come when no
 frame is queued.
 
+Every publication carries a checksum of its key and payload as its Zenoh
+attachment, and the backend checks it before a frame reaches the queue. Core's
+`docs/protocol/axoloty-1.md` owns the format and the rules. A frame that fails
+the check is dropped and reported as `AXOLOTY_ZENOH_DAMAGED_FRAME`. The carrier
+counts it as `framesDamaged` and keeps polling. `zenoh_checksum.c` reads the
+attachment in place and needs no buffer beyond 16 bytes of stack; its table takes
+64 bytes of flash.
+
 The queue length is firmware's own. `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` in
 Core's facade header is the length for hosts, which is 1,024 frames since Core
 1.4.0. The facade contract allows each implementation its own length of at least

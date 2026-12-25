@@ -56,6 +56,7 @@ private let probePayloadBytes: [UInt8] = Array("probe/payload".utf8)
 private struct EmbeddedZenohHostTest {
     static func main() {
         check(host_zenoh_sample_validation_tests() != 0, "sample validation vectors")
+        check(host_zenoh_checksum_tests() != 0, "checksum vectors")
         check(host_zenoh_queue_tests() != 0, "bounded receive queue conformance")
         check(host_carrier_diagnostics_tests() != 0, "carrier diagnostics conformance")
         host_zenoh_reset()
@@ -775,6 +776,7 @@ private struct EmbeddedZenohHostTest {
     private static let publishFailures = UInt32(CARRIER_METRIC_PUBLISH_FAILURES.rawValue)
     private static let framesReceived = UInt32(CARRIER_METRIC_FRAMES_RECEIVED.rawValue)
     private static let framesDropped = UInt32(CARRIER_METRIC_FRAMES_DROPPED.rawValue)
+    private static let framesDamaged = UInt32(CARRIER_METRIC_FRAMES_DAMAGED.rawValue)
     private static let framesOversized = UInt32(CARRIER_METRIC_FRAMES_OVERSIZED.rawValue)
     private static let pollErrors = UInt32(CARRIER_METRIC_POLL_ERRORS.rawValue)
     private static let sessionOpens = UInt32(CARRIER_METRIC_SESSION_OPENS.rawValue)
@@ -903,6 +905,19 @@ private struct EmbeddedZenohHostTest {
         check(poll(&carrier) == 1, "a legal frame after an oversize frame is delivered")
         check(metric(framesReceived) == 2, "the frame after an oversize frame is received")
 
+        // A damaged frame costs one message. It is neither an error to the caller
+        // nor a session failure, and the next frame is delivered.
+        let sessionFailuresBeforeDamage = metric(sessionFailures)
+        host_zenoh_set_failures(UInt32(HOST_ZENOH_REPORT_DAMAGED_FRAME))
+        check(poll(&carrier) == 0, "a damaged frame is counted and polling goes on")
+        host_zenoh_set_failures(0)
+        check(poll(&carrier) == 0, "the damage is not reported twice")
+        check(metric(framesDamaged) == 1, "one damaged frame")
+        check(metric(framesDropped) == 1 && metric(framesOversized) == 1, "damage is neither a drop nor an oversize")
+        check(metric(pollErrors) == 0, "a damaged frame is not a poll error")
+        check(metric(sessionFailures) == sessionFailuresBeforeDamage, "a damaged frame is not a session failure")
+        check(metric(framesReceived) == 2, "a damaged frame is not a received frame")
+
         // A foreign encoding label is a hint about a delivered frame. It is not an
         // error, so a peer that sets no label cannot end the session.
         let sessionFailuresBeforeLabel = metric(sessionFailures)
@@ -987,7 +1002,7 @@ private struct EmbeddedZenohHostTest {
         check(written > 0, "the counter report fits its stated capacity")
         let text = String(cString: json)
         for name in ["publishAttempts", "publishFailures", "framesReceived", "framesDropped",
-                     "framesOversized", "pollErrors", "sessionOpens", "sessionCloses",
+                     "framesOversized", "framesDamaged", "pollErrors", "sessionOpens", "sessionCloses",
                      "sessionFailures", "reconnectsObserved", "activeSubscriptions",
                      "activeSubscriptionsPeak"] {
             check(containsText(text, "\"\(name)\":"), "the report names \(name)")

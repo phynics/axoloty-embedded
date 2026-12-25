@@ -214,6 +214,22 @@ static int queue_tests(void) {
     }
     if (zenoh_pico_queue_dropped(queue) != 2 || zenoh_pico_queue_oversized(queue) != 3) return 0;
 
+    // Each damaged frame is reported once, after the frames that are queued and
+    // after an oversized one.
+    zenoh_pico_queue_note_damaged(queue);
+    zenoh_pico_queue_note_damaged(queue);
+    zenoh_pico_queue_note_oversized(queue);
+    deliver_frame(record);
+    static const axoloty_zenoh_result_t after_damage[] = {
+        AXOLOTY_ZENOH_OK, AXOLOTY_ZENOH_FRAME_TOO_LARGE, AXOLOTY_ZENOH_DAMAGED_FRAME, AXOLOTY_ZENOH_DAMAGED_FRAME,
+        AXOLOTY_ZENOH_QUEUE_EMPTY};
+    for (size_t index = 0; index < sizeof(after_damage) / sizeof(after_damage[0]); ++index) {
+        if (zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload, sizeof(payload), &payload_length) !=
+            after_damage[index]) {
+            return 0;
+        }
+    }
+
     // A foreign encoding is counted and reported once for each frame, after the
     // frames that are queued.
     zenoh_pico_queue_note_unsupported_encoding(queue);

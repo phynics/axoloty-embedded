@@ -73,6 +73,8 @@ enum {
     REPORT_FRAME_TOO_LARGE = 1 << 13,
     // Report a delivered frame whose advisory encoding was not CBOR.
     REPORT_UNSUPPORTED_ENCODING = 1 << 14,
+    // Report a frame that was dropped because its checksum did not match.
+    REPORT_DAMAGED_FRAME = 1 << 15,
 };
 
 enum {
@@ -407,6 +409,10 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     if (state->depth == 0 && (host_failures & REPORT_FRAME_TOO_LARGE) != 0) {
         host_failures &= ~(unsigned)REPORT_FRAME_TOO_LARGE;
         return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
+    }
+    if (state->depth == 0 && (host_failures & REPORT_DAMAGED_FRAME) != 0) {
+        host_failures &= ~(unsigned)REPORT_DAMAGED_FRAME;
+        return AXOLOTY_ZENOH_DAMAGED_FRAME;
     }
     if (state->depth == 0 && (host_failures & REPORT_UNSUPPORTED_ENCODING) != 0) {
         host_failures &= ~(unsigned)REPORT_UNSUPPORTED_ENCODING;

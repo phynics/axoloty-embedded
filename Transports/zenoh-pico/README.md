@@ -20,6 +20,7 @@ transport, and host parity.
 | `main/zenoh_pico_facade.c` | The `zenoh-pico` backend of Core's `axoloty_zenoh_*` ABI. Zenoh calls in, bounded bytes out, no retained caller pointer. |
 | `main/zenoh_pico_queue.{h,c}` | Fixed session and subscriber registries, bounded receive queues, drop counters, and generation tokens that reject late callbacks. No Zenoh or SDK header, so host tests check it without a board. |
 | `main/zenoh_sample_validation.{h,c}` | Byte-bound guard used before the `zenoh-pico` callback copies a sample into the bounded queue. |
+| `main/zenoh_checksum.{h,c}` | The CRC-32C checksum that each publication carries, and the check of a received one. The format is Core's. No Zenoh or SDK header. |
 | `main/zenoh_endpoint.{h,c}` | Copies the private operator router host/port configuration into caller storage. It validates the resulting bounded printable endpoint before session open. |
 | `main/idf_sources.cmake` | Declarative source list and requests for the prepared Core facade and session modules. It contains no protocol rule. |
 

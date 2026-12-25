@@ -45,7 +45,12 @@ typedef struct {
     /// Oversized-frame notifications observed by polling, one for each rejected
     /// frame. A rejected frame is missing here until its notification is polled.
     uint32_t frames_oversized;
-    /// Facade poll errors other than not-open, drop, oversize, or empty queue.
+    /// Notifications, observed by polling, of frames that were dropped because
+    /// their checksum did not match, one for each frame. Always 0 for a carrier
+    /// without a checksum.
+    uint32_t frames_damaged;
+    /// Facade poll errors other than not-open, drop, oversize, damage, or empty
+    /// queue.
     uint32_t poll_errors;
     /// Sessions opened successfully.
     uint32_t session_opens;
@@ -72,6 +77,7 @@ typedef enum {
     CARRIER_METRIC_FRAMES_RECEIVED,
     CARRIER_METRIC_FRAMES_DROPPED,
     CARRIER_METRIC_FRAMES_OVERSIZED,
+    CARRIER_METRIC_FRAMES_DAMAGED,
     CARRIER_METRIC_POLL_ERRORS,
     CARRIER_METRIC_SESSION_OPENS,
     CARRIER_METRIC_SESSION_CLOSES,

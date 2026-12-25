@@ -115,6 +115,8 @@ private func notePollOutcome(_ result: ZenohResult) {
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1)
     case .frameTooLarge:
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1)
+    case .damagedFrame:
+        _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DAMAGED, 1)
     case .success, .queueEmpty, .unsupportedEncoding:
         // A foreign encoding is a hint about a frame that was delivered.
         break
@@ -647,6 +649,11 @@ struct ZenohCarrier: ~Copyable {
                 case .queueFull:
                     // A second gap opened between the two polls. The next call
                     // serves the frames behind it.
+                    continue
+                case .damagedFrame:
+                    // The backend dropped one frame whose checksum did not
+                    // match. The next frame is checked on its own, so damage
+                    // costs a message, not the session.
                     continue
                 case .unsupportedEncoding:
                     // The frame was delivered. Its label says nothing about the

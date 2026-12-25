@@ -51,8 +51,8 @@ typedef struct {
 /// One subscription's bounded receive queue and its cumulative counters.
 ///
 /// The counters are cumulative for the lifetime of the queue. The report fields
-/// carry the pending poll notifications: one for each oversized frame and each
-/// foreign encoding.
+/// carry the pending poll notifications: one for each oversized frame, each
+/// damaged frame and each foreign encoding.
 ///
 /// `pending_gap` is zero, or holds the position in the queue before which a full
 /// queue dropped frames: twice the position of the first drop, plus one. One
@@ -66,6 +66,7 @@ typedef struct {
     uint32_t unsupported_encodings;
     uint32_t pending_gap;
     uint32_t report_oversized;
+    uint32_t report_damaged;
     uint32_t report_unsupported_encodings;
     uint32_t session_index;
     uint32_t subscriber_index;
@@ -171,6 +172,10 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
 /// Counts one frame that the bounded-sample guard rejected and queues its
 /// oversized-frame notification.
 void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue);
+
+/// Queues the notification for one frame that was dropped because its checksum
+/// did not match.
+void zenoh_pico_queue_note_damaged(ZenohPicoQueue *queue);
 
 /// Counts one frame whose advisory encoding is not `application/cbor` and
 /// queues its notification. The frame itself is admitted like any other.

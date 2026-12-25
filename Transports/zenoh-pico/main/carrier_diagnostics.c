@@ -31,6 +31,7 @@ static CarrierDiagnostics carrier_diagnostics_state;
     X(CARRIER_METRIC_FRAMES_RECEIVED, frames_received)        \
     X(CARRIER_METRIC_FRAMES_DROPPED, frames_dropped)          \
     X(CARRIER_METRIC_FRAMES_OVERSIZED, frames_oversized)      \
+    X(CARRIER_METRIC_FRAMES_DAMAGED, frames_damaged)          \
     X(CARRIER_METRIC_POLL_ERRORS, poll_errors)                \
     X(CARRIER_METRIC_SESSION_OPENS, session_opens)            \
     X(CARRIER_METRIC_SESSION_CLOSES, session_closes)          \
@@ -171,6 +172,7 @@ static void sink_append_unsigned(JsonSink *sink, uint32_t value) {
 #define CARRIER_JSON_FRAMES_RECEIVED "\"framesReceived\":"
 #define CARRIER_JSON_FRAMES_DROPPED "\"framesDropped\":"
 #define CARRIER_JSON_FRAMES_OVERSIZED "\"framesOversized\":"
+#define CARRIER_JSON_FRAMES_DAMAGED "\"framesDamaged\":"
 #define CARRIER_JSON_POLL_ERRORS "\"pollErrors\":"
 #define CARRIER_JSON_SESSION_OPENS "\"sessionOpens\":"
 #define CARRIER_JSON_SESSION_CLOSES "\"sessionCloses\":"
@@ -184,14 +186,15 @@ static void sink_append_unsigned(JsonSink *sink, uint32_t value) {
     (sizeof(CARRIER_JSON_PUBLISH_ATTEMPTS) - 1u) + (sizeof(CARRIER_JSON_PUBLISH_FAILURES) - 1u) + \
     (sizeof(CARRIER_JSON_FRAMES_RECEIVED) - 1u) + (sizeof(CARRIER_JSON_FRAMES_DROPPED) - 1u) +    \
     (sizeof(CARRIER_JSON_FRAMES_OVERSIZED) - 1u) + (sizeof(CARRIER_JSON_POLL_ERRORS) - 1u) +      \
+    (sizeof(CARRIER_JSON_FRAMES_DAMAGED) - 1u) +                                                  \
     (sizeof(CARRIER_JSON_SESSION_OPENS) - 1u) + (sizeof(CARRIER_JSON_SESSION_CLOSES) - 1u) +      \
     (sizeof(CARRIER_JSON_SESSION_FAILURES) - 1u) + (sizeof(CARRIER_JSON_RECONNECTS) - 1u) +       \
     (sizeof(CARRIER_JSON_ACTIVE) - 1u) + (sizeof(CARRIER_JSON_ACTIVE_PEAK) - 1u)
 
 // Every counter can reach UINT32_MAX, which is ten decimal digits, so this
 // bound holds for any value the counters can hold.
-#define CARRIER_JSON_FIELDS (12u * 10u)
-#define CARRIER_JSON_COMMAS 11u
+#define CARRIER_JSON_FIELDS (13u * 10u)
+#define CARRIER_JSON_COMMAS 12u
 
 size_t carrier_diagnostics_json_capacity(void) {
     return CARRIER_JSON_KEYS + CARRIER_JSON_COMMAS + CARRIER_JSON_FIELDS
@@ -214,6 +217,8 @@ size_t carrier_diagnostics_write_json(char *buffer, size_t capacity) {
     sink_append_unsigned(&sink, snapshot.frames_dropped);
     sink_append(&sink, "," CARRIER_JSON_FRAMES_OVERSIZED);
     sink_append_unsigned(&sink, snapshot.frames_oversized);
+    sink_append(&sink, "," CARRIER_JSON_FRAMES_DAMAGED);
+    sink_append_unsigned(&sink, snapshot.frames_damaged);
     sink_append(&sink, "," CARRIER_JSON_POLL_ERRORS);
     sink_append_unsigned(&sink, snapshot.poll_errors);
     sink_append(&sink, "," CARRIER_JSON_SESSION_OPENS);

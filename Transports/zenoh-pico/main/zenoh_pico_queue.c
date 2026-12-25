@@ -263,6 +263,10 @@ void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue) {
     add_u32(&queue->oversized, 1u);
 }
 
+void zenoh_pico_queue_note_damaged(ZenohPicoQueue *queue) {
+    if (queue) add_u32(&queue->report_damaged, 1u);
+}
+
 void zenoh_pico_queue_note_unsupported_encoding(ZenohPicoQueue *queue) {
     if (!queue) return;
     add_u32(&queue->report_unsupported_encodings, 1u);
@@ -286,6 +290,7 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     if (read == write) {
         // No frame is queued, so the other notifications are reported here.
         if (take_one_u32(&queue->report_oversized)) return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
+        if (take_one_u32(&queue->report_damaged)) return AXOLOTY_ZENOH_DAMAGED_FRAME;
         if (take_one_u32(&queue->report_unsupported_encodings)) return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
         return AXOLOTY_ZENOH_QUEUE_EMPTY;
     }

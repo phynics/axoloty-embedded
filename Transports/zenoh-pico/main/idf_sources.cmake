@@ -31,6 +31,7 @@ set(AXOLOTY_TRANSPORT_SWIFT_SOURCES
 set(AXOLOTY_TRANSPORT_C_SOURCES
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/axoloty_carrier_v1.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_sample_validation.c"
+    "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_checksum.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_pico_queue.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_pico_facade.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_endpoint.c"
