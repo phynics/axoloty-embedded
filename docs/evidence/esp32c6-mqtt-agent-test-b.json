@@ -3,12 +3,7 @@
   "profile": "esp32c6-mqtt",
   "check": "agent-test",
   "tier": "device",
-  "status": "passed",
-  "recordedAt": "2026-11-02",
-  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4e:52:dc",
-  "firmwareSHA256": "0be79ea933c4fab51d63ca06835c623f5851395a2ad8c552521c973e62741a5d",
-  "firmwareRevision": "633984ffbeace88d877d4f3f06f2d07c8fed96d2",
-  "coreRevision": "78f485fcfdc0c8490c75066725bcd27100262128",
-  "protocol": "10 deterministic exchange cases over serial JSON Lines",
-  "result": "10/10 passed"
+  "status": "unexecuted",
+  "recordedAt": "2026-12-25",
+  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.6.1 (26f1b920a56cab5d8a6265bbe08b55fd4113e765); this check has not been rerun against the new lock. The previous passing record is in git history."
 }

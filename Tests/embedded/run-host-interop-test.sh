@@ -115,19 +115,18 @@ if [ "$profile" = esp32c6-zenoh ]; then
     # The report the firmware build just wrote names the checkout. It is the
     # supported channel for Core paths, and it records revision and cleanliness.
     # shellcheck disable=SC2016
-    if ! zenoh_package=$(LOCK="$repo_root/axoloty-core.lock.json" node -e '
+    if ! core_dir=$(LOCK="$repo_root/axoloty-core.lock.json" node -e '
 const report = require(process.argv[1]);
 const locked = require(process.env.LOCK).core.revision;
 if (report.core.sha !== locked || report.core.dirty !== false) process.exit(1);
-process.stdout.write(require("path").resolve(report.zenohCore.sourceDir, "../.."));
+process.stdout.write(report.core.sourceDir);
 ' "$report"); then
         echo "run-host-interop-test: the Core preparation report is not a clean checkout at the locked revision" >&2
         exit 69
     fi
-    core_dir=$(node -p 'require(process.argv[1]).core.sourceDir' "$report")
     zenoh_c=$("$script_dir/provision-zenoh-c.sh" "$scratch/zenoh-host")
     swift_build="$scratch/zenoh-host-peer-swift-build"
-    AXOLOTY_SOURCE_DIR="$core_dir" AXOLOTY_ZENOH_PACKAGE_DIR="$zenoh_package" \
+    AXOLOTY_SOURCE_DIR="$core_dir" \
     PKG_CONFIG_PATH="$zenoh_c/lib/pkgconfig" \
         swift build --package-path "$repo_root/Tests/zenoh-host-peer" --scratch-path "$swift_build" -c debug
     host_peer="$swift_build/debug/ZenohHostPeer"

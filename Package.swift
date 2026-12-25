@@ -23,7 +23,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/phynics/axoloty.git",
-            revision: "78f485fcfdc0c8490c75066725bcd27100262128"
+            revision: "26f1b920a56cab5d8a6265bbe08b55fd4113e765"
         ),
         .package(
             url: "https://github.com/swift-server-community/mqtt-nio.git",

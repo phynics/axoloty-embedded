@@ -29,6 +29,6 @@
   "capacities": {
     "maxTopicLength": 128,
     "maxPayloadSize": 512,
-    "applicationStateBytes": 7168
+    "applicationStateBytes": 8192
   }
 }

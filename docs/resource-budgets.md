@@ -177,7 +177,8 @@ measurements of the production application. The sensor-node columns repeat the
 `profile.json` budgets next to the measurement they came from.
 
 Application state: the `State` of the application is 6,661 B (from `nm` on the
-ELF, both profiles), so `applicationStateBytes` is 7,168 (7 KiB).
+ELF, both profiles) at Core v1.0.1. At Core v1.6.1 its stride is 8,032 B, which is
+the value that the entry compares, so `applicationStateBytes` is 8,192 (8 KiB).
 
 ### Stack: the 16 KB target was evaluated and is not met
 

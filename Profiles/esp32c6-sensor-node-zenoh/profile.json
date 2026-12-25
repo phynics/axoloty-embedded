@@ -6,7 +6,7 @@
   "board": "ESP32-C6-DevKitC-1",
   "configuration": "production",
   "core": {
-    "revision": "78f485fcfdc0c8490c75066725bcd27100262128"
+    "revision": "26f1b920a56cab5d8a6265bbe08b55fd4113e765"
   },
   "budgets": {
     "basis": "production reference application sensor-node, build configuration production, measured with the network stack linked (sizing-only placeholder header) on Core 78f485fcfdc0 at firmware revision 71cd8fb (2026-11-02); build budgets are measured plus 10 percent rounded up to the next KiB, runtime floors are the lowest of the normal and recovery runs minus 10 percent rounded down to the next KiB",

@@ -62,9 +62,8 @@ environment, and the wrapper fails closed without it.
 
 ## The Core contract dependency
 
-The facade header is Core-owned, and the lock is now at or above it.
-`axoloty-core.lock.json` pins `68e46c76` (Core version `0.8.2`), which carries
-both the header from `#956` and the `zenohCore` report entry from `#974`.
+The facade header is Core-owned. The Core that `axoloty-core.lock.json` pins
+carries the header from `#956` and the `zenohCore` report entry from `#974`.
 
 The preparation report is the supported channel, and for the Zenoh consumer
 artifacts it is now the *only* channel. `zenohCore` carries `module`,

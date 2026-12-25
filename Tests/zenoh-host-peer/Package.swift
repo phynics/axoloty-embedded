@@ -4,14 +4,13 @@
 import PackageDescription
 
 // The host peer for the embedded↔host check on the Zenoh profile. It is separate
-// from the root manifest because AxolotyZenoh links the native zenoh-c archive and
-// is published only as a subdirectory package of Core, which SwiftPM cannot resolve
-// from a URL. The runner reads both directories from the Core preparation report
-// and refuses a report that is not clean and at the locked revision.
+// from the root manifest because AxolotyZenoh links the native zenoh-c archive,
+// which Core builds only with the trait Zenoh. The runner reads the Core directory
+// from the preparation report and refuses a report that is not clean and at the
+// locked revision.
 let environment = Context.environment
-guard let core = environment["AXOLOTY_SOURCE_DIR"],
-      let zenohPackage = environment["AXOLOTY_ZENOH_PACKAGE_DIR"] else {
-    fatalError("AXOLOTY_SOURCE_DIR and AXOLOTY_ZENOH_PACKAGE_DIR are required")
+guard let core = environment["AXOLOTY_SOURCE_DIR"] else {
+    fatalError("AXOLOTY_SOURCE_DIR is required")
 }
 
 let package = Package(
@@ -21,8 +20,7 @@ let package = Package(
         .executable(name: "ZenohHostPeer", targets: ["ZenohHostPeer"]),
     ],
     dependencies: [
-        .package(name: "Axoloty", path: core),
-        .package(name: "AxolotyZenoh", path: zenohPackage),
+        .package(name: "Axoloty", path: core, traits: ["Zenoh"]),
     ],
     targets: [
         .executableTarget(
@@ -30,7 +28,7 @@ let package = Package(
             dependencies: [
                 .product(name: "Axoloty", package: "Axoloty"),
                 .product(name: "AxolotyWire", package: "Axoloty"),
-                .product(name: "AxolotyZenoh", package: "AxolotyZenoh"),
+                .product(name: "AxolotyZenoh", package: "Axoloty"),
             ]
         ),
     ]
