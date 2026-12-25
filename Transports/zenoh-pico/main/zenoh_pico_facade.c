@@ -295,6 +295,10 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     options.encoding = z_move(encoding);
+    // zenoh-pico's default gives up when another task holds the send lock, for
+    // example while it sends a keep-alive, and the publication fails although the
+    // link is sound. Wait for the lock instead, as Core's host facade does.
+    options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     int published = z_put(session_loan(session_index), z_loan(zenoh_key), z_move(zenoh_payload), &options);
     z_drop(z_move(zenoh_key));
     return published == 0 ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
