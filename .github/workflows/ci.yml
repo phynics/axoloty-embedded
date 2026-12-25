@@ -113,6 +113,8 @@ jobs:
           --require build:shared-flags
           --require build:network-cleanup
           --require build:network-settings
+          --require build:flash-image
+          --require build:qualify-sensor-node
           --require build:mqtt-host-seam
           --require build:profile-isolation
           --require build:unsupported-validator

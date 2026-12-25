@@ -191,6 +191,12 @@ if wanted build; then
     check_script failed-build-results \
         'node is not available for the failed-build results check' \
         Tests/embedded/check-failed-build-results.sh
+    check_script flash-image \
+        'node is not available for the flash image check' \
+        node Tests/embedded/test-flash-image.mjs
+    check_script qualify-sensor-node \
+        'git is not available for the sensor-node qualification check' \
+        Tests/embedded/check-qualify-sensor-node.sh
     check_script network-config-cache \
         'a host C compiler or make is unavailable for the network configuration cache check' \
         Tests/embedded/check-network-config-cache.sh

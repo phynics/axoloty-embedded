@@ -49,6 +49,9 @@ const startedAt = Date.now();
 let probeStartMs = null;
 let results = null;
 let failure = null;
+// What reached the board: the record describes these, read before the flash.
+let size = null;
+let provenance = null;
 let boots = [];
 let summary = null;
 
@@ -63,9 +66,10 @@ async function waitFor(condition, milliseconds, message) {
 const metricsAfter = ms => records.filter(record => record.event === "sensor-node-metrics" && record.receivedAtMs >= ms);
 
 try {
-  const imageProblem = judgeImageReport(JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8")));
+  size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
+  const imageProblem = judgeImageReport(size);
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
-  flashFirmware(esptool, device, root);
+  provenance = flashFirmware(esptool, device, root, size);
   writeNetworkSettings(device, profile.transport);
   await drainSerial(device);
   const capture = captureSerial(device, 600, line => {
@@ -158,9 +162,7 @@ if (failure) {
 
 /** Writes the device evidence record for the run that just passed. */
 function writeEvidence() {
-  const provenance = JSON.parse(fs.readFileSync(path.join(evidence, "build-provenance.json"), "utf8"));
   const deviceManifest = JSON.parse(fs.readFileSync(path.join(evidence, "device-manifest.json"), "utf8"));
-  const size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
   const proof = {
     result: "passed",
     smoke: { validation: { passed: true, counts: { passed: results.length } } },

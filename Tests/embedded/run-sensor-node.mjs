@@ -98,13 +98,17 @@ const recoveryExits = [];
 let hostExit = null;
 const outages = [];
 let failure = null;
+// What reached the board: the record describes these, read before the flash.
+let size = null;
+let provenance = null;
 let validation = null;
 let boots = [];
 try {
   // Refuse an image that is not the release build before anything reaches the board.
-  const imageProblem = judgeImageReport(JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8")));
+  size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
+  const imageProblem = judgeImageReport(size);
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
-  flashFirmware(esptool, device, root);
+  provenance = flashFirmware(esptool, device, root, size);
   writeNetworkSettings(device, transport);
   await drainSerial(device);
   const capture = captureSerial(device, deadlineSeconds, line => {
@@ -196,9 +200,7 @@ else {
 
 /** Writes the device evidence record for the run that just passed. */
 function writeEvidence() {
-  const provenance = JSON.parse(fs.readFileSync(path.join(evidence, "build-provenance.json"), "utf8"));
   const device = JSON.parse(fs.readFileSync(path.join(evidence, "device-manifest.json"), "utf8"));
-  const size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
   const check = mode === "recovery" ? (cycles > 1 ? "sensor-node-recovery-cycles" : "sensor-node-recovery") : "sensor-node-runtime";
   const proof = {
     result: "passed",

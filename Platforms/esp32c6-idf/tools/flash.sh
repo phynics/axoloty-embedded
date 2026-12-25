@@ -93,34 +93,8 @@ node "$script_dir/write-device-manifest.mjs" \
     "$device" "$evidence_dir/device-info-raw.txt" "$evidence_dir/device-manifest.json"
 
 artifact=$(realpath -e -- "$build_dir/axoloty-swift.bin")
-artifact_real="$artifact"
-node --input-type=module - "$artifact" "$evidence_dir/build-provenance.json" <<'JS'
-import crypto from "node:crypto";
-import fs from "node:fs";
-
-const [artifactPath, provenancePath] = process.argv.slice(2);
-const provenance = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
-const actual = crypto.createHash("sha256").update(fs.readFileSync(artifactPath)).digest("hex");
-if (provenance.artifact?.path !== artifactPath || provenance.artifact?.sha256 !== actual ||
-    provenance.firmwareSha256 !== actual) {
-  throw new Error("the built artifact changed after provenance was recorded");
-}
-JS
-artifact_in_flash_args=0
-for flash_arg in $(tr '\n' ' ' < "$build_dir/flash_args"); do
-    case "$flash_arg" in
-        -*|@*) continue ;;
-    esac
-    if [ -e "$flash_arg" ] && [ "$(realpath -e -- "$flash_arg")" = "$artifact_real" ]; then
-        artifact_in_flash_args=1
-    elif [ -e "$build_dir/$flash_arg" ] && [ "$(realpath -e -- "$build_dir/$flash_arg")" = "$artifact_real" ]; then
-        artifact_in_flash_args=1
-    fi
-done
-if [ "$artifact_in_flash_args" -ne 1 ]; then
-    echo "error: flash_args does not reference the built axoloty-swift.bin" >&2
-    exit 1
-fi
+# Only the recorded image may reach the board.
+node "$script_dir/verify-flash-image.mjs" "$build_dir" "$evidence_dir/build-provenance.json"
 if ! (
     cd "$build_dir"
     python3 "$idf_root/components/esptool_py/esptool/esptool.py" \
