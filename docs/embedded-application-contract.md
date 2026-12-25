@@ -61,8 +61,12 @@ does not account for the global-initialization guard, other image RAM, or stack.
 An empty state is checked using the target's actual stride, including any
 nonzero stride Swift assigns to a zero-sized type.
 
-This check is a runtime entry rejection, not a build-time or final-image size
-gate. The optional trace proves only the selected first-initialization
+The entry check stays as the last guard on the device. The firmware build applies
+the same rule after the link and fails on an over-limit state, because the
+compiler can fold the entry check and remove the whole application; see
+[Application state limit](resource-budgets.md#application-state-limit). A build
+that does not run the platform's post-link gate, such as a host fixture, has only
+the entry check. The optional trace proves only the selected first-initialization
 interval with the platform trace implementation. It does not prove allocator
 coverage, all mutable-global ownership, final-image storage placement, or stack
 bounds. The generated global uses Swift's supported initializer; no raw-zero

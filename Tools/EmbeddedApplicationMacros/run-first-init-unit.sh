@@ -171,6 +171,9 @@ for block in blocks:
     assert positions == sorted(positions), (markers, positions)
     state_addresses=[match.start() for match in re.finditer(r"&__axoloty_application_state", block)]
     assert len(state_addresses) == 1 and state_addresses[0] > positions[4], state_addresses
+# The post-link state limit check reads this constant from the linked image.
+stride_record="@used private let __axoloty_state_stride: UInt32 = UInt32(truncatingIfNeeded: MemoryLayout<FirstInitializationApp.State>.stride)"
+assert stride_record in text, "generated state stride record not found"
 print("PASS macro expansion order: " + " < ".join(markers))
 PY
 

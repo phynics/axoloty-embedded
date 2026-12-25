@@ -29,37 +29,50 @@ POLICY = importlib.util.module_from_spec(POLICY_SPEC)
 POLICY_SPEC.loader.exec_module(POLICY)
 
 
-def synthetic_elf_and_map(map_member: str) -> tuple[bytes, str]:
-    """Build a small ELF32/map pair accepted by the production storage auditor."""
-    names = b"\0.shstrtab\0.strtab\0.symtab\0.data\0.bss\0"
-    strings = b"\0state\0state_alias\0tail\0"
+STATE_SYMBOL = "$e4main27__axoloty_application_state5StateVvp"
+STRIDE_SYMBOL = "$e4main22__axoloty_state_strides6UInt32Vvp"
+
+
+def synthetic_elf_and_map(map_member: str, stride: int = 8, state_symbol: str = STATE_SYMBOL,
+                          stride_symbol: str = STRIDE_SYMBOL) -> tuple[bytes, str]:
+    """Build a small ELF32/map pair accepted by the production post-link checks.
+
+    The state symbol is 4 bytes. Its stride is a separate read-only constant.
+    """
+    names = b"\0.shstrtab\0.strtab\0.symtab\0.data\0.bss\0.rodata\0"
+    state, record = state_symbol.encode(), stride_symbol.encode()
+    strings = b"\0" + state + b"\0state_alias\0tail\0" + record + b"\0"
     names_offset = 52
     strings_offset = names_offset + len(names)
     symbols_offset = strings_offset + len(strings)
-    data_offset = symbols_offset + 4 * 16
-    bss_offset = data_offset + 8
+    data_offset = symbols_offset + 5 * 16
+    rodata_offset = data_offset + 8
+    bss_offset = rodata_offset + 4
     sections = [
         (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
         (names.index(b".shstrtab"), 3, 0, 0, names_offset, len(names), 0, 0, 1, 0),
         (names.index(b".strtab"), 3, 0, 0, strings_offset, len(strings), 0, 0, 1, 0),
-        (names.index(b".symtab"), 2, 0, 0, symbols_offset, 64, 2, 1, 4, 16),
+        (names.index(b".symtab"), 2, 0, 0, symbols_offset, 80, 2, 1, 4, 16),
         (names.index(b".data"), 1, 3, 0x1000, data_offset, 8, 0, 0, 4, 0),
         (names.index(b".bss"), 8, 3, 0x2000, bss_offset, 16, 0, 0, 4, 0),
+        (names.index(b".rodata"), 1, 2, 0x3000, rodata_offset, 4, 0, 0, 4, 0),
     ]
     elf = bytearray(b"\0" * 52)
     elf.extend(names)
     elf.extend(strings)
     elf.extend(b"\0" * 16)
-    for name, address, size in ((1, 0x1000, 4), (7, 0x1000, 4), (19, 0x2000, 8)):
-        elf.extend(struct.pack("<IIIBBH", name, address, size, 0x11, 0,
-                               4 if address == 0x1000 else 5))
+    for name, address, size, section in (
+        (state, 0x1000, 4, 4), (b"state_alias", 0x1000, 4, 4), (b"tail", 0x2000, 8, 5), (record, 0x3000, 4, 6),
+    ):
+        elf.extend(struct.pack("<IIIBBH", strings.index(b"\0" + name + b"\0") + 1, address, size, 0x11, 0, section))
     elf.extend(b"12345678")
+    elf.extend(struct.pack("<I", stride))
     sections_offset = len(elf)
     for section in sections:
         elf.extend(struct.pack("<IIIIIIIIII", *section))
     elf[0:16] = b"\x7fELF\x01\x01\x01" + b"\0" * 9
     elf[16:52] = struct.pack("<HHIIIIIHHHHHH", 2, 243, 1, 0, 0,
-                             sections_offset, 0, 52, 32, 0, 40, 6, 1)
+                             sections_offset, 0, 52, 32, 0, 40, 7, 1)
     linker_map = (
         ".data 0x1000 0x8\n"
         f" .data 0x1000 0x8 esp-idf/main/libmain.a({map_member})\n"
@@ -108,7 +121,10 @@ def main() -> int:
         cache_path = build / "CMakeCache.txt"
         evidence = temp / "evidence"
         evidence.mkdir()
-        manifest_path.write_text(json.dumps({"name": "fixture", "capacities": {}}), encoding="utf-8")
+        manifest_path.write_text(json.dumps({"name": "fixture", "capacities": {
+            "applicationStateBytes": 8}}), encoding="utf-8")
+        elf_path = build / "axoloty-swift.elf"
+        elf_path.write_bytes(synthetic_elf_and_map("DifferentName.swift.obj")[0])
         inventory = {"schemaVersion": 1, "app": "fixture", "expectedMapMember": "DifferentName.swift.obj",
                      "entries": []}
         inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
@@ -139,6 +155,39 @@ def main() -> int:
         assert not (evidence / "linked-static-storage-budget.json").exists()
         assert json.loads((evidence / "static-storage-policy.json").read_text()) ["status"] == "not-configured"
         completed_cases.add("unconfigured policy receipt through production gate")
+
+        # The state limit applies to every Swift image, also one with no static
+        # storage policy. The limit is 8. The state symbol stays 4 bytes, so
+        # only the recorded stride separates the first case from the second.
+        def state_limit(expected: str, status: int, elf: bytes | None) -> None:
+            if elf is None:
+                elf_path.unlink()
+            else:
+                elf_path.write_bytes(elf)
+            result = subprocess.run(gate_args, capture_output=True, text=True)
+            assert result.returncode == status, (expected, result)
+            assert expected in result.stdout + result.stderr, (expected, result)
+            assert (evidence / "static-storage-policy.json").exists() == (status == 0), expected
+
+        member = "DifferentName.swift.obj"
+        state_limit("application state limit: 8 B (stride) of 8 B", 0, synthetic_elf_and_map(member, stride=8)[0])
+        completed_cases.add("state exactly at its limit passes")
+        state_limit("is 9 B (stride), 1 B over its applicationStateBytes limit of 8 B", 1,
+                    synthetic_elf_and_map(member, stride=9)[0])
+        completed_cases.add("state one byte over its limit fails")
+        state_limit("expected exactly one application state", 1,
+                    synthetic_elf_and_map(member, state_symbol="renamed")[0])
+        # The once token of the state is not the state.
+        state_limit("expected exactly one application state", 1,
+                    synthetic_elf_and_map(member, state_symbol="$e4main27__axoloty_application_state_Wz")[0])
+        completed_cases.add("missing state symbol fails")
+        state_limit("expected exactly one state stride", 1,
+                    synthetic_elf_and_map(member, stride_symbol="renamed")[0])
+        completed_cases.add("missing stride record fails")
+        state_limit("smaller than the 4 B state symbol", 1, synthetic_elf_and_map(member, stride=0)[0])
+        completed_cases.add("stride smaller than the state symbol fails")
+        state_limit("No such file", 1, None)
+        completed_cases.add("missing ELF fails the state limit")
 
         # A C-only image is not applicable, clears stale reports, and does not
         # require Swift ELF/map artifacts. The unsupported MQTT selection fails.
@@ -203,7 +252,7 @@ def main() -> int:
             f"AXOLOTY_TRANSPORT_DIR:PATH=/checkout/Transports/{profile}\n", encoding="utf-8"
         )
         (app / "app.json").write_text(json.dumps({"name": "fixture", "capacities": {
-            "applicationStaticStorageBytes": ceiling}}), encoding="utf-8")
+            "applicationStateBytes": 8, "applicationStaticStorageBytes": ceiling}}), encoding="utf-8")
         (app / "storage-inventory.json").write_text(json.dumps({"schemaVersion": 1,
             "app": "fixture", "expectedMapMember": member, "entries": []}), encoding="utf-8")
         elf, linker_map = synthetic_elf_and_map(member)
@@ -256,7 +305,7 @@ def main() -> int:
         assert result.returncode != 0
         assert "--app-manifest requires --enforce-static-storage-budget" in result.stderr
         completed_cases.add("auditor CLI rejects manifest-only mode")
-    required_case_count = 14
+    required_case_count = 20
     assert len(completed_cases) >= required_case_count, (
         f"only {len(completed_cases)} required cases ran: {sorted(completed_cases)}"
     )
