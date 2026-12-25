@@ -14,9 +14,9 @@
 // with no board, no zenoh-pico, and no ESP-IDF.
 //
 // The `axoloty_zenoh_*` entry points live in `zenoh_pico_facade.c`, which
-// translates Zenoh calls into calls on this state. Every result code, bound,
-// and queue capacity here is the Core-owned facade contract in
-// `axoloty_zenoh.h`; nothing is restated.
+// translates Zenoh calls into calls on this state. Every result code and bound
+// here is the Core-owned facade contract in `axoloty_zenoh.h`; nothing is
+// restated. The queue length is firmware's own, from `zenoh_carrier_bounds.h`.
 
 #include <stdint.h>
 
@@ -30,9 +30,6 @@
 #if AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES > AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES
 #error "the composed payload bound exceeds the Zenoh facade payload bound"
 #endif
-
-/// The fixed number of inbound frames held per subscription.
-#define ZENOH_PICO_QUEUE_CAPACITY AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY
 
 /// One bounded inbound frame, sized to the composed key and payload bounds.
 ///

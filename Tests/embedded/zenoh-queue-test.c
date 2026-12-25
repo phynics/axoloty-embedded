@@ -231,6 +231,10 @@ static int bounds_tests(void) {
                    "queue frame key storage follows the composed topic bound");
     _Static_assert(sizeof(((ZenohPicoFrame *)0)->payload) == AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES,
                    "queue frame payload storage follows the composed payload bound");
+    // The queue is one heap block per subscription. Its length is firmware's, so
+    // a longer queue in Core's facade header must not grow it.
+    _Static_assert(sizeof(((ZenohPicoQueue *)0)->frames) == 4 * sizeof(ZenohPicoFrame),
+                   "the queue holds four frames");
 
     struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
     if (!session) return 0;

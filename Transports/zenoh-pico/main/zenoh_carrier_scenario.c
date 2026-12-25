@@ -4,6 +4,7 @@
 
 #include "axoloty_zenoh.h"
 #include "carrier_diagnostics.h"
+#include "zenoh_carrier_bounds.h"
 #include "zenoh_carrier_report.h"
 
 #include <string.h>
@@ -168,7 +169,7 @@ static int receive_expected(const ScenarioState *state, const ZenohScenarioEnvir
 // flight, and nothing overflows.
 static void wait_for_burst_accounted(const ScenarioState *state, const ZenohScenarioEnvironment *environment,
                                      uint32_t offered, uint32_t dropped_before) {
-    uint32_t expected_drops = offered - AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY;
+    uint32_t expected_drops = offered - ZENOH_PICO_QUEUE_CAPACITY;
     for (uint32_t attempt = 0u; attempt < SCENARIO_SETTLE_ATTEMPTS; ++attempt) {
         uint32_t depth = 0u;
         uint32_t dropped = 0u;
@@ -177,7 +178,7 @@ static void wait_for_burst_accounted(const ScenarioState *state, const ZenohScen
                 AXOLOTY_ZENOH_OK) {
             return;
         }
-        if ((depth >= AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY && dropped - dropped_before >= expected_drops) ||
+        if ((depth >= ZENOH_PICO_QUEUE_CAPACITY && dropped - dropped_before >= expected_drops) ||
             environment->delay_ms == NULL) {
             return;
         }
@@ -381,7 +382,7 @@ int zenoh_carrier_scenario_run(const ZenohScenarioConfig *config,
     // 7. Queue saturation: offer more than the queue holds, then drain. The
     // admitted frames arrive; the rest are reported as a drop notification.
     {
-        uint32_t offered = AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY + 2u;
+        uint32_t offered = ZENOH_PICO_QUEUE_CAPACITY + 2u;
         uint32_t payload_length = 8u;
         uint32_t dropped_before = 0u;
         (void)axoloty_zenoh_dropped_frame_count(state.subscriber, state.subscription, &dropped_before);
@@ -442,9 +443,9 @@ int zenoh_carrier_scenario_run(const ZenohScenarioConfig *config,
         // partial result is how a timing race in this step shows itself.
         if (errored) {
             record(&state, environment, "queue_saturation", STEP_FAIL, "the drain did not complete");
-        } else if (depth == AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY &&
-                   dropped_after - dropped_before == offered - AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY &&
-                   received == AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY && drops == 1u) {
+        } else if (depth == ZENOH_PICO_QUEUE_CAPACITY &&
+                   dropped_after - dropped_before == offered - ZENOH_PICO_QUEUE_CAPACITY &&
+                   received == ZENOH_PICO_QUEUE_CAPACITY && drops == 1u) {
             record(&state, environment, "queue_saturation", STEP_PASS,
                    "the queue filled, drained, and reported a drop");
         } else {
