@@ -172,7 +172,9 @@ Per subscription, the backend allocates one bounded queue of four frames
 payload at the composed bounds) when the subscription is declared and releases it on removal. The
 steady state neither allocates nor blocks: the callback copies into that queue
 and returns. A full queue drops the newest frame, an oversized frame is dropped
-rather than truncated, and both counters are cumulative per subscription.
+rather than truncated, and both counters are cumulative per subscription. The
+carrier counts each of these reports and keeps polling, so neither one ends the
+session. `framesDropped` counts reports, and one report can cover several frames.
 
 The queue length is firmware's own. `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` in
 Core's facade header is the length for hosts, which is 1,024 frames since Core

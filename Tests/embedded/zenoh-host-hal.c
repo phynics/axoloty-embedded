@@ -418,6 +418,8 @@ axoloty_zenoh_result_t axoloty_zenoh_oversized_frame_count(const axoloty_zenoh_s
     return AXOLOTY_ZENOH_OK;
 }
 
+uint32_t host_zenoh_queue_capacity(void) { return ZENOH_PICO_QUEUE_CAPACITY; }
+
 void host_zenoh_set_sample(const unsigned char *key, int key_length,
                            const unsigned char *payload, int payload_length) {
     for (int session = 0; session < HOST_MAX_SESSIONS; ++session) {
