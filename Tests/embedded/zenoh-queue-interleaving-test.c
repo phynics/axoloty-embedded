@@ -111,8 +111,8 @@ static void drain_and_pass(void) {
 }
 
 // A producer meets a full queue and is preempted. Either it drops its frame, and
-// the report comes before the other producer's frame, or it finds the room that
-// the consumer made. A late report, or a drop with room in the queue, fails.
+// the report comes before the other producer's frame, or it sees that the other
+// producer moved on, and takes the room that the consumer made.
 static int late_drop_test(void) {
     int dropped = 0, admitted = 0;
     for (int step = 0;; ++step) {
@@ -145,6 +145,50 @@ static int newer_gap_test(void) {
         poll_all();
         if (kept || (strcmp(polled, "01234567R") != 0 && strcmp(polled, "0123R4567R") != 0)) {
             return fails("newer gap", step);
+        }
+    }
+    return 1;
+}
+
+// Whether the interrupted producer had marked its gap already.
+static int marked_before;
+
+static void note_mark(void) { marked_before = (queue.write_state & ZENOH_PICO_GAP_BIT) != 0u; }
+
+static void drain(void) {
+    note_mark();
+    poll_all();
+}
+
+// The same, after another producer dropped a frame.
+static void drop_and_drain(void) {
+    note_mark();
+    (void)admit('Q');
+    poll_all();
+}
+
+// A producer meets a full queue and is preempted while the consumer empties it.
+// It may still drop its frame, because the queue was full when it looked. Each
+// drop is then counted and covered by one report, after the frames from before it,
+// and the queue accepts the next frame. When another producer dropped too, that
+// drop shares the report only if both were marked before the report was taken.
+static int drained_drop_test(void) {
+    for (int another_drop = 0; another_drop <= 1; ++another_drop) {
+        for (int step = 0;; ++step) {
+            start(4);
+            interrupt_at(step, another_drop ? drop_and_drain : drain);
+            int kept = admit('P');
+            if (!was_interrupted()) break;
+            poll_all();
+            if (!admit(next_frame)) return fails("frame after a drained drop", step);
+            poll_all();
+            const char *expected = !another_drop   ? (kept ? "0123P4" : "0123R4")
+                                   : kept          ? "0123RP4"
+                                   : marked_before ? "0123R4"
+                                                   : "0123RR4";
+            if (strcmp(polled, expected) != 0) return fails("drained drop", step);
+            uint32_t dropped = (uint32_t)another_drop + (kept ? 0u : 1u);
+            if (zenoh_pico_queue_dropped(&queue) != dropped) return fails("drained drop count", step);
         }
     }
     return 1;
@@ -229,7 +273,10 @@ static int report_before_count_test(void) {
 }
 
 int main(void) {
-    if (!late_drop_test() || !newer_gap_test() || !poll_test() || !report_before_count_test()) return 1;
+    if (!late_drop_test() || !newer_gap_test() || !drained_drop_test() || !poll_test() ||
+        !report_before_count_test()) {
+        return 1;
+    }
     puts("zenoh queue interleaving tests passed");
     return 0;
 }

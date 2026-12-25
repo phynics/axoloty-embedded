@@ -69,7 +69,8 @@ measurement at v1.6.1. The figures are in
 ## Application state limit
 
 `capacities.applicationStateBytes` in `app.json` limits the stride of the
-application's `State`. The build fails when the state is over the limit:
+application's `State`. The build fails when the state is over the limit. This
+example is from before the limit of `sensor-node` was raised to 8,192 B:
 
 ```text
 error: application state limit: the State of application 'sensor-node' is 8032 B (stride), 864 B over its applicationStateBytes limit of 7168 B in app.json. [...]

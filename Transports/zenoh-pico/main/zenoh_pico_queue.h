@@ -63,13 +63,15 @@ typedef struct {
 /// `write_state` holds the next write position in its upper 31 bits. Its lowest
 /// bit is set while a full queue has dropped frames since the frame before that
 /// position. The bit and the position are one word on purpose: a producer can
-/// set the bit only at the position where it found the queue full, and the
+/// set the bit only at the position for which it found the queue full, and the
 /// producer that claims the position takes the bit into its frame. So a gap is
 /// always reported at its place, however many producers there are and wherever
 /// they are preempted. `read_index` is a 31-bit position too.
 ///
-/// One report covers all frames dropped at one place, so a flood cannot keep the
-/// consumer busy with reports while the queue stays full.
+/// One report covers the drops at one place until it is taken. A drop that marks
+/// its gap after that has its own report, although it is at the same place. While the
+/// queue stays full, the consumer gets at least one frame between two reports, so
+/// a flood cannot keep it busy with reports alone.
 typedef struct {
     uint32_t read_index;
     uint32_t write_state;

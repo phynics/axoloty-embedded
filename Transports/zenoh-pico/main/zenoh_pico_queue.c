@@ -224,9 +224,13 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
         return 0;
     }
 
-    // Both outcomes replace the state that this producer decided on, so neither
-    // can rest on a position that another producer or the consumer has passed. A
-    // failed replacement means that one of them moved on, never that it waits.
+    // Both outcomes replace the write state that this producer decided on, so
+    // neither applies to a position that another producer has claimed since. A
+    // failed replacement means that another call moved on, never that it waits.
+    //
+    // The write state does not show how far the consumer is. A drop means that the
+    // queue was full when this producer read `read_index`; the consumer may have
+    // made room since. The drop is still counted, and reported at its place.
     uint32_t state = load_u32(&queue->write_state);
     for (;;) {
         uint32_t read = load_u32(&queue->read_index);
