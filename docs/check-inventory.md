@@ -207,5 +207,13 @@ board in this task, so no device result is claimed. The exact proposed issue tit
 [proposed-issues.md](./proposed-issues.md). The pin and its source are in
 [zenoh-embedded.md](./zenoh-embedded.md).
 
+## 7. Application state limit (issue #159)
+
+New in this repository, not a file move.
+
+| Check | Where defined today | What it proves | Disposition | Where it lands | Confidence |
+|---|---|---|---|---|---|
+| application state limit | `Tools/EmbeddedApplicationMacros/application_state_limit.py`, run by `static-storage-build-gate.sh` | The stride of the application's `State` in the linked ELF is within `applicationStateBytes`; a missing state symbol or stride constant fails | **Landed** (tier `build`, in every profile image build). Its cases, with an exact limit and one byte over, run on synthetic ELF files in tier `repo` through `Tools/test-application-static-storage-capacity.py` | `Platforms/esp32c6-idf/tools/build.sh` | certain; CI builds no image, so CI runs only the synthetic cases |
+
 [axoloty#853]: https://github.com/phynics/axoloty/issues/853
 [axoloty#796]: https://github.com/phynics/axoloty/issues/796

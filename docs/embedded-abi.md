@@ -63,8 +63,11 @@ that does not meet either requirement fails to compile. The claim protects
 the app entry; it does not prove that every global initializer is free of
 allocation or concurrency hazards.
 
-The state budget compares only the selected target's `State` stride at entry.
-It is a runtime rejection, not a compile-time or link-time size gate. The
+The state budget compares only the selected target's `State` stride. Two checks
+apply the same rule. The generated entry rejects an over-budget state at run
+time. The firmware build rejects it after the link, so such an image is never
+published; see
+[Application state limit](resource-budgets.md#application-state-limit). The
 state's bytes count whether the linker places them in `.data` or `.bss`. The
 budget does not include an initialization guard, other mutable application
 globals, other image RAM, or stack.
@@ -215,7 +218,7 @@ plus the Core revision from `axoloty-core.lock.json`. Each axis manifest uses
 | `requirements.carrier` | Carrier capability names from the finite catalog. An empty array is valid. |
 | `capacities.maxTopicLength` | Positive `UInt32` byte limit. The carrier sizes its fixed storage to it, and it may not exceed the transport's `limits.maxTopicLength`. |
 | `capacities.maxPayloadSize` | Positive `UInt32` byte limit. The carrier sizes its fixed storage to it, and it may not exceed the transport's `limits.maxPayloadSize`. |
-| `capacities.applicationStateBytes` | Positive `UInt32` state-stride budget. |
+| `capacities.applicationStateBytes` | Positive `UInt32` state-stride budget. A firmware build fails when the stride of `State` exceeds it. |
 
 `Platforms/<name>/platform.json` lists the platform capabilities it supplies.
 `Transports/<name>/transport.json` lists the carrier capabilities it supplies
@@ -302,8 +305,8 @@ The available target evidence is from relocatable objects. A minimal
 noncopyable state with size, stride, and alignment `4 / 4 / 4` appears in
 `.data`. The `ProtocolProcessor<16>` state with `5,912 / 5,912 / 4` appears
 in `.bss`, with a separate four-byte initialization guard. The manifest
-budget is checked at entry; a target object larger than the budget can still
-compile.
+budget is checked after the link and again at entry; a target object larger than
+the budget can still compile.
 
 Host macro fixtures observed that an eight-byte state passes an exact budget,
 and that stride eight with budget seven returns `-102` before the fixture's
