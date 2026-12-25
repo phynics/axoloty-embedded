@@ -59,7 +59,6 @@ enum {
 
 #define HOST_MAX_SESSIONS 4
 #define HOST_MAX_SUBSCRIPTIONS 8
-#define HOST_QUEUE_CAPACITY 4
 
 typedef struct {
     uint32_t generation;
@@ -175,7 +174,7 @@ static void host_zenoh_push(HostSubscription *subscription, const void *key, uin
                             const void *payload, uint32_t payload_length) {
     // Like the production queue: a full queue refuses the newest frame, counts
     // it, and owes the next drained poll one coalesced notification.
-    if (subscription->depth >= HOST_QUEUE_CAPACITY) {
+    if (subscription->depth >= ZENOH_PICO_QUEUE_CAPACITY) {
         subscription->dropped += 1;
         host_failures |= REPORT_QUEUE_FULL;
         return;

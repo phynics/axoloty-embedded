@@ -168,11 +168,18 @@ fixed inline storage, and it also holds the retained pending frame, so those
 2,304 bytes of `.bss` are not reduced here.
 
 Per subscription, the backend allocates one bounded queue of four frames
-(`AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` frames, each a key and a payload at the
-composed bounds) when the subscription is declared and releases it on removal. The
+(`ZENOH_PICO_QUEUE_CAPACITY` in `zenoh_carrier_bounds.h`, each frame a key and a
+payload at the composed bounds) when the subscription is declared and releases it on removal. The
 steady state neither allocates nor blocks: the callback copies into that queue
 and returns. A full queue drops the newest frame, an oversized frame is dropped
 rather than truncated, and both counters are cumulative per subscription.
+
+The queue length is firmware's own. `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` in
+Core's facade header is the length for hosts, which is 1,024 frames since Core
+1.4.0. The facade contract allows each implementation its own length of at least
+four frames. The shared contract suite reads the length from that macro, so a
+harness that runs the suite against this backend must supply a `CAxolotyZenoh`
+module whose header sets the macro to `ZENOH_PICO_QUEUE_CAPACITY`.
 
 ## zenoh-pico incompatibilities
 
