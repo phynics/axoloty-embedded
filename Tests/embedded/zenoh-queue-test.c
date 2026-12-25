@@ -290,14 +290,14 @@ static int gap_tests(void) {
         "KKKKDFFFFRE",         // drained
         "KKKKDFKFFFRFE",       // a later frame waits behind the report
         "KKKKDDDFKFFFRFE",     // one report for all drops
-        "KKKKDFKDFKDFFRFFE",   // drops after the first gap, before its report
+        "KKKKDFKDFKDFFRFRFRE", // one report for each gap
         "KKKKDFFFFRKKKKDFFFFRE",   // a second gap after the first report
-        "KKKKDFFKKDFFRFFE",    // the oldest gap keeps its place
+        "KKKKDFFKKDFFRFFRE",   // both gaps keep their places
         "KKKKDFKFFFRKKKDFFFFRE",   // a new gap while a later frame is queued
     };
-    // Positions run freely, so start some runs just before the points where they
-    // and the gap's 31-bit position wrap.
-    static const uint32_t starts[] = {0u, 1u, 0x7FFFFFFCu, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFCu, 0xFFFFFFFFu};
+    // Positions have 31 bits and run freely, so start some runs just before they
+    // wrap.
+    static const uint32_t starts[] = {0u, 1u, 0x7FFFFFFBu, 0x7FFFFFFCu, 0x7FFFFFFFu};
     struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
     if (!session) return 0;
     for (size_t start = 0; start < sizeof(starts) / sizeof(starts[0]); ++start) {
@@ -305,7 +305,8 @@ static int gap_tests(void) {
             axoloty_zenoh_subscription_t *handle = NULL;
             struct axoloty_zenoh_subscription *record = NULL;
             if (zenoh_pico_subscription_reserve(session, &handle, &record) != AXOLOTY_ZENOH_OK) return 0;
-            record->queue->read_index = record->queue->write_index = starts[start];
+            record->queue->read_index = starts[start];
+            record->queue->write_state = starts[start] << 1;
             if (!runs(record->queue, sequences[index])) return 0;
             zenoh_pico_subscription_release(record);
         }

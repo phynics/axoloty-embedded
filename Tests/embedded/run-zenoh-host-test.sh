@@ -320,6 +320,12 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$out" -I "$transport_main" -I "$facade_include" \
     -c "$transport_main/zenoh_pico_queue.c" -o "$out/queue.o"
+# This one compiles the queue into itself, to stop it between two atomic
+# operations, so it is a program of its own.
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$out" -I "$transport_main" -I "$facade_include" \
+    "$script_dir/zenoh-queue-interleaving-test.c" -o "$out/queue-interleaving-test"
+"$out/queue-interleaving-test"
 # The host ABI probe uses deterministic private network configuration while
 # compiling the production endpoint and copy callbacks.
 cat >"$tmp/axoloty_network_config.h" <<'EOF'

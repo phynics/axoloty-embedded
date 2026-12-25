@@ -195,28 +195,20 @@ void zenoh_pico_callback_drain(struct axoloty_zenoh_subscription *record) {
     }
 }
 
-// Marks a gap before `position`. A pending gap at an earlier position stays.
-// Positions wrap, so they are compared by their distance, which is at most the
-// queue length.
-static void record_gap(ZenohPicoQueue *queue, uint32_t position) {
-    uint32_t gap = (position << 1) | 1u;
-    uint32_t pending = __atomic_load_n(&queue->pending_gap, __ATOMIC_RELAXED);
-    do {
-        if (pending != 0u && (int32_t)(gap - pending) >= 0) return;
-    } while (!__atomic_compare_exchange_n(&queue->pending_gap, &pending, gap, 0,
-                                          __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+// The lowest bit of `write_state`; see ZenohPicoQueue. Positions have 31 bits.
+#define ZENOH_PICO_GAP_BIT 1u
+#define ZENOH_PICO_POSITION_MASK 0x7FFFFFFFu
+
+static uint32_t position_of(uint32_t write_state) {
+    return write_state >> 1;
 }
 
-// Takes the pending gap when every frame from before it was polled.
-static int take_gap(ZenohPicoQueue *queue, uint32_t read) {
-    uint32_t pending = load_u32(&queue->pending_gap);
-    while (pending != 0u && (int32_t)(((read << 1) | 1u) - pending) >= 0) {
-        if (__atomic_compare_exchange_n(&queue->pending_gap, &pending, 0u, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            return 1;
-        }
-    }
-    return 0;
+static uint32_t queued_between(uint32_t read, uint32_t write) {
+    return (write - read) & ZENOH_PICO_POSITION_MASK;
+}
+
+static int replace_write_state(ZenohPicoQueue *queue, uint32_t *expected, uint32_t next) {
+    return __atomic_compare_exchange_n(&queue->write_state, expected, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
 int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
@@ -232,28 +224,29 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
         return 0;
     }
 
-    uint32_t write = __atomic_load_n(&queue->write_index, __ATOMIC_RELAXED);
-    uint32_t read;
+    // Both outcomes replace the state that this producer decided on, so neither
+    // can rest on a position that another producer or the consumer has passed. A
+    // failed replacement means that one of them moved on, never that it waits.
+    uint32_t state = load_u32(&queue->write_state);
     for (;;) {
-        read = load_u32(&queue->read_index);
-        if (write - read >= ZENOH_PICO_QUEUE_CAPACITY) {
+        uint32_t read = load_u32(&queue->read_index);
+        if (queued_between(read, position_of(state)) >= ZENOH_PICO_QUEUE_CAPACITY) {
+            if (!replace_write_state(queue, &state, state | ZENOH_PICO_GAP_BIT)) continue;
             // The report first: whoever sees the count then also finds the report.
-            record_gap(queue, write);
             add_u32(&queue->dropped, 1u);
             return 0;
         }
-        if (__atomic_compare_exchange_n(&queue->write_index, &write, write + 1u, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            break;
-        }
+        // The next position, without the gap: this frame takes it.
+        if (replace_write_state(queue, &state, (state | ZENOH_PICO_GAP_BIT) + 1u)) break;
     }
 
-    ZenohPicoFrame *frame = &queue->frames[write % ZENOH_PICO_QUEUE_CAPACITY];
+    ZenohPicoFrame *frame = &queue->frames[position_of(state) % ZENOH_PICO_QUEUE_CAPACITY];
     memcpy(frame->key, key, key_length);
     if (payload_length > 0u) memcpy(frame->payload, payload, payload_length);
     frame->key_length = key_length;
     frame->payload_length = payload_length;
-    store_u32(&frame->published, 1u);
+    store_u32(&frame->published,
+              (state & ZENOH_PICO_GAP_BIT) != 0u ? ZENOH_PICO_FRAME_READY_AFTER_GAP : ZENOH_PICO_FRAME_READY);
     return 1;
 }
 
@@ -282,20 +275,28 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     uint32_t read = __atomic_load_n(&queue->read_index, __ATOMIC_RELAXED);
-    uint32_t write = load_u32(&queue->write_index);
-    ZenohPicoFrame *frame = &queue->frames[read % ZENOH_PICO_QUEUE_CAPACITY];
-    // Read this before the gap: a frame queued after a gap then makes the gap
-    // visible too, and cannot overtake its report.
-    int ready = read != write && load_u32(&frame->published) != 0u;
-    if (take_gap(queue, read)) return AXOLOTY_ZENOH_QUEUE_FULL;
-    if (read == write) {
+    uint32_t state = load_u32(&queue->write_state);
+    // Every frame from before the gap was polled, and none came after it. When a
+    // producer claims this position first, its frame carries the gap instead.
+    if (state == ((read << 1) | ZENOH_PICO_GAP_BIT) &&
+        replace_write_state(queue, &state, state & ~ZENOH_PICO_GAP_BIT)) {
+        return AXOLOTY_ZENOH_QUEUE_FULL;
+    }
+    if (position_of(state) == read) {
         // No frame is queued, so the other notifications are reported here.
         if (take_one_u32(&queue->report_oversized)) return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
         if (take_one_u32(&queue->report_damaged)) return AXOLOTY_ZENOH_DAMAGED_FRAME;
         if (take_one_u32(&queue->report_unsupported_encodings)) return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
         return AXOLOTY_ZENOH_QUEUE_EMPTY;
     }
-    if (!ready) return AXOLOTY_ZENOH_QUEUE_EMPTY;
+    ZenohPicoFrame *frame = &queue->frames[read % ZENOH_PICO_QUEUE_CAPACITY];
+    uint32_t published = load_u32(&frame->published);
+    if (published == 0u) return AXOLOTY_ZENOH_QUEUE_EMPTY;
+    if (published == ZENOH_PICO_FRAME_READY_AFTER_GAP) {
+        // Only the consumer changes a published slot.
+        store_u32(&frame->published, ZENOH_PICO_FRAME_READY);
+        return AXOLOTY_ZENOH_QUEUE_FULL;
+    }
     if (frame->key_length > key_capacity || frame->payload_length > payload_capacity) {
         // The frame stays queued, so a caller with a large enough buffer still
         // receives it in order.
@@ -309,15 +310,14 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     // a producer that already claimed the next wrap-around position cannot
     // overwrite a frame the consumer is still reading.
     __atomic_store_n(&frame->published, 0u, __ATOMIC_RELAXED);
-    store_u32(&queue->read_index, read + 1u);
+    store_u32(&queue->read_index, (read + 1u) & ZENOH_PICO_POSITION_MASK);
     return AXOLOTY_ZENOH_OK;
 }
 
 uint32_t zenoh_pico_queue_depth(const ZenohPicoQueue *queue) {
     if (!queue) return 0u;
-    uint32_t write = load_u32(&queue->write_index);
-    uint32_t read = load_u32(&queue->read_index);
-    uint32_t depth = write - read;
+    uint32_t write = position_of(load_u32(&queue->write_state));
+    uint32_t depth = queued_between(load_u32(&queue->read_index), write);
     return depth > ZENOH_PICO_QUEUE_CAPACITY ? (uint32_t)ZENOH_PICO_QUEUE_CAPACITY : depth;
 }
 

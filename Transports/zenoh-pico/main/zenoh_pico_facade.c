@@ -111,8 +111,12 @@ static void count_connected_router(const z_id_t *zid, void *context) {
 }
 
 // Whether the sample's checksum matches, or it has none that has to. The
-// attachment is read in place, piece by piece. An empty attachment is one empty
-// piece, and a sample without one has no piece.
+// attachment is read in place, piece by piece. A sample without an attachment has
+// no piece. An empty attachment that arrives over a link is not that: zenoh-pico's
+// decoder (_z_push_body_decode_extensions) stores every attachment as exactly one
+// piece, whatever its length, so an empty one reaches the check. Only a sample
+// that zenoh-pico delivers inside its own session could lose that difference, and
+// that delivery (Z_FEATURE_LOCAL_SUBSCRIBER) is off.
 static bool sample_is_intact(const z_loaned_sample_t *sample, const void *key, size_t key_length,
                              const void *payload, size_t payload_length) {
     z_bytes_slice_iterator_t pieces = z_bytes_get_slice_iterator(z_sample_attachment(sample));

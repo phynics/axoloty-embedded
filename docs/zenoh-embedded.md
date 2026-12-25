@@ -175,8 +175,18 @@ rather than truncated, and both counters are cumulative per subscription. The
 carrier counts each of these reports and keeps polling, so neither one ends the
 session. `framesDropped` counts reports, and one report can cover several frames.
 The queue-full report comes at the place of the gap: after every frame queued
-before the first drop, and before any later frame. The other reports come when no
-frame is queued.
+before the first drop, and before any later frame. Each gap has its own report.
+The other reports come when no frame is queued.
+
+The queue accepts several producers, although it has only one today. zenoh-pico
+1.10.0 runs the read, lease, keep-alive and reconnect jobs of a session on one
+thread, its background executor, and calls a subscriber only from the read job.
+The other ways to a callback are not used here: delivery of a session's own
+publications (`Z_FEATURE_LOCAL_SUBSCRIBER`) and liveliness are compiled out, and
+the backend never calls `zp_read`. The queue does not depend on this. A producer
+that finds the queue full marks the gap in the same atomic word as the write
+position, so the mark cannot land at a place that another producer has passed.
+`Tests/embedded/zenoh-queue-interleaving-test.c` forces those interleavings.
 
 Every publication carries a checksum of its key and payload as its Zenoh
 attachment, and the backend checks it before a frame reaches the queue. Core's

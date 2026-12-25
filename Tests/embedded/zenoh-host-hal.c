@@ -237,7 +237,7 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
     }
     for (uint32_t index = 0; index < config->connect_endpoint_length; ++index) {
         uint8_t byte = config->connect_endpoint[index];
-        if (byte < 0x20u || byte > 0x7Eu || byte == '"' || byte == '\\') return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+        if (byte <= 0x20u || byte > 0x7Eu || byte == '"' || byte == '\\') return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     if ((host_failures & FAIL_OPEN) != 0) return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     for (int index = 0; index < HOST_MAX_SESSIONS; ++index) {

@@ -35,9 +35,10 @@
 ///
 /// A frame beyond them is dropped and counted as oversized, never truncated.
 ///
-/// `published` is the per-slot publication flag. A producer claims a write
+/// `published` is the per-slot publication state: 0 for a slot that is free or
+/// is being filled, else one of the two values below. A producer claims a write
 /// position, fills the slot, and then publishes it; the consumer reads only
-/// published slots and clears the flag as it releases them. No lock is
+/// published slots and clears the state as it releases them. No lock is
 /// involved, and two producers never share a slot because a position is
 /// claimed with one compare-and-swap.
 typedef struct {
@@ -48,23 +49,33 @@ typedef struct {
     uint8_t payload[AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES];
 } ZenohPicoFrame;
 
+/// A published frame.
+#define ZENOH_PICO_FRAME_READY 1u
+/// A published frame with a gap before it whose report was not polled yet.
+#define ZENOH_PICO_FRAME_READY_AFTER_GAP 2u
+
 /// One subscription's bounded receive queue and its cumulative counters.
 ///
 /// The counters are cumulative for the lifetime of the queue. The report fields
 /// carry the pending poll notifications: one for each oversized frame, each
 /// damaged frame and each foreign encoding.
 ///
-/// `pending_gap` is zero, or holds the position in the queue before which a full
-/// queue dropped frames: twice the position of the first drop, plus one. One
-/// report covers all frames dropped until it is polled, so a flood cannot keep
-/// the consumer busy with reports while the queue stays full.
+/// `write_state` holds the next write position in its upper 31 bits. Its lowest
+/// bit is set while a full queue has dropped frames since the frame before that
+/// position. The bit and the position are one word on purpose: a producer can
+/// set the bit only at the position where it found the queue full, and the
+/// producer that claims the position takes the bit into its frame. So a gap is
+/// always reported at its place, however many producers there are and wherever
+/// they are preempted. `read_index` is a 31-bit position too.
+///
+/// One report covers all frames dropped at one place, so a flood cannot keep the
+/// consumer busy with reports while the queue stays full.
 typedef struct {
     uint32_t read_index;
-    uint32_t write_index;
+    uint32_t write_state;
     uint32_t dropped;
     uint32_t oversized;
     uint32_t unsupported_encodings;
-    uint32_t pending_gap;
     uint32_t report_oversized;
     uint32_t report_damaged;
     uint32_t report_unsupported_encodings;

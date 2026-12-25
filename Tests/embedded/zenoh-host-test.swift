@@ -1160,6 +1160,14 @@ private struct EmbeddedZenohHostTest {
         check(routers == 0, "router count cleared")
         host_zenoh_set_failures(0)
 
+        // Like the production backend, the stub refuses an endpoint with a space.
+        Array("tcp/host :7447".utf8).withUnsafeBufferPointer { endpoint in
+            rawConfig.connect_endpoint = endpoint.baseAddress
+            rawConfig.connect_endpoint_length = UInt32(endpoint.count)
+            check(axoloty_zenoh_open(&rawConfig, &rawSession) == AXOLOTY_ZENOH_INVALID_ARGUMENT, "endpoint with a space")
+            check(rawSession == nil, "no session for a refused endpoint")
+        }
+
         // A null or foreign handle is rejected without mutation.
         key.withUnsafeBufferPointer { keyBuffer in
             payload.withUnsafeBufferPointer { payloadBuffer in
