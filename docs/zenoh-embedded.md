@@ -319,8 +319,11 @@ backend; each is visible in the code or in a returned result code.
   With 50 ms between the backend and the router, every unsubscribe under traffic
   did this. The backend holds the prefix declared instead, for up to 16 prefixes
   per session, including those of live subscriptions. A session that uses more
-  undeclares the one that is idle for longest, and only a frame for that prefix
-  in that moment can still hit the fault.
+  undeclares the one that is idle for longest, and can then hit the fault. With
+  the connection up, that costs the frames for that prefix that are on their way.
+  If the connection is down when the prefix is undeclared, the loss can continue
+  after the reconnect
+  ([#175](https://github.com/phynics/axoloty-embedded/issues/175)).
 - **A late callback is rejected by generation, not by Zenoh.** zenoh-pico
   exposes no "wait for callbacks" primitive. The backend deactivates the
   subscriber, undeclares it, and then waits with a bounded spin for the
