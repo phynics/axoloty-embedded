@@ -39,6 +39,8 @@ enum {
 /// Frames one subscription of the fake holds before it drops the newest.
 uint32_t host_zenoh_queue_capacity(void);
 
+// Prints a failed check and ends the test.
+void host_test_fail(const char *message) __attribute__((noreturn));
 void host_zenoh_reset(void);
 void host_zenoh_set_failures(unsigned failures);
 unsigned host_zenoh_call_count(unsigned operation);

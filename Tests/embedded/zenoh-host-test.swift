@@ -14,8 +14,20 @@
 import CAxolotyZenoh
 import ZenohHostTest
 
+// Embedded Swift does not report the message of a failed precondition.
 private func check(_ condition: Bool, _ message: String) {
-    precondition(condition, message)
+    if condition { return }
+    message.withCString { host_test_fail($0) }
+}
+
+// Embedded Swift has no String.contains(String).
+private func containsText(_ text: String, _ fragment: String) -> Bool {
+    let text = Array(text.utf8)
+    let fragment = Array(fragment.utf8)
+    guard fragment.count <= text.count else { return false }
+    return (0...(text.count - fragment.count)).contains { start in
+        text[start..<(start + fragment.count)].elementsEqual(fragment)
+    }
 }
 
 private func staticText(_ value: StaticString) -> String {
@@ -778,11 +790,12 @@ private struct EmbeddedZenohHostTest {
         var outKeyLength: Int32 = 0
         var outPayloadLength: Int32 = 0
 
-        func poll(_ carrier: inout ZenohCarrier, keyCapacity: Int32 = Int32(EmbeddedCarrierBounds.maxTopicLength)) -> Int32 {
+        let fullKeyCapacity = Int32(EmbeddedCarrierBounds.maxTopicLength)
+        func poll(_ carrier: inout ZenohCarrier, keyCapacity: Int32? = nil) -> Int32 {
             outKey.withUnsafeMutableBufferPointer { keyBuffer in
                 outPayload.withUnsafeMutableBufferPointer { payloadBuffer in
                     carrier.pollOneEvent(
-                        topic: keyBuffer.baseAddress!, topicCapacity: keyCapacity, topicLength: &outKeyLength,
+                        topic: keyBuffer.baseAddress!, topicCapacity: keyCapacity ?? fullKeyCapacity, topicLength: &outKeyLength,
                         payload: payloadBuffer.baseAddress!, payloadCapacity: Int32(payloadBuffer.count),
                         payloadLength: &outPayloadLength)
                 }
@@ -957,13 +970,13 @@ private struct EmbeddedZenohHostTest {
                      "framesOversized", "pollErrors", "sessionOpens", "sessionCloses",
                      "sessionFailures", "reconnectsObserved", "activeSubscriptions",
                      "activeSubscriptionsPeak"] {
-            check(text.contains("\"\(name)\":"), "the report names \(name)")
+            check(containsText(text, "\"\(name)\":"), "the report names \(name)")
         }
         check(text.hasPrefix("{") && text.hasSuffix("}"), "the report is one JSON object")
-        check(!text.contains("\n"), "the report carries no newline")
-        check(text.contains("\"framesReceived\":\(metric(framesReceived))"), "the report carries the counted frames")
-        check(text.contains("\"framesDropped\":2"), "the report carries the counted drops")
-        check(text.contains("\"sessionOpens\":1"), "the report carries the counted opens")
+        check(!containsText(text, "\n"), "the report carries no newline")
+        check(containsText(text, "\"framesReceived\":\(metric(framesReceived))"), "the report carries the counted frames")
+        check(containsText(text, "\"framesDropped\":2"), "the report carries the counted drops")
+        check(containsText(text, "\"sessionOpens\":1"), "the report carries the counted opens")
 
         // A buffer too small must say so. A truncated metric read as a zero is
         // worse than no report at all, so the gate has to be able to detect it.
@@ -1092,11 +1105,9 @@ private struct EmbeddedZenohHostTest {
         // of a closed slot is NOT_OPEN, and the state of that handle is still
         // readable.
         var rawSession: OpaquePointer?
-        var rawConfig = axoloty_zenoh_config_t(
-            mode: AXOLOTY_ZENOH_MODE_CLIENT,
-            connect_endpoint: nil,
-            connect_endpoint_length: 0,
-            multicast_scouting_enabled: false)
+        // Zeroed, so that a field Core adds to the structure is off.
+        var rawConfig = axoloty_zenoh_config_t()
+        rawConfig.mode = AXOLOTY_ZENOH_MODE_CLIENT
         check(axoloty_zenoh_open(&rawConfig, &rawSession) == AXOLOTY_ZENOH_OK, "raw open")
         let openSession = rawSession!
         var state = AXOLOTY_ZENOH_SESSION_CLOSED

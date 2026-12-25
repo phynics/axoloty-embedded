@@ -249,19 +249,30 @@ swift_sources() {
     done
 }
 
-# The portable packages compile as the host, exactly as run-host-smoke-test.sh
-# compiles them: same sources, same order, same Lifetimes feature.
-swiftc -swift-version 6 -enable-experimental-feature Lifetimes -package-name IkigaJSON -parse-as-library -wmo \
+# String comparison in Embedded Swift needs these tables, linked by hand as in
+# Platforms/esp32c6-idf/main/CMakeLists.txt.
+unicode_tables=$(swiftc -print-target-info | node -e '
+const info = JSON.parse(require("fs").readFileSync(0, "utf8"));
+process.stdout.write(`${info.paths.runtimeResourcePath}/embedded/${info.target.moduleTriple}/libswiftUnicodeDataTables.a`);
+')
+[ -f "$unicode_tables" ] || {
+    echo "embedded Zenoh host test: the Swift toolchain has no Embedded Swift for this host: $unicode_tables" >&2
+    exit 69
+}
+
+# Embedded Swift, as in the firmware. Core's Zenoh module gives an ordinary Swift
+# build a different session and frame storage, which a device never runs.
+swiftc -swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -package-name IkigaJSON -parse-as-library -wmo \
     -module-name _JSONCore \
     -emit-module -emit-module-path "$tmp/_JSONCore.swiftmodule" \
     -c $(swift_sources "$json_core_dir") $(swift_sources "$json_core_dir/Parser") $(swift_sources "$json_core_dir/SIMD") \
     -o "$tmp/_JSONCore.o"
-swiftc -swift-version 6 -enable-experimental-feature Lifetimes -parse-as-library -wmo \
+swiftc -swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -parse-as-library -wmo \
     -module-name AxolotyWire \
     -I "$tmp" \
     -emit-module -emit-module-path "$tmp/AxolotyWire.swiftmodule" \
     -c $(swift_sources "$wire_dir") -o "$tmp/AxolotyWire.o"
-swiftc -swift-version 6 -enable-experimental-feature Lifetimes -parse-as-library -wmo \
+swiftc -swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -parse-as-library -wmo \
     -module-name AxolotyZenohCore \
     -I "$tmp" \
     -Xcc -fmodule-map-file="$facade_modulemap" \
@@ -319,7 +330,7 @@ EOF
 # test flag exposes the host-only test module for the platform clock the
 # carrier waits on; the device links the SDK originals through its bridging
 # header instead. No test overlay: the host test exercises the production path.
-swiftc -D EMBEDDED_ZENOH_HOST_TEST \
+swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST \
     -I "$tmp" \
     -I "$transport_main" \
     -I "$script_dir" \
@@ -336,18 +347,10 @@ swiftc -D EMBEDDED_ZENOH_HOST_TEST \
     "$out/hal.o" "$out/carrier-table.o" "$out/queue.o" "$out/queue-test.o" "$out/validation.o" "$out/endpoint.o" \
     "$out/diagnostics.o" "$out/diagnostics-test.o" \
     "$tmp/_JSONCore.o" "$tmp/AxolotyWire.o" "$tmp/AxolotyZenohCore.o" \
-    -Xlinker -lpthread \
+    "$unicode_tables" -Xlinker -lpthread \
     -o "$out/embedded-zenoh-host-test"
 
-# Nix's standalone Swift compiler does not always add the dispatch library to
-# the executable search path. Native CI images already provide it.
-swift_runtime=$(swiftc -print-target-info | awk -F'"' '/runtimeLibraryPaths/{getline; print $2; exit}')
-dispatch_dir=""
-if [ "$(uname -s)" = "Linux" ] && [ -d /nix/store ]; then
-    dispatch_dir=$(dirname "$(find /nix/store -name libdispatch.so 2>/dev/null | head -1)")
-fi
-LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:$swift_runtime:$dispatch_dir" \
-    "$out/embedded-zenoh-host-test"
+"$out/embedded-zenoh-host-test"
 echo "embedded Zenoh host seam tests passed at the bounds of $bounds_profile"
 done
 echo "embedded Zenoh host seam tests passed"

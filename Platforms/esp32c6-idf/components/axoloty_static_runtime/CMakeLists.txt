@@ -3,19 +3,13 @@
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/axoloty-source.cmake")
 
-set(AXOLOTY_STATIC_RUNTIME_SOURCES
-    "${AXOLOTY_STATIC_RUNTIME_SOURCE_DIR}/StaticRuntime.swift"
-    "${AXOLOTY_STATIC_RUNTIME_SOURCE_DIR}/StaticIoActor.swift"
-    "${AXOLOTY_STATIC_RUNTIME_SOURCE_DIR}/StaticIoRegistry.swift"
-    "${AXOLOTY_STATIC_RUNTIME_SOURCE_DIR}/StaticIoRuntime.swift"
-)
-foreach(AXOLOTY_STATIC_RUNTIME_SOURCE IN LISTS AXOLOTY_STATIC_RUNTIME_SOURCES)
-    if(NOT EXISTS "${AXOLOTY_STATIC_RUNTIME_SOURCE}")
-        message(FATAL_ERROR
-            "No AxolotyStaticRuntime source found at ${AXOLOTY_STATIC_RUNTIME_SOURCE}"
-        )
-    endif()
-endforeach()
+# Core owns the file list, so a file it adds is compiled without a change here.
+file(GLOB AXOLOTY_STATIC_RUNTIME_SOURCES "${AXOLOTY_STATIC_RUNTIME_SOURCE_DIR}/*.swift")
+if(NOT AXOLOTY_STATIC_RUNTIME_SOURCES)
+    message(FATAL_ERROR
+        "No AxolotyStaticRuntime sources found at ${AXOLOTY_STATIC_RUNTIME_SOURCE_DIR}"
+    )
+endif()
 
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/empty_bridging_header.h "")
 
