@@ -31,7 +31,10 @@ let package = Package(
         .testTarget(
             name: "CAxolotyZenohTests",
             dependencies: ["CAxolotyZenoh", "CAxolotyZenohTestSupport", "AxolotyZenohContract"],
-            path: "ContractSuite"
+            path: "ContractSuite",
+            // CI has a clang that picks the system ld, which refuses the protected
+            // symbols of a Swift test bundle. With lld the bundle links but crashes.
+            linkerSettings: [.unsafeFlags(["-use-ld=gold"])]
         ),
     ]
 )

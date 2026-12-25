@@ -161,7 +161,7 @@ export AXOLOTY_ZENOH_CONTRACT_BACKEND="$backend"
 export PKG_CONFIG_PATH="$zenoh_c/lib/pkgconfig"
 export LD_LIBRARY_PATH="$zenoh_c/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 swift build --build-tests --package-path "$stage" --scratch-path "$work/swift" > "$work/swift-build.log" 2>&1 || {
-    grep -E 'error|undefined' "$work/swift-build.log" >&2 || tail -n 30 "$work/swift-build.log" >&2
+    grep -E 'error|undefined|ld[^ ]*: ' "$work/swift-build.log" >&2 || tail -n 30 "$work/swift-build.log" >&2
     exit 1
 }
 
