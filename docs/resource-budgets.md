@@ -174,6 +174,20 @@ therefore says nothing exact about the other.
 Static RAM and `.bss` have the same size. The budgets below leave 10 percent, far
 more than this difference.
 
+**Images with settings in flash.** Built on 2026-12-25 at `78ef3f3` with Core `v1.0.1`,
+next to the placeholder images of main at `4d8024a`. Sizes in bytes. No budget changed.
+
+| | MQTT before | MQTT after | MQTT budget | Zenoh before | Zenoh after | Zenoh budget |
+|---|---|---|---|---|---|---|
+| Image | 840,640 | 841,744 | 925,696 | 741,936 | 743,056 | 814,080 |
+| Flash text | 651,378 | 652,174 | 716,800 | 585,156 | 585,954 | 642,048 |
+| Static RAM | 141,120 | 141,288 | 155,648 | 139,288 | 139,456 | 153,600 |
+| `.bss` | 36,011 | 36,179 | 39,936 | 34,675 | 34,843 | 38,912 |
+
+Reading the settings costs about 1.1 KB of image and 168 B of static RAM. Two builds of
+each profile in different folders gave the same file, and neither holds a test setting.
+The free heap and stack of these images are not measured yet; that needs a board.
+
 ### Per-profile table
 
 Core revision `78f485fcfdc0c8490c75066725bcd27100262128` (`v1.0.1`) for every row.
