@@ -35,6 +35,15 @@ case "$policy" in
         echo "static-storage budget: not applicable to configured C-only image"
         exit 0
         ;;
+esac
+
+# Every image with a Swift application must keep its State within the
+# applicationStateBytes limit. This is not optional policy: it runs before the
+# classification below can end the gate, and a missing ELF or symbol fails it.
+python3 "$repo_root/Tools/EmbeddedApplicationMacros/application_state_limit.py" \
+    --elf "$elf" --app-manifest "$manifest"
+
+case "$policy" in
     swift-not-configured)
         printf '{"schema":"axoloty.app-static-storage-policy.v1","profile":"%s","status":"not-configured"}\n' \
             "$profile" > "$receipt"

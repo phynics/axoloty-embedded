@@ -60,6 +60,41 @@ A numerical threshold does not transfer to another platform, Core revision, or
 toolchain. Relocking Core or changing the SDK means measuring again and
 resetting the budgets with new evidence.
 
+**The budgets still have Core v1.0.1 as their basis.** The Core lock is at
+v1.6.1, and no limit was changed for it. The images were measured again and pass
+the old limits, but no device ran them, so the heap and stack floors have no
+measurement at v1.6.1. The figures are in
+[Core v1.6.1: sizes only](#core-v161-sizes-only).
+
+## Application state limit
+
+`capacities.applicationStateBytes` in `app.json` limits the stride of the
+application's `State`. The build fails when the state is over the limit:
+
+```text
+error: application state limit: the State of application 'sensor-node' is 8032 B (stride), 864 B over its applicationStateBytes limit of 7168 B in app.json. [...]
+```
+
+The size budgets above cannot find this error. The entry compares two constants,
+so for an over-limit state the compiler keeps only `return -102` and removes the
+application. The image becomes smaller and passes every size budget.
+
+`Tools/EmbeddedApplicationMacros/application_state_limit.py` makes the check on
+the linked ELF. `static-storage-build-gate.sh` runs it for every image that has a
+Swift application, before any artifact is published. Only the C-only
+qualification image, which does not start the application, is exempt. The check
+needs no declaration in the profile and has no switch.
+
+The check compares the stride, as the entry does. `nm -S` shows the size of the
+state symbol, which can be smaller: the stride rounds the size up to the
+alignment, and the ELF does not record the alignment. The
+`@EmbeddedApplication` macro therefore also emits the stride as a 4-byte
+read-only constant, `__axoloty_state_stride`, and the check reads its value.
+
+The build also fails when the image does not have exactly one state symbol and
+exactly one stride constant. An empty `State` has no storage and no symbol, so
+an application needs at least one stored byte in its `State` to build an image.
+
 ## What is not covered
 
 - **The network-configured variant of a smoke profile.** The smoke build
@@ -177,8 +212,9 @@ measurements of the production application. The sensor-node columns repeat the
 `profile.json` budgets next to the measurement they came from.
 
 Application state: the `State` of the application is 6,661 B (from `nm` on the
-ELF, both profiles) at Core v1.0.1. At Core v1.6.1 its stride is 8,032 B, which is
-the value that the entry compares, so `applicationStateBytes` is 8,192 (8 KiB).
+ELF, both profiles) with a stride of 6,664 B at Core v1.0.1. At Core v1.6.1 the
+stride is 8,032 B. The entry and the build check compare the stride, so
+`applicationStateBytes` is 8,192 (8 KiB).
 
 ### Stack: the 16 KB target was evaluated and is not met
 
@@ -456,3 +492,28 @@ run's scratch directory, not tracked). The record, verbatim:
 The smoke application runs with the 128 KiB main stack of `sdkconfig.defaults`; the
 production configuration uses 36 KiB. The parse timings are in
 [esp32c6-wire-parse-time.md](evidence/esp32c6-wire-parse-time.md).
+
+## Core v1.6.1: sizes only
+
+The lock moved to Core `v1.6.1` (`26f1b920a56cab5d8a6265bbe08b55fd4113e765`) under
+[#162](https://github.com/phynics/axoloty-embedded/issues/162). These are local
+builds in the development container, not release artifacts: the smoke images at
+firmware revision `47e1dee`, the sensor-node images (placeholder network header) at
+`f4dfe5b`. The Core v1.0.1 figure is in parentheses. Sizes in bytes.
+
+| | Smoke MQTT | Smoke Zenoh | Sensor node MQTT | Sensor node Zenoh |
+|---|---|---|---|---|
+| Image | 721,904 (673,296) | 722,112 (674,704) | 865,776 (840,624) | 769,792 (739,568) |
+| Flash text | 553,138 (504,510) | 546,120 (498,932) | 676,734 (651,368) | 612,712 (582,792) |
+| Static RAM | 164,716 (163,756) | 158,604 (157,628) | 142,312 (141,120) | 140,664 (139,272) |
+| `.bss` | 75,763 (74,803) | 70,299 (69,323) | 37,379 (36,011) | 36,051 (34,659) |
+| Flash text left in the budget | 1,870 | 2,744 | 40,066 | 29,336 |
+
+All four pass their budgets, and no budget changed. The smoke images have almost no
+flash text left: the next Core revision can exceed the limit.
+
+**Not measured at Core v1.6.1:** the minimum free heap, the main stack remaining and
+every timing. They need a device run. The runtime floors in `profile.json` and every
+heap, stack and timing figure in this document are from Core v1.0.1 or older. The
+`basis` strings in `profile.json` name Core v1.0.1 and stay, because the limits come
+from it.
