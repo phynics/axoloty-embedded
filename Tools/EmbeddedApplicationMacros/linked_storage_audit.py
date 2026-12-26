@@ -116,6 +116,8 @@ INPUT = re.compile(r"^\s+(\.[^\s]+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(.+?
 INPUT_NAME_ONLY = re.compile(r"^\s+(\.[^\s]+)\s*$")
 INPUT_CONTINUATION = re.compile(r"^\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(.+?)\s*$")
 FILL = re.compile(r"^\s+\*fill\*\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s*$")
+BEFORE_RELAXING = re.compile(r"^\s+0x([0-9a-fA-F]+) \(size before relaxing\)\s*$")
+STRING_INPUT = re.compile(r"\.rodata(?:\..+)?\.str1\.4")
 ARCHIVE_MEMBER_IDENTITY = re.compile(r"^(?:[^()/\s]+/)*[^()/\s]+\.a\(([^()/\s]+\.(?:o|obj))\)$")
 PLAIN_OBJECT_IDENTITY = re.compile(r"^(?:[^()/\s]+/)*[^()/\s]+\.(?:o|obj)$")
 
@@ -137,6 +139,7 @@ def parse_map(text: str, object_identity: str) -> dict:
     found_identity = False
     pending_input = None
     pending_output = None
+    last_input_line = 0
     for line_number, line in enumerate(lines, 1):
         header = OUT_SECTION.match(line)
         if header:
@@ -171,6 +174,7 @@ def parse_map(text: str, object_identity: str) -> dict:
                 address, size, owner = continuation.groups()
                 item = {"input_section": pending_input, "address": int(address, 16), "size": int(size, 16), "owner": owner}
                 current["inputs"].append(item)
+                last_input_line = line_number
                 if owner == object_identity:
                     found_identity = True
                 pending_input = None
@@ -184,13 +188,25 @@ def parse_map(text: str, object_identity: str) -> dict:
             name, address, size, owner = row.groups()
             item = {"input_section": name, "address": int(address, 16), "size": int(size, 16), "owner": owner}
             current["inputs"].append(item)
+            last_input_line = line_number
             if owner == object_identity:
                 found_identity = True
         elif INPUT_NAME_ONLY.match(line):
             pending_input = INPUT_NAME_ONLY.match(line).group(1)
+        elif (current["name"] == ".flash.rodata" and line[:1].isspace() and line.strip()
+              and STRING_INPUT.fullmatch(line.split(None, 1)[0])):
+            # Pooled rows need not advance the address. Losing one may lower
+            # the combined-object debit even when all bytes remain covered.
+            raise AuditError(f"incomplete .flash.rodata string input at line {line_number}")
         elif fill:
             address, size = fill.groups()
+            if last_input_line == line_number - 1 and "first_input_size_before_relaxing" in current:
+                current.setdefault("direct_fill_indices", []).append(len(current["inputs"]))
             current["inputs"].append({"input_section": "*fill*", "address": int(address, 16), "size": int(size, 16), "owner": "linker padding"})
+        elif last_input_line == line_number - 1 and len(current["inputs"]) == 1:
+            before = BEFORE_RELAXING.match(line)
+            if before:
+                current["first_input_size_before_relaxing"] = int(before.group(1), 16)
     if pending_input is not None:
         raise AuditError("incomplete multiline map input at end of file")
     if pending_output is not None:
@@ -198,6 +214,60 @@ def parse_map(text: str, object_identity: str) -> dict:
     if not found_identity:
         raise AuditError(f"combined object not found in writable map contributions: {object_identity}")
     return {"writable_outputs": contributions}
+
+
+def pooled_member(identity: str) -> str | None:
+    # GNU ld also prints absolute paths for SDK and toolchain archives.
+    # Keep the inventory's object identity rules separate and unchanged.
+    return object_member(identity.removeprefix("/"))
+
+
+def coverage_inputs(mapped: dict, object_identity: str) -> list[dict]:
+    """Recognize GNU ld's pooled string layout without changing the debit rows."""
+    rows = mapped["inputs"]
+    original = mapped.get("first_input_size_before_relaxing", 0)
+    if (mapped["name"] != ".flash.rodata" or not rows
+            or not STRING_INPUT.fullmatch(rows[0]["input_section"])
+            or rows[0]["address"] != mapped["address"]
+            or not 0 < original < rows[0]["size"]):
+        return rows
+
+    # The same non-advancing rows can mask gaps even if none overflows.
+    end = mapped["address"] + mapped["size"]
+    if not pooled_member(rows[0]["owner"]):
+        raise AuditError("invalid .flash.rodata string pool owner")
+
+    # The first input grew to hold the pool. Subsequent string rows can
+    # print their original sizes even though the location counter stood
+    # still. They cannot prove coverage, even when their sizes fit.
+    occupied = [rows[0]]
+    for index, row in enumerate(rows[1:], 1):
+        start = row["address"]
+        if not STRING_INPUT.fullmatch(row["input_section"]):
+            occupied.append(row)
+            continue
+        # The owner affects the debit, never which bytes prove coverage.
+        # An in-bounds merged input can belong to the charged object, too.
+        if not pooled_member(row["owner"]):
+            raise AuditError("invalid .flash.rodata string input owner")
+        following = rows[index + 1] if index + 1 < len(rows) else None
+        # A missing physical row can make a placeholder appear to advance.
+        # Never use a later string in this pool as proof of occupied bytes.
+        if not mapped["address"] <= start < end:
+            raise AuditError("map input range outside output section .flash.rodata")
+        if start + row["size"] > end:
+            # Only accept an overrun with an immediate, positive alignment
+            # fill at that very address. All fills are checked normally.
+            previous = occupied[-1]
+            member = pooled_member(row["owner"])
+            if (not following or following["address"] != start
+                    or row["input_section"] != ".rodata.str1.4" or not member
+                    or member == pooled_member(object_identity) or row["size"] > rows[0]["size"]
+                    or previous["address"] + previous["size"] != start
+                    or index + 1 not in mapped.get("direct_fill_indices", ()) or not following["size"]
+                    or following["size"] != -start % 4):
+                raise AuditError("map input range outside output section .flash.rodata")
+    return occupied
 
 
 def merged_bytes(ranges: list[tuple[int, int]]) -> int:
@@ -273,7 +343,8 @@ def measure(elf_bytes: bytes, map_bytes: bytes, object_identity: str, profile: s
             raise AuditError(f"linker map does not completely cover writable ELF section {section['name']}")
         end = mapped["address"] + mapped["size"]
         ranges = []
-        for item in mapped["inputs"]:
+        inputs = coverage_inputs(mapped, object_identity) if section["type"] == 1 else mapped["inputs"]
+        for item in inputs:
             if item["address"] < mapped["address"] or item["address"] + item["size"] > end:
                 raise AuditError(f"map input range outside output section {section['name']}")
             if item["size"]:
@@ -653,6 +724,81 @@ def selftest() -> None:
             assert expected in str(error), (expected, str(error))
         else:
             raise AssertionError(f"invalid map accepted; expected {expected}")
+    # A grown pool, an in-bounds unmerged size and an overflowing unmerged
+    # size. Neither placeholder is needed to cover the writable flash output.
+    flash = elf_fixture(b".flash.rodata")
+    pooled = (".flash.rodata 0x1000 0x8\n"
+              " .rodata.log.str1.4 0x1000 0x4 sdk.a(log.o)\n"
+              "              0x1 (size before relaxing)\n"
+              " .rodata.other.str1.4 0x1004 0x4 sdk.a(other.o)\n"
+              " .rodata.prefix 0x1004 0x1 sdk.a(prefix.o)\n"
+              " .rodata.value 0x1005 0x1 combined.o\n"
+              " .rodata.str1.4\n  0x1006 0x4 sdk.a(errors.o)\n"
+              " *fill* 0x1006 0x2\n"
+              ".bss 0x2000 0x10\n .bss 0x2000 0x10 combined.o\n")
+    normalized = pooled.replace(" .rodata.str1.4\n  0x1006 0x4 sdk.a(errors.o)\n", "")
+    measured = measure(flash, pooled.encode(), "combined.o", "fixture")
+    assert measured["combined_object"] == measure(flash, normalized.encode(), "combined.o", "fixture")["combined_object"]
+    assert measured["aggregate_charged_static_bytes"] == 19  # includes both alignment bytes
+    for old, new in (
+        (".flash.rodata", ".data"),
+        ("0x1 (size before relaxing)", ""),
+        ("0x1 (size before relaxing)", "0x4 (size before relaxing)"),
+        ("sdk.a(errors.o)", "combined.o"),
+        ("sdk.a(errors.o)", "foreign.a(combined.o)"),
+        ("sdk.a(errors.o)", "/opt/esp/foreign.a(combined.o)"),
+        (".rodata.str1.4", ".rodata.value"),
+        ("0x1006 0x4", "0x0fff 0x4"),
+        ("0x1006 0x4", "0x1008 0x4"),
+        ("0x1006 0x4", "0x1006 0xff"),
+        (" *fill* 0x1006 0x2", ""),
+        (" *fill* 0x1006 0x2", " .other 0x1006 0x2 other.o"),
+        (" *fill* 0x1006 0x2", " *fill* 0x1007 0x1"),
+        (" *fill* 0x1006 0x2", " *fill* 0x1006 0x1\n *fill* 0x1007 0x1"),
+        (" *fill* 0x1006 0x2", " *fill* 0x1006 0x3"),
+        (" *fill* 0x1006 0x2", "  0x1006 symbol\n *fill* 0x1006 0x2"),
+    ):
+        try:
+            image = elf_fixture() if new == ".data" else flash
+            measure(image, pooled.replace(old, new).encode(), "combined.o", "fixture")
+        except AuditError as error:
+            assert "outside output section" in str(error), str(error)
+        else:
+            raise AssertionError(f"invalid pooled string map accepted: {old!r} -> {new!r}")
+    # Validate pooling with and without a separate overflowing input.
+    for layout in (pooled, normalized):
+        absolute = layout.replace("sdk.a(", "/opt/esp/idf/sdk.a(")
+        assert measure(flash, absolute.encode(), "combined.o", "fixture")["combined_object"] == measured["combined_object"]
+        for owner in ("sdk.a(log.o)", "sdk.a(other.o)"):
+            try:
+                measure(flash, layout.replace(owner, "invalid owner").encode(), "combined.o", "fixture")
+            except AuditError as error:
+                assert "owner" in str(error)
+            else:
+                raise AssertionError(f"invalid pooled owner accepted in place of {owner}")
+        # The earlier in-bounds placeholder would hide this gap in a raw union.
+        prefix = " .rodata.prefix 0x1004 0x1 sdk.a(prefix.o)\n"
+        for replacement in ("", prefix.replace("0x1 ", "0x0 ")):
+            gap = layout.replace(prefix, replacement)
+            for owner in ("sdk.a(other.o)", "combined.o"):
+                try:
+                    measure(flash, gap.replace("sdk.a(other.o)", owner).encode(), "combined.o", "fixture")
+                except AuditError as error:
+                    assert "incomplete map input coverage" in str(error)
+                else:
+                    raise AssertionError(f"unmerged string from {owner} covered a gap")
+        # The same non-advancing row still contributes to the upper bound.
+        charged_layout = layout.replace("sdk.a(other.o)", "combined.o")
+        for missing in ("0x1004 0x4", "0x1004", "invalid 0x4 combined.o"):
+            incomplete = charged_layout.replace("0x1004 0x4 combined.o", missing)
+            try:
+                measure(flash, incomplete.encode(), "combined.o", "fixture")
+            except AuditError as error:
+                assert "incomplete .flash.rodata string input" in str(error)
+            else:
+                raise AssertionError("malformed pooled input silently reduced debit")
+        charged = measure(flash, charged_layout.encode(), "combined.o", "fixture")
+        assert charged["aggregate_charged_static_bytes"] == 20
     unknown_map = fake_map.replace(".data", ".writableXX")
     try:
         measure(elf_fixture(b".writableXX"), unknown_map.encode(), "combined.o", "fixture")

@@ -370,6 +370,13 @@ idf_component_register_swift(
     SRCS ${AXOLOTY_SWIFT_SOURCES}
 )
 
+# Swift registration replaces the target's compile options. Restore section
+# splitting for the C sources and honor the profile's size optimization.
+target_compile_options(${COMPONENT_LIB} PRIVATE
+    "$<$<COMPILE_LANGUAGE:C>:-ffunction-sections;-fdata-sections>"
+    "$<$<AND:$<COMPILE_LANGUAGE:C>,$<BOOL:${CONFIG_COMPILER_OPTIMIZATION_SIZE}>>:-Os>"
+)
+
 target_compile_options(${COMPONENT_LIB} PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-load-plugin-executable>"
     "$<$<COMPILE_LANGUAGE:Swift>:${AXOLOTY_EMBEDDED_MACRO_PLUGIN}#EmbeddedApplicationMacroImplementation>"
