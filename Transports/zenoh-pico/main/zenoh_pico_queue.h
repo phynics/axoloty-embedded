@@ -205,7 +205,8 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
                                              uint8_t *payload, uint32_t payload_capacity,
                                              uint32_t *out_payload_length);
 
-/// Reads the current bounded queue depth.
+/// Counts the consecutive published frames the sole consumer can poll now.
+/// A gap notification may precede a frame and does not itself count as one.
 uint32_t zenoh_pico_queue_depth(const ZenohPicoQueue *queue);
 
 /// Reads the cumulative full-queue drop count.

@@ -320,9 +320,15 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
 
 uint32_t zenoh_pico_queue_depth(const ZenohPicoQueue *queue) {
     if (!queue) return 0u;
-    uint32_t write = position_of(load_u32(&queue->write_state));
-    uint32_t depth = queued_between(load_u32(&queue->read_index), write);
-    return depth > ZENOH_PICO_QUEUE_CAPACITY ? (uint32_t)ZENOH_PICO_QUEUE_CAPACITY : depth;
+    // Only the consumer clears publication. Stop at the first unfinished
+    // copy, even if another producer has published a later position.
+    uint32_t read = load_u32(&queue->read_index);
+    uint32_t depth = 0u;
+    while (depth < ZENOH_PICO_QUEUE_CAPACITY &&
+           load_u32(&queue->frames[(read + depth) % ZENOH_PICO_QUEUE_CAPACITY].published) != 0u) {
+        ++depth;
+    }
+    return depth;
 }
 
 uint32_t zenoh_pico_queue_dropped(const ZenohPicoQueue *queue) {

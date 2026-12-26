@@ -231,6 +231,34 @@ static int poll_test(void) {
     return 1;
 }
 
+// A second producer can finish behind a reserved but unpublished head.
+// The depth must promise exactly the frames the consumer can take now.
+static int saw_unpublished;
+static void check_depth(void) {
+    admit_next(1);
+    uint32_t depth = zenoh_pico_queue_depth(&queue);
+    if (depth == 0u) saw_unpublished = 1;
+    poll_all();
+    if (depth != polled_count) {
+        printf("zenoh queue interleaving: depth %u, polled %zu\n", depth, polled_count);
+        exit(1);
+    }
+}
+
+static int depth_test(void) {
+    for (int queued = 0; queued <= 2; ++queued) {
+        for (int step = 0;; ++step) {
+            start(queued);
+            interrupt_at(step, check_depth);
+            if (!admit('P')) return fails("admission", step);
+            if (!was_interrupted()) break;
+            poll_all();
+            if (polled_count != (size_t)queued + 2u) return fails("published frames", step);
+        }
+    }
+    return saw_unpublished || fails("unpublished head", -1);
+}
+
 static char promised_report;
 static uint32_t (*promised_count)(const ZenohPicoQueue *);
 
@@ -278,7 +306,7 @@ static int report_before_count_test(void) {
 
 int main(void) {
     if (!late_drop_test() || !newer_gap_test() || !drained_drop_test() || !poll_test() ||
-        !report_before_count_test()) {
+        !depth_test() || !report_before_count_test()) {
         return 1;
     }
     puts("zenoh queue interleaving tests passed");
