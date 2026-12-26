@@ -179,16 +179,17 @@ export function evaluateSensorRun(records, budgets = null, options = {}) {
 /**
  * Judges a built image's size report before anything is flashed.
  *
- * Device evidence must come from an image that carries a real network header.
- * A placeholder (sizing-only) or unconfigured image is refused.
+ * Device evidence must come from the release image, which reads its network
+ * settings from flash. An image with compiled settings, or with none, is refused.
  *
  * @returns {string|null} The reason to refuse the image, or `null` when it may be flashed.
  */
 export function judgeImageReport(size) {
   const configuration = size?.configuration;
   if (!configuration || typeof configuration !== "object") return "the size report names no configuration";
-  if (configuration.networkPlaceholder === true) return "the image was built with a sizing-only placeholder network header";
-  if (configuration.networkConfigured !== true) return "the image was built without a real network header";
+  if (configuration.networkConfigured !== true || configuration.networkSettings !== "flash") {
+    return "the image does not read its network settings from flash";
+  }
   return null;
 }
 

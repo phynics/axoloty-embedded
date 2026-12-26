@@ -291,6 +291,7 @@ idf_component_register(
     SRCS
         "log_helper.c"
         "network_bootstrap.c"
+        "network_settings.c"
         "runtime_identity.c"
         ${AXOLOTY_PLATFORM_C_SOURCES}
         ${AXOLOTY_TRANSPORT_C_SOURCES}
@@ -328,6 +329,7 @@ set(AXOLOTY_NETWORK_CONFIG_HEADER
 )
 set(AXOLOTY_NETWORK_CONFIG_CONSUMERS
     "${CMAKE_CURRENT_LIST_DIR}/network_bootstrap.c"
+    "${CMAKE_CURRENT_LIST_DIR}/network_settings.c"
 )
 if(AXOLOTY_SELECTED_TRANSPORT_NAME STREQUAL "mqtt-espidf")
     list(APPEND AXOLOTY_NETWORK_CONFIG_CONSUMERS

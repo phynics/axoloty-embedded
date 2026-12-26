@@ -161,7 +161,7 @@ fi
 set +e
 RESULT_PATH="$smoke_result" \
     DEVICE_MANIFEST="$evidence_dir/device-manifest.json" \
-    PROVENANCE="$evidence_dir/build-provenance.json" \
+    PROVENANCE="$evidence_dir/flashed-provenance.json" \
     EVIDENCE_OUT="$evidence_out" \
     CORE_REVISION="$core_revision" \
     FLASH_STATUS="$flash_status" \

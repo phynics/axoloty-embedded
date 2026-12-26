@@ -38,17 +38,17 @@
 #       File timestamps cannot show this: sdkconfig is newer than the checkout.
 #   axoloty_record_sdkconfig_defaults_signature <build_dir> <defaults-list>
 #       Record the signature in <build_dir> after the clean-up steps ran.
-#   axoloty_stage_network_config_header <header-or-empty> <project_dir> [placeholder]
+#   axoloty_stage_network_config_header <header-or-empty> <project_dir> [flash]
 #       Stage the private network header (or a non-secret unconfigured header)
 #       into a freshly copied platform project and refresh only its timestamp.
 #       The selected C consumers declare it as an OBJECT_DEPENDS input because
 #       __has_include cannot record a dependency on a header that was absent.
 #       Keeping the path present and refreshing its timestamp handles absent,
 #       changed, and removed private configuration without storing a
-#       secret-derived key. With no header and the third argument
-#       `placeholder`, it stages a non-secret sizing-only header instead, so the
-#       image links the Wi-Fi and TCP/IP stack. It sets AXOLOTY_NETWORK_STATE
-#       to configured, placeholder, or unconfigured.
+#       secret-derived key. With the third argument `flash` it stages the
+#       tracked main/network_config_flash.h, which reads the settings from flash,
+#       and refuses a private header. It sets AXOLOTY_NETWORK_STATE to
+#       configured, flash, or unconfigured.
 
 axoloty_default_proof_root() {
     scratch=${1:-}
@@ -200,7 +200,18 @@ axoloty_stage_network_config_header() {
         echo "error: staged network bootstrap source is missing: $source_file" >&2
         return 64
     fi
-    if [ -n "$config_header" ]; then
+    if [ "$mode" = flash ]; then
+        # The settings are read from flash, so the image holds none and the
+        # released file is the tested file. A private header would build another
+        # image, so refuse it instead of ignoring it.
+        if [ -n "$config_header" ]; then
+            echo "error: this profile reads its network settings from flash; unset AXOLOTY_NETWORK_CONFIG_HEADER and write them with network-settings.py" >&2
+            return 64
+        fi
+        cp "$project_dir/main/network_config_flash.h" "$staged_header"
+        AXOLOTY_NETWORK_STATE=flash
+        echo "network config: the image reads its settings from flash"
+    elif [ -n "$config_header" ]; then
         if [ ! -f "$config_header" ]; then
             echo "error: AXOLOTY_NETWORK_CONFIG_HEADER is not a file: $config_header" >&2
             return 64
@@ -212,39 +223,9 @@ axoloty_stage_network_config_header() {
         # A prior depfile may still name this file. Keep it present so both
         # Make and Ninja can rebuild cleanly when private configuration goes
         # away; this default contains no operator data.
-        if [ "$mode" = placeholder ]; then
-            # A sizing-only header. It makes the Wi-Fi and TCP/IP stack and the
-            # carrier link, so the size gate measures an image that can run on
-            # a network. Every value is in a documentation range and is not a
-            # secret. The image joins no real network, and no harness uses it
-            # as evidence: the device harnesses always supply a real header.
-            printf '%s\n' \
-                '// Sizing-only placeholder; documentation-range values, not a secret.' \
-                '#ifndef AXOLOTY_NETWORK_CONFIG_H' \
-                '#define AXOLOTY_NETWORK_CONFIG_H' \
-                '#include <stddef.h>' \
-                '#define AXOLOTY_NETWORK_CONFIGURED 1' \
-                '#define AXOLOTY_NETWORK_PLACEHOLDER 1' \
-                'static const unsigned char axoloty_wifi_ssid[] = "sizing-only";' \
-                'static const size_t axoloty_wifi_ssid_length = sizeof(axoloty_wifi_ssid) - 1;' \
-                'static const unsigned char axoloty_wifi_password[] = "sizing-only-placeholder";' \
-                'static const size_t axoloty_wifi_password_length = sizeof(axoloty_wifi_password) - 1;' \
-                'static const char axoloty_mqtt_host[] = "192.0.2.1";' \
-                'static const unsigned int axoloty_mqtt_port = 1883U;' \
-                'static const char axoloty_zenoh_host[] = "192.0.2.1";' \
-                'static const unsigned int axoloty_zenoh_port = 1883U;' \
-                'static const unsigned int axoloty_device_role = 0U;' \
-                'static const unsigned int axoloty_agent_scenario = 0U;' \
-                'static const char axoloty_runtime_identity[] = "";' \
-                '#endif' > "$staged_header"
-            AXOLOTY_NETWORK_STATE=placeholder
-            echo "network config: sizing-only placeholder header staged; the image is not device evidence"
-        else
-            printf '%s\n' \
-                '#define AXOLOTY_NETWORK_CONFIGURED 0' \
-                '#define axoloty_runtime_identity ""' > "$staged_header"
-            AXOLOTY_NETWORK_STATE=unconfigured
-        fi
+        printf '%s\n' \
+            '#define AXOLOTY_NETWORK_CONFIGURED 0' \
+            '#define axoloty_runtime_identity ""' > "$staged_header"
     fi
     # The build project is a timestamp-preserving copy of tracked sources. The
     # CMake OBJECT_DEPENDS entries make consumers observe this input even when

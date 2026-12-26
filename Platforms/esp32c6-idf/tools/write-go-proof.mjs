@@ -6,14 +6,15 @@ import path from "node:path";
 
 const [provenancePath, smokePath, deviceManifestPath, outputPath, artifactPath] = process.argv.slice(2);
 if (![provenancePath, smokePath, deviceManifestPath, outputPath, artifactPath].every(Boolean)) {
-  console.error("usage: write-go-proof.mjs build-provenance smoke-result device-manifest output artifact");
+  console.error("usage: write-go-proof.mjs build-provenance smoke-result device-manifest output flashed-artifact");
   process.exit(64);
 }
 const provenance = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
 const smoke = JSON.parse(fs.readFileSync(smokePath, "utf8"));
 const device = JSON.parse(fs.readFileSync(deviceManifestPath, "utf8"));
-const artifact = fs.realpathSync(artifactPath);
-const artifactHash = crypto.createHash("sha256").update(fs.readFileSync(artifact)).digest("hex");
+// The flashed copy. The flash step checked that the provenance names the build it
+// was copied from, so only the bytes are compared here.
+const artifactHash = crypto.createHash("sha256").update(fs.readFileSync(artifactPath)).digest("hex");
 if (provenance.status !== "passed" || smoke.validation?.passed !== true ||
     device.chip !== "esp32c6" || device.queried !== true) {
   throw new Error("cannot write a GO proof from failed provenance or smoke evidence");
@@ -23,7 +24,7 @@ const smokeRunId = provenance.selectedWireProfiles?.length === 1 &&
   provenance.selectedWireProfiles[0] === "axoloty1CBOR"
   ? "embedded-swift-smoke-v3" : "embedded-swift-smoke-v2";
 if (typeof provenance.firmware?.revision !== "string" || !/^[0-9a-f]{40}$/.test(provenance.firmware.revision) ||
-    provenance.artifact?.path !== artifact || provenance.artifact?.sha256 !== artifactHash ||
+    provenance.artifact?.sha256 !== artifactHash ||
     provenance.firmwareSha256 !== artifactHash ||
     smoke.runId !== smokeRunId) {
   throw new Error("proof evidence has mismatched firmware revision, artifact bytes, or smoke identities");

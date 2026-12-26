@@ -101,21 +101,21 @@ assert.equal(report.coreRevision, args.coreRevision);
 assert.equal(report.configuration.name, "default");
 assert.match(report.configuration.sdkconfigSha256, /^[0-9a-f]{64}$/);
 assert.equal(report.configuration.networkConfigured, false);
-assert.equal("networkPlaceholder" in report.configuration, false);
+assert.equal("networkSettings" in report.configuration, false);
 const production = buildConfiguration({ configuration: "production" }, "CONFIG_X=y\n", "configured");
 assert.equal(production.name, "production");
 assert.notEqual(production.sdkconfigSha256, report.configuration.sdkconfigSha256);
 assert.deepEqual(Object.keys(production), ["name", "sdkconfigSha256", "networkConfigured"]);
 assert.equal(production.networkConfigured, true);
-// A placeholder says so; it is never reported as an operator-configured image.
-const placeholder = buildConfiguration({ configuration: "production" }, "CONFIG_X=y\n", "placeholder");
-assert.equal(placeholder.networkConfigured, true);
-assert.equal(placeholder.networkPlaceholder, true);
-for (const bad of ["", undefined, "yes", "Placeholder"]) assert.throws(() => buildConfiguration({}, "x", bad), /network state/);
+// An image that reads its settings from flash says so.
+const flash = buildConfiguration({ configuration: "production" }, "CONFIG_X=y\n", "flash");
+assert.equal(flash.networkConfigured, true);
+assert.equal(flash.networkSettings, "flash");
+for (const bad of ["", undefined, "yes", "placeholder", "Flash"]) assert.throws(() => buildConfiguration({}, "x", bad), /network state/);
 assert.throws(() => buildConfiguration({}, "", "configured"), /sdkconfig/);
 assert.throws(() => buildConfiguration({ configuration: "" }, "x", "configured"), /configuration name/);
-report = buildReport({ ...args, networkState: "placeholder", sizeText: ZENOH_SIZE_A, imageBytes: 670560, partitionBytes: 0x1f0000, profile, policy });
-assert.equal(report.configuration.networkPlaceholder, true);
+report = buildReport({ ...args, networkState: "flash", sizeText: ZENOH_SIZE_A, imageBytes: 670560, partitionBytes: 0x1f0000, profile, policy });
+assert.equal(report.configuration.networkSettings, "flash");
 
 // Runtime budgets are floors a device run enforces; the writer validates them and ignores them in the build verdict.
 const withRuntime = structuredClone(profile);

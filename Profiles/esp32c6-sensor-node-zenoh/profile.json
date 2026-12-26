@@ -28,6 +28,18 @@
         "artifact": "release",
         "records": 1,
         "units": 1
+      },
+      {
+        "check": "sensor-node-recovery-cycles",
+        "artifact": "release",
+        "records": 1,
+        "units": 1
+      },
+      {
+        "check": "sensor-node-largest-frame",
+        "artifact": "release",
+        "records": 1,
+        "units": 1
       }
     ]
   }

@@ -18,12 +18,13 @@
 //   counts it in the carrier diagnostics (the seam test covers the counter).
 //   Neither session ends and the node does not advertise again.
 //
-// The runner reads build/size.json first and refuses a placeholder image.
+// The runner reads build/size.json first and refuses an image that does not
+// read its network settings from flash; it writes those separately.
 // A passing run writes docs/evidence/<profile>-sensor-node-largest-frame.json.
 import fs from "node:fs";
 import path from "node:path";
 import { captureSerial, drainSerial } from "./serial-tools.mjs";
-import { flashFirmware, runFirmware } from "./esptool-tools.mjs";
+import { flashFirmware, runFirmware, writeNetworkSettings } from "./esptool-tools.mjs";
 import { bootReasons, createRecordAssembler, judgeImageReport } from "./sensor-node-validator.mjs";
 import { deviceEvidenceRecord, writeDeviceEvidence } from "./write-device-evidence.mjs";
 import { judgeSampleEncodings, openMqttBus, openZenohBus, runFrameProbe } from "./frame-probe.mjs";
@@ -48,6 +49,9 @@ const startedAt = Date.now();
 let probeStartMs = null;
 let results = null;
 let failure = null;
+// What reached the board: the record describes these, read before the flash.
+let size = null;
+let provenance = null;
 let boots = [];
 let summary = null;
 
@@ -62,9 +66,11 @@ async function waitFor(condition, milliseconds, message) {
 const metricsAfter = ms => records.filter(record => record.event === "sensor-node-metrics" && record.receivedAtMs >= ms);
 
 try {
-  const imageProblem = judgeImageReport(JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8")));
+  size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
+  const imageProblem = judgeImageReport(size);
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
-  flashFirmware(esptool, device, root);
+  provenance = flashFirmware(esptool, device, root, size);
+  writeNetworkSettings(device, profile.transport);
   await drainSerial(device);
   const capture = captureSerial(device, 600, line => {
     lines.push(line);
@@ -156,9 +162,7 @@ if (failure) {
 
 /** Writes the device evidence record for the run that just passed. */
 function writeEvidence() {
-  const provenance = JSON.parse(fs.readFileSync(path.join(evidence, "build-provenance.json"), "utf8"));
   const deviceManifest = JSON.parse(fs.readFileSync(path.join(evidence, "device-manifest.json"), "utf8"));
-  const size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
   const proof = {
     result: "passed",
     smoke: { validation: { passed: true, counts: { passed: results.length } } },

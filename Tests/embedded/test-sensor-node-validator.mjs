@@ -153,11 +153,12 @@ verdict = evaluateSensorRun([...many, at(255_000, { event: "sensor-node-session-
 assert.match(verdict.reason, /a session ended after the node re-advertised \(outage 2\)/);
 assert.equal(evaluateSensorRun(many, null, { mode: "recovery", outages: [{ startMs: 5, endMs: 9 }, { startMs: 7, endMs: 12 }] }).passed, false);
 
-// An image built with a placeholder or without a real network header is never flashed.
-assert.equal(judgeImageReport({ configuration: { networkConfigured: true } }), null);
-assert.match(judgeImageReport({ configuration: { networkConfigured: true, networkPlaceholder: true } }), /placeholder/);
-assert.match(judgeImageReport({ configuration: { networkConfigured: false } }), /without a real network header/);
-assert.match(judgeImageReport({ configuration: {} }), /without a real network header/);
+// Only an image that reads its settings from flash, the release image, is flashed.
+assert.equal(judgeImageReport({ configuration: { networkConfigured: true, networkSettings: "flash" } }), null);
+for (const configuration of [{ networkConfigured: true }, { networkConfigured: true, networkPlaceholder: true },
+  { networkConfigured: false, networkSettings: "flash" }, { networkConfigured: false }, {}]) {
+  assert.match(judgeImageReport({ configuration }), /does not read its network settings from flash/);
+}
 assert.match(judgeImageReport({}), /no configuration/);
 assert.match(judgeImageReport(null), /no configuration/);
 

@@ -6,9 +6,9 @@
 //
 // Usage: write-size-report.mjs <elf> <bin> <partitions.csv> <profile.json> <policy.json> <preparation.json> <sdkconfig> <network-state> <output> [size-tool]
 //
-// <network-state> is `configured`, `placeholder`, or `unconfigured`: whether the
-// image was built with an operator network header, with the sizing-only
-// placeholder, or without one (and so without the network stack).
+// <network-state> is `configured`, `flash`, or `unconfigured`: whether the image
+// was built with an operator network header, reads its settings from flash, or
+// has no network configuration (and so no network stack).
 //
 // Exit status: 0 within budget or not applicable, 1 a budget was exceeded or
 // the inputs are unusable, 64 bad usage.
@@ -105,13 +105,13 @@ export function verdicts(metrics, budgets) {
 }
 
 /** The network states a build can report. */
-export const NETWORK_STATES = ["configured", "placeholder", "unconfigured"];
+export const NETWORK_STATES = ["configured", "flash", "unconfigured"];
 
 /**
  * Identifies the build configuration a measurement belongs to: the profile's
  * named configuration, or `default`, the checksum of the resolved sdkconfig,
- * and whether the image links the network stack. A placeholder image is sized
- * with a non-secret stand-in header and is never device evidence.
+ * and whether the image links the network stack. An image that reads its
+ * settings from flash says so with `networkSettings`; it holds no setting.
  */
 export function buildConfiguration(profile, sdkconfigText, networkState) {
   if (!NETWORK_STATES.includes(networkState)) throw new Error("invalid network state");
@@ -121,7 +121,7 @@ export function buildConfiguration(profile, sdkconfigText, networkState) {
     name: profile.configuration ?? "default",
     sdkconfigSha256: crypto.createHash("sha256").update(sdkconfigText).digest("hex"),
     networkConfigured: networkState !== "unconfigured",
-    ...(networkState === "placeholder" ? { networkPlaceholder: true } : {}),
+    ...(networkState === "flash" ? { networkSettings: "flash" } : {}),
   };
 }
 

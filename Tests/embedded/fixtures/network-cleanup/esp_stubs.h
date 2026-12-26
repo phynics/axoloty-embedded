@@ -8,8 +8,6 @@
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL (-1)
-#define ESP_ERR_NVS_NO_FREE_PAGES 0x1101
-#define ESP_ERR_NVS_NEW_VERSION_FOUND 0x1102
 
 typedef const char *esp_event_base_t;
 typedef void (*esp_event_handler_t)(void *arg, esp_event_base_t base, int32_t id, void *data);
@@ -52,8 +50,6 @@ esp_err_t esp_wifi_stop(void);
 esp_err_t esp_wifi_connect(void);
 esp_err_t esp_wifi_disconnect(void);
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *record);
-esp_err_t nvs_flash_init(void);
-esp_err_t nvs_flash_erase(void);
 EventGroupHandle_t xEventGroupCreate(void);
 void vEventGroupDelete(EventGroupHandle_t group);
 EventBits_t xEventGroupSetBits(EventGroupHandle_t group, EventBits_t bits);

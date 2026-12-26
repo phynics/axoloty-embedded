@@ -215,5 +215,15 @@ New in this repository, not a file move.
 |---|---|---|---|---|---|
 | application state limit | `Tools/EmbeddedApplicationMacros/application_state_limit.py`, run by `static-storage-build-gate.sh` | The stride of the application's `State` in the linked ELF is within `applicationStateBytes`; a missing state symbol or stride constant fails | **Landed** (tier `build`, in every profile image build). Its cases, with an exact limit and one byte over, run on synthetic ELF files in tier `repo` through `Tools/test-application-static-storage-capacity.py` | `Platforms/esp32c6-idf/tools/build.sh` | certain; CI builds no image, so CI runs only the synthetic cases |
 
+## 8. Network settings in flash (issue #167)
+
+New in this repository, not file moves. All three run in CI, without a board.
+
+| Check | Where defined today | What it proves | Disposition | Where it lands | Confidence |
+|---|---|---|---|---|---|
+| `build:network-settings` | `Tests/embedded/run-network-settings-test.sh` | The settings loader refuses missing, truncated, too long and wrong-version settings, logs no value, and never erases NVS; an image with compiled settings still erases and retries | **Landed** (tier `build`) | `Tests/embedded/network-settings-test.c` + `network-settings-compiled-test.c` | certain; the NVS library is a stand-in |
+| `build:flash-image` | `Tests/embedded/test-flash-image.mjs` | The device runners and `flash.sh` flash only the recorded image, also when the build changes during the flash, and the device record and the GO proof name the flashed bytes | **Landed** (tier `build`) | `Platforms/esp32c6-idf/tools/verify-flash-image.mjs` | certain; esptool is a stand-in |
+| `build:qualify-sensor-node` | `Tests/embedded/check-qualify-sensor-node.sh` | `qualify.sh` of both sensor-node profiles starts the runtime, recovery-cycles and largest-frame checks, and fails when one fails | **Landed** (tier `build`) | `Tests/embedded/qualify-sensor-node.sh` | certain; the device runners are stand-ins |
+
 [axoloty#853]: https://github.com/phynics/axoloty/issues/853
 [axoloty#796]: https://github.com/phynics/axoloty/issues/796
