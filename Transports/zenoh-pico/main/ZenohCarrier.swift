@@ -508,7 +508,11 @@ struct ZenohCarrier: ~Copyable {
     /// call. A subscription must be active, matching the sibling transport's
     /// lifecycle discipline: no publication before profile interest is
     /// installed.
-    func publish(topic: Span<UInt8>, payload: Span<UInt8>) -> Bool {
+    ///
+    /// Use exclusive access so Embedded Swift passes the global carrier in
+    /// place without copying its frame and subscription storage. Calls are
+    /// serialized and receive callbacks only enqueue in C.
+    mutating func publish(topic: Span<UInt8>, payload: Span<UInt8>) -> Bool {
         guard phase == .subscribed,
               !topic.isEmpty, topic.count <= EmbeddedCarrierBounds.maxTopicLength,
               payload.count <= EmbeddedCarrierBounds.maxPayloadSize else {

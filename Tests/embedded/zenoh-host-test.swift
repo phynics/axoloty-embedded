@@ -170,6 +170,16 @@ private struct EmbeddedZenohHostTest {
               "Zenoh ABI small-buffer poll leaves output lengths untouched")
         check(ZenohCarrier.diagnostics.frames_received == receivedBeforeSmallBuffer,
               "Zenoh ABI small-buffer poll does not count a retained frame as received")
+        // Both publish paths must leave the pending receive frame intact.
+        exchangeKey.withUnsafeBufferPointer { key in
+            host_zenoh_set_failures(UInt32(HOST_ZENOH_FAIL_PUBLISH))
+            let failed = table.pointee.publish!(table.pointee.context, key.baseAddress, UInt32(key.count), nil, 0)
+            host_zenoh_set_failures(0)
+            check(failed == AXOLOTY_ABI_STATUS_FAILED, "Zenoh ABI reports a failed empty publish")
+            let retry = table.pointee.publish!(table.pointee.context, key.baseAddress, UInt32(key.count), nil, 0)
+            check(retry == AXOLOTY_ABI_STATUS_OK && host_zenoh_publish_payload_length() == 0,
+                  "Zenoh ABI retries an empty publish while a receive frame is pending")
+        }
         let framePoll = outTopic.withUnsafeMutableBufferPointer { topic in
             outPayload.withUnsafeMutableBufferPointer { payload in
                 table.pointee.poll_one_event!(table.pointee.context, topic.baseAddress, UInt32(topic.count),
