@@ -112,7 +112,7 @@ CMAKE
 cmake -P "$work/frag.cmake"
 {
     echo "FRAG_MAX_SIZE=$(cat "$work/frag.txt")"
-    sed -nE 's/^set\(((Z_|BATCH_)[A-Z_]+) ([0-9]+)\)$/\1=\3/p' "$component/CMakeLists.txt"
+    python3 "$script_dir/read-zenoh-contract-options.py" "$component/CMakeLists.txt" "$pico/include/zenoh-pico/config.h.in"
 } > "$work/options.txt"
 set --
 while IFS= read -r option; do set -- "$@" "-D$option"; done < "$work/options.txt"
@@ -133,14 +133,15 @@ pico_library=$(find "$work/pico" -name 'libzenohpico*.a' | head -n 1)
     exit 1
 }
 # An option zenoh-pico's own build ignores would test another configuration.
-python3 - "$work/options.txt" "$pico_config" <<'PY'
+python3 - "$work/options.txt" "$pico_config" "$pico/include/zenoh-pico/config.h.in" <<'PY'
 import re, sys
 options = dict(line.strip().split("=") for line in open(sys.argv[1]))
 defined = dict(re.findall(r"^#define (\w+) (\S+)", open(sys.argv[2]).read(), re.M))
 aliases = {"FRAG_MAX_SIZE": "Z_FRAG_MAX_SIZE", "BATCH_UNICAST_SIZE": "Z_BATCH_UNICAST_SIZE",
            "BATCH_MULTICAST_SIZE": "Z_BATCH_MULTICAST_SIZE"}
 # A `#cmakedefine` option that is 0 is left undefined, on the device as well.
-host = {name: defined.get(aliases.get(name, name), "0") for name in options}
+optional = set(re.findall(r"^#cmakedefine\s+(\w+)", open(sys.argv[3]).read(), re.M))
+host = {name: defined.get(aliases.get(name, name), "0" if name in optional else "missing") for name in options}
 wrong = [f"{name}: firmware {value}, host {host[name]}" for name, value in options.items() if host[name] != value]
 if len(options) < 30 or wrong:
     sys.exit("Zenoh contract suite: the host zenoh-pico differs from the firmware's:\n  " + "\n  ".join(wrong))

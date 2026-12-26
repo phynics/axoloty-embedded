@@ -116,6 +116,8 @@ if wanted repo; then
     python3 Tools/EmbeddedApplicationMacros/linked_storage_audit.py --selftest || repo_failed=1
     printf '\n== repo: optional app static-storage capacity validation\n'
     python3 Tools/test-application-static-storage-capacity.py || repo_failed=1
+    printf '\n== repo: Zenoh contract verification fixtures\n'
+    python3 Tests/embedded/test-zenoh-contract-verification.py || repo_failed=1
     printf '\n== repo: first-initialization stack analyzer fixtures\n'
     python3 Tools/EmbeddedApplicationMacros/first_init_stack.py --self-test || repo_failed=1
     printf '\n== repo: first-initialization proof receipt fixtures\n'
