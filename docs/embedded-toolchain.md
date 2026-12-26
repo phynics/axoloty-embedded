@@ -120,6 +120,8 @@ client certificates are not enabled. ESP-IDF supports PEM or DER certificate
 inputs and certificate bundles, but Axoloty does not yet define a provisioning
 or rotation mechanism for embedded trust anchors.
 
+The `sensor-node` profiles read their Wi-Fi credentials from flash, where they are
+plain text; see [network settings](network-settings.md). For the smoke profiles,
 Wi-Fi credentials are accepted only through `AXOLOTY_WIFI_SSID` and
 `AXOLOTY_WIFI_PASSWORD`. A harness that needs them must convert them to numeric
 byte arrays in an ignored, mode-0600 build header, never on compiler command

@@ -15,6 +15,7 @@
 
 #include "esp_stubs.h"
 #include "network_bootstrap.h"
+#include "network_settings.h"
 
 esp_event_base_t WIFI_EVENT = "WIFI_EVENT";
 esp_event_base_t IP_EVENT = "IP_EVENT";
@@ -28,6 +29,7 @@ static struct { esp_event_handler_t handler; esp_event_base_t base; } handlers[4
 static EventGroupHandle_t group;
 static int associated, started, initialized;
 static int connect_calls, wait_calls, deinit_pending_at_call = -1, force_deinit_failure;
+static int storage_opens = 1, settings_ready = 1;
 static int silent_disconnect, silent_stop, ip_never_arrives;
 static int64_t now_ms;
 static TickType_t waited_ticks;
@@ -81,7 +83,7 @@ esp_err_t esp_event_loop_delete_default(void) { return ESP_OK; }
 esp_err_t esp_netif_init(void) { return ESP_OK; }
 esp_netif_t *esp_netif_create_default_wifi_sta(void) { return (esp_netif_t *)&group; }
 void esp_netif_destroy_default_wifi(void *netif) { (void)netif; }
-esp_err_t esp_wifi_init(const wifi_init_config_t *config) { (void)config; initialized = 1; return ESP_OK; }
+esp_err_t esp_wifi_init(const wifi_init_config_t *config) { (void)config; note("init"); initialized = 1; return ESP_OK; }
 esp_err_t esp_wifi_deinit(void) {
     note("deinit");
     deinit_pending_at_call = queued;
@@ -113,8 +115,8 @@ esp_err_t esp_wifi_disconnect(void) {
     return ESP_OK;
 }
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *record) { (void)record; return associated ? ESP_OK : ESP_FAIL; }
-esp_err_t nvs_flash_init(void) { return ESP_OK; }
-esp_err_t nvs_flash_erase(void) { return ESP_OK; }
+int axoloty_network_storage_init(void) { return storage_opens; }
+int axoloty_network_settings_ready(void) { return settings_ready; }
 EventGroupHandle_t xEventGroupCreate(void) { group = calloc(1, sizeof(*group)); return group; }
 void vEventGroupDelete(EventGroupHandle_t handle) { free(handle); group = NULL; }
 EventBits_t xEventGroupSetBits(EventGroupHandle_t handle, EventBits_t bits) { handle->bits |= bits; return handle->bits; }
@@ -216,6 +218,22 @@ int main(void) {
     pump();
     if (connect_calls != 1) fail("a lost association was not retried");
     axoloty_network_cleanup();
+
+    // Unreadable storage and missing settings end the bring-up before the driver
+    // starts. Nothing here defines an NVS erase, so a call to one does not link.
+    for (int which = 0; which < 2; ++which) {
+        reset();
+        storage_opens = which != 0;
+        settings_ready = which == 0;
+        if (axoloty_network_configured() != settings_ready) fail("the configured report does not follow the settings");
+        if (axoloty_network_prepare(10000) != 0U) fail("a bring-up without storage or settings succeeded");
+        if (order[0] != '\0' || connect_calls != 0) fail("the driver was used without storage or settings");
+        if (axoloty_network_is_active()) fail("a refused bring-up left the network active");
+    }
+    storage_opens = settings_ready = 1;
+    if (axoloty_network_configured() != 1) fail("a configured image reported otherwise");
+    bring_up();
+    if (axoloty_network_cleanup() != 1U) fail("the network did not come up after the failure was repaired");
 
     puts("network cleanup tests passed");
     return 0;

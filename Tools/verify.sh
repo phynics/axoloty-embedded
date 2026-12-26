@@ -104,6 +104,8 @@ if wanted repo; then
     # The smoke case set is pinned separately: a validator that expects fewer
     # cases still reports a clean pass on a board, so nothing downstream can
     # catch it shrinking.
+    printf '\n== repo: network settings writer\n'
+    python3 Tools/test-network-settings.py || repo_failed=1
     printf '\n== repo: required-tier matching\n'
     bash Tools/test-verify-is-required.sh || repo_failed=1
     printf '\n== repo: smoke case coverage\n'
@@ -189,6 +191,12 @@ if wanted build; then
     check_script failed-build-results \
         'node is not available for the failed-build results check' \
         Tests/embedded/check-failed-build-results.sh
+    check_script flash-image \
+        'node is not available for the flash image check' \
+        node Tests/embedded/test-flash-image.mjs
+    check_script qualify-sensor-node \
+        'git is not available for the sensor-node qualification check' \
+        Tests/embedded/check-qualify-sensor-node.sh
     check_script network-config-cache \
         'a host C compiler or make is unavailable for the network configuration cache check' \
         Tests/embedded/check-network-config-cache.sh
@@ -213,6 +221,9 @@ if wanted build; then
     check_script network-cleanup \
         'no host C compiler is available for the network cleanup check' \
         Tests/embedded/run-network-cleanup-test.sh
+    check_script network-settings \
+        'no host C compiler is available for the network settings check' \
+        Tests/embedded/run-network-settings-test.sh
     check_script mqtt-host-seam \
         'swiftc or a host C compiler is not available for the MQTT seam check' \
         Tests/embedded/run-mqtt-host-test.sh

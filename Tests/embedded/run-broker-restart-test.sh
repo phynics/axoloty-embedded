@@ -193,7 +193,7 @@ await sleep(1000);
 if (broker.exitCode !== null) throw new Error(`managed broker failed to start; is port ${process.env.AXOLOTY_MQTT_PORT ?? 1883} free?`);
 
 for (const unit of units) {
-  flashFirmware(process.env.ESPTOOL, unit.device, unit.root);
+  unit.provenance = flashFirmware(process.env.ESPTOOL, unit.device, unit.root);
 }
 for (const unit of units) await drainSerial(unit.device);
 
@@ -266,7 +266,7 @@ try {
     }
     if (process.env.WRITE_EVIDENCE === "1") {
       writePassedDeviceEvidence({
-        evidenceDir,
+        provenance: result.provenance,
         devicePath: result.devicePath,
         validation: result.validation,
         profile: process.env.PROFILE_NAME,

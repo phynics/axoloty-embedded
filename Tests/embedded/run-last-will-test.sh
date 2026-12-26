@@ -118,7 +118,7 @@ const unitA = { role: "a", device: deviceA, root: rootA };
 const unitB = { role: "b", device: deviceB, root: rootB, devicePath: path.join(rootB, "working-evidence/device-manifest.json") };
 
 flash(unitA);
-flash(unitB);
+const provenance = flash(unitB);
 for (const unit of [unitA, unitB]) await drainSerial(unit.device);
 
 const controller = new AbortController();
@@ -161,7 +161,7 @@ if (!validation.passed) {
 }
 
 writePassedDeviceEvidence({
-  evidenceDir,
+  provenance,
   devicePath: unitB.devicePath,
   validation,
   profile: process.env.PROFILE_NAME,

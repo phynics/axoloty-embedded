@@ -12,8 +12,9 @@
 // device restart. A second host observer starts as each carrier returns and
 // must finish cleanly.
 //
-// The runner reads build/size.json before flashing and refuses an image built
-// with a placeholder or without a real network header. A host that cannot supply them
+// The runner reads build/size.json before flashing and refuses an image that does
+// not read its network settings from flash. It writes the settings separately, so
+// the flashed file is the release file. A host that cannot supply them
 // exits 69, "capability absent". A passing run writes a device evidence record
 // to docs/evidence/<profile>-sensor-node-runtime.json, or
 // <profile>-sensor-node-recovery.json in recovery mode, or
@@ -22,14 +23,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { captureSerial, drainSerial } from "./serial-tools.mjs";
-import { flashFirmware, runFirmware } from "./esptool-tools.mjs";
+import { flashFirmware, runFirmware, writeNetworkSettings } from "./esptool-tools.mjs";
 import { bootReasons, createRecordAssembler, evaluateSensorRun, judgeImageReport, judgeRecoveryObservers } from "./sensor-node-validator.mjs";
 import { deviceEvidenceRecord, writeDeviceEvidence } from "./write-device-evidence.mjs";
 
 const [device, root, peerPath, esptool, profilePath] = process.argv.slice(2);
 if (!device || !root || !peerPath || !esptool || !profilePath) throw new Error("usage: run-sensor-node.mjs DEVICE ROOT PEER ESPTOOL PROFILE");
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const profileName = JSON.parse(fs.readFileSync(profilePath, "utf8")).name;
+const { name: profileName, transport } = JSON.parse(fs.readFileSync(profilePath, "utf8"));
 const mode = process.env.SENSOR_MODE ?? "normal";
 if (!["normal", "recovery"].includes(mode)) throw new Error("SENSOR_MODE must be normal or recovery");
 const outageSeconds = Number(process.env.SENSOR_OUTAGE_SECONDS ?? 20);
@@ -97,13 +98,18 @@ const recoveryExits = [];
 let hostExit = null;
 const outages = [];
 let failure = null;
+// What reached the board: the record describes these, read before the flash.
+let size = null;
+let provenance = null;
 let validation = null;
 let boots = [];
 try {
-  // Refuse a placeholder or unconfigured image before anything reaches the board.
-  const imageProblem = judgeImageReport(JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8")));
+  // Refuse an image that is not the release build before anything reaches the board.
+  size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
+  const imageProblem = judgeImageReport(size);
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
-  flashFirmware(esptool, device, root);
+  provenance = flashFirmware(esptool, device, root, size);
+  writeNetworkSettings(device, transport);
   await drainSerial(device);
   const capture = captureSerial(device, deadlineSeconds, line => {
     lines.push(line);
@@ -194,9 +200,7 @@ else {
 
 /** Writes the device evidence record for the run that just passed. */
 function writeEvidence() {
-  const provenance = JSON.parse(fs.readFileSync(path.join(evidence, "build-provenance.json"), "utf8"));
   const device = JSON.parse(fs.readFileSync(path.join(evidence, "device-manifest.json"), "utf8"));
-  const size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
   const check = mode === "recovery" ? (cycles > 1 ? "sensor-node-recovery-cycles" : "sensor-node-recovery") : "sensor-node-runtime";
   const proof = {
     result: "passed",
@@ -214,11 +218,8 @@ function writeEvidence() {
     name: size.configuration.name,
     sdkconfigSha256: size.configuration.sdkconfigSha256,
     networkConfigured: size.configuration.networkConfigured,
-    networkPlaceholder: size.configuration.networkPlaceholder === true,
+    networkSettings: size.configuration.networkSettings,
   };
-  if (record.configuration.networkPlaceholder || !record.configuration.networkConfigured) {
-    throw new Error("refusing to write evidence from an image built without a real network header");
-  }
   record.firmwareImageBytes = size.image.bytes;
   return writeDeviceEvidence(record, path.join(repoRoot, "docs", "evidence", `${profileName}-${check}.json`));
 }

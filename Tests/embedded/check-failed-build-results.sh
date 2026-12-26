@@ -42,7 +42,7 @@ port=$(cat "$work/port")
 profile=esp32c6-sensor-node-mqtt
 fake="$work/repo"
 mkdir -p "$fake/Tests/embedded" "$fake/Profiles/$profile" "$fake/docs/evidence" "$work/scratch"
-for name in device-common.sh generate-network-config.mjs write-unexecuted-evidence.mjs evidence-record.mjs \
+for name in device-common.sh write-unexecuted-evidence.mjs evidence-record.mjs \
     run-sensor-node.sh run-largest-frame.sh; do
     cp "$real_root/Tests/embedded/$name" "$fake/Tests/embedded/$name"
 done

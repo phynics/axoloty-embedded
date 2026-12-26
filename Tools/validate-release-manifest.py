@@ -59,6 +59,12 @@ FIRMWARE_REVISION_GRANDFATHERED = {
     "esp32c6-zenoh/0.10.0-embedded.2": "e6543e140b226001765c925de4e566c3e29cb5e0",
 }
 
+# The least a certificate for an application must prove, all on the released file.
+# The profile declares its checks; this keeps a profile from declaring fewer.
+RELEASE_CHECKS = {
+    "sensor-node": ("sensor-node-runtime", "sensor-node-recovery-cycles", "sensor-node-largest-frame"),
+}
+
 
 def load(path):
     try:
@@ -207,12 +213,12 @@ def validate_size_report(report, manifest, profile):
     expected_name = profile.get("configuration", "default") if isinstance(profile, dict) else None
     valid_configuration = (isinstance(configuration, dict)
                            and set(configuration) in ({"name", "sdkconfigSha256", "networkConfigured"},
-                                                      {"name", "sdkconfigSha256", "networkConfigured", "networkPlaceholder"})
+                                                      {"name", "sdkconfigSha256", "networkConfigured", "networkSettings"})
                            and is_nonempty_string(configuration.get("name")) and configuration.get("name") == expected_name
                            and isinstance(configuration.get("sdkconfigSha256"), str) and bool(HEX64.fullmatch(configuration["sdkconfigSha256"]))
                            and type(configuration.get("networkConfigured")) is bool
-                           and ("networkPlaceholder" not in configuration
-                                or (configuration["networkPlaceholder"] is True and configuration["networkConfigured"] is True)))
+                           and ("networkSettings" not in configuration
+                                or (configuration["networkSettings"] == "flash" and configuration["networkConfigured"] is True)))
     check(valid_configuration, "configuration is invalid or does not match profile")
     check(type(report.get("schemaVersion")) is int and report.get("schemaVersion") == 1 and report.get("kind") == "build-size", "has invalid schema or kind")
     for field, expected in (("profile", manifest.get("profile")), ("application", manifest.get("application")),
@@ -449,6 +455,25 @@ def required_check_problems(required_checks, entries, core_sha, image_sha, firmw
     return problems
 
 
+def release_check_problems(manifest, declared_checks):
+    """Return why a qualified manifest proves less than its application requires."""
+    required = RELEASE_CHECKS.get(manifest.get("application"))
+    if required is None:
+        return []
+    declared = declared_checks if isinstance(declared_checks, list) else []
+    problems = ["a certificate for application %s must require check %s on the release image" % (manifest["application"], check)
+                for check in required
+                if not any(isinstance(item, dict) and item.get("check") == check and item.get("artifact") == "release"
+                           for item in declared)]
+    resources = manifest.get("resources")
+    report = resources.get("report") if isinstance(resources, dict) else None
+    configuration = report.get("configuration") if isinstance(report, dict) else None
+    if not isinstance(configuration, dict) or configuration.get("networkSettings") != "flash":
+        problems.append("a certificate for application %s needs a size report of an image that reads its network settings from flash"
+                        % manifest["application"])
+    return problems
+
+
 def validate(repo_root, manifest_path, require_qualified, allow_revoked):
     repo_root = os.path.abspath(repo_root)
     manifest_path = os.path.abspath(manifest_path)
@@ -681,6 +706,7 @@ def validate(repo_root, manifest_path, require_qualified, allow_revoked):
         firmware_revision = None if grandfathered else embedded.get("sha")
         required_checks = qualification.get("requiredChecks")
         declared_checks = (profile.get("qualification") or {}).get("requiredChecks") if isinstance(profile, dict) else None
+        problems.extend(release_check_problems(manifest, declared_checks))
         if declared_checks is not None:
             if manifest.get("schemaVersion") != 2:
                 problems.append("a qualified manifest of a profile with required checks must be schema 2")
