@@ -10,6 +10,7 @@
 
 #include "axoloty_zenoh.h"
 #include "zenoh_pico_queue.h"
+#include "carrier_diagnostics.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -300,6 +301,7 @@ static int gap_tests(void) {
     static const uint32_t starts[] = {0u, 1u, 0x7FFFFFFBu, 0x7FFFFFFCu, 0x7FFFFFFFu};
     struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
     if (!session) return 0;
+    uint32_t total = carrier_diagnostics_get_metric(CARRIER_METRIC_FRAMES_DROPPED);
     for (size_t start = 0; start < sizeof(starts) / sizeof(starts[0]); ++start) {
         for (size_t index = 0; index < sizeof(sequences) / sizeof(sequences[0]); ++index) {
             axoloty_zenoh_subscription_t *handle = NULL;
@@ -308,7 +310,11 @@ static int gap_tests(void) {
             record->queue->read_index = starts[start];
             record->queue->write_state = starts[start] << 1;
             if (!runs(record->queue, sequences[index])) return 0;
+            for (const char *step = sequences[index]; *step; ++step) {
+                if (*step == 'D') ++total;
+            }
             zenoh_pico_subscription_release(record);
+            if (carrier_diagnostics_get_metric(CARRIER_METRIC_FRAMES_DROPPED) != total) return 0;
         }
     }
     zenoh_pico_session_release(session);

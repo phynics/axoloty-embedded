@@ -166,12 +166,21 @@ fixed inline storage, and it also holds the retained pending frame, so those
 
 Per subscription, the backend allocates one bounded queue of four frames
 (`ZENOH_PICO_QUEUE_CAPACITY` in `zenoh_carrier_bounds.h`, each frame a key and a
-payload at the composed bounds) when the subscription is declared and releases it on removal. The
-steady state neither allocates nor blocks: the callback copies into that queue
-and returns. A full queue drops the newest frame, an oversized frame is dropped
-rather than truncated, and both counters are cumulative per subscription. The
-carrier counts each of these reports and keeps polling, so neither one ends the
-session. `framesDropped` counts reports, and one report can cover several frames.
+payload at the composed bounds). On successful removal it releases that
+storage. If undeclare fails, the inactive queue and prefix stay alive until
+session teardown. The consumed handle cannot be reused.
+
+The callback never waits for space. The newest frame is dropped on a full
+queue. A frame beyond the bounds is discarded in full. The Zenoh sensor node
+reports both counts in its metrics. `framesDropped` counts frames refused
+by full queues and `framesOversized` counts oversized frames. Each refusal
+increments its counter at admission, even if several losses share a report
+or the session ends before polling. Both counters saturate at `UInt32.max`.
+Queue depth counts consecutive published frames available to poll. A producer
+that has only reserved a slot contributes no readable frame yet.
+
+Neither loss ends the session. A sender whose Discover was dropped may time
+out. The node exposes the loss in diagnostics and keeps serving later frames.
 The queue-full report comes at the place of the gap: after every frame queued
 before the first drop, and before any later frame. One report covers the drops
 at one place until it is polled. The other reports come when no frame is queued.

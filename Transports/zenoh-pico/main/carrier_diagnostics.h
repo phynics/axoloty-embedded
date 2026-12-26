@@ -39,11 +39,9 @@ typedef struct {
     uint32_t publish_failures;
     /// Frames copied out of the receive path into caller storage.
     uint32_t frames_received;
-    /// Queue-full notifications observed by polling. Several dropped frames
-    /// can coalesce into one notification; this is not an exact loss total.
+    /// Frames refused by full receive queues, including coalesced drops.
     uint32_t frames_dropped;
-    /// Oversized-frame notifications observed by polling, one for each rejected
-    /// frame. A rejected frame is missing here until its notification is polled.
+    /// Frames rejected at admission for exceeding the composed bounds.
     uint32_t frames_oversized;
     /// Notifications, observed by polling, of frames that were dropped because
     /// their checksum did not match, one for each frame. Always 0 for a carrier

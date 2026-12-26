@@ -29,11 +29,6 @@ enum {
     HOST_ZENOH_FAIL_ROUTER_COUNT_ERROR = 1 << 9,
     HOST_ZENOH_FAIL_ROUTER_DROP_RESTORE_BEFORE_ENTRY = 1 << 10,
     HOST_ZENOH_FAIL_ROUTER_APPEARS_AFTER_DEADLINE = 1 << 11,
-    // Bit 11 above belongs to the late-router vector, so the carrier-diagnostics
-    // drop and oversize vectors start at bit 12. A shared bit would let one
-    // vector satisfy another test's assertion.
-    HOST_ZENOH_REPORT_QUEUE_FULL = 1 << 12,
-    HOST_ZENOH_REPORT_FRAME_TOO_LARGE = 1 << 13,
     HOST_ZENOH_REPORT_UNSUPPORTED_ENCODING = 1 << 14,
     HOST_ZENOH_REPORT_DAMAGED_FRAME = 1 << 15,
 };
@@ -50,6 +45,9 @@ unsigned host_zenoh_session_multicast(unsigned session_index);
 uint32_t host_zenoh_session_endpoint_length(unsigned session_index);
 uint32_t host_zenoh_publish_key_length(void);
 uint32_t host_zenoh_publish_payload_length(void);
+void host_zenoh_set_facade_frame(
+    const unsigned char *key, uint32_t key_length,
+    const unsigned char *payload, uint32_t payload_length);
 void host_zenoh_set_sample(
     const unsigned char *key, int key_length,
     const unsigned char *payload, int payload_length);

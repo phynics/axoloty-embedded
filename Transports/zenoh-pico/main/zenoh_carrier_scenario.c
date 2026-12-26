@@ -142,11 +142,9 @@ static int receive_expected(const ScenarioState *state, const ZenohScenarioEnvir
             return matches_pattern(scenario_rx_payload, expected_length, seed) ? STEP_PASS : STEP_FAIL;
         }
         if (result == AXOLOTY_ZENOH_QUEUE_FULL) {
-            (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1u);
             return STEP_FAIL;
         }
         if (result == AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
-            (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1u);
             return STEP_FAIL;
         }
         if (result == AXOLOTY_ZENOH_DAMAGED_FRAME) {
@@ -388,6 +386,7 @@ int zenoh_carrier_scenario_run(const ZenohScenarioConfig *config,
     {
         uint32_t offered = ZENOH_PICO_QUEUE_CAPACITY + 2u;
         uint32_t payload_length = 8u;
+        uint32_t counted_before = carrier_diagnostics_get_metric(CARRIER_METRIC_FRAMES_DROPPED);
         uint32_t dropped_before = 0u;
         (void)axoloty_zenoh_dropped_frame_count(state.subscriber, state.subscription, &dropped_before);
         fill_pattern(scenario_payload, payload_length, 0x5au);
@@ -423,17 +422,14 @@ int zenoh_carrier_scenario_run(const ZenohScenarioConfig *config,
             }
             if (result == AXOLOTY_ZENOH_QUEUE_FULL) {
                 drops += 1u;
-                (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1u);
                 break;
             }
             if (result == AXOLOTY_ZENOH_QUEUE_EMPTY) {
                 break;
             }
-            if (result == AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
-                (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1u);
-            } else if (result == AXOLOTY_ZENOH_DAMAGED_FRAME) {
+            if (result == AXOLOTY_ZENOH_DAMAGED_FRAME) {
                 (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DAMAGED, 1u);
-            } else {
+            } else if (result != AXOLOTY_ZENOH_FRAME_TOO_LARGE) {
                 (void)carrier_diagnostics_add(CARRIER_METRIC_POLL_ERRORS, 1u);
                 note_session_failure();
             }
@@ -451,6 +447,8 @@ int zenoh_carrier_scenario_run(const ZenohScenarioConfig *config,
             record(&state, environment, "queue_saturation", STEP_FAIL, "the drain did not complete");
         } else if (depth == ZENOH_PICO_QUEUE_CAPACITY &&
                    dropped_after - dropped_before == offered - ZENOH_PICO_QUEUE_CAPACITY &&
+                   carrier_diagnostics_get_metric(CARRIER_METRIC_FRAMES_DROPPED) - counted_before ==
+                       offered - ZENOH_PICO_QUEUE_CAPACITY &&
                    received == ZENOH_PICO_QUEUE_CAPACITY && drops == 1u) {
             record(&state, environment, "queue_saturation", STEP_PASS,
                    "the queue filled, drained, and reported a drop");

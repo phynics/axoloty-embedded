@@ -4,6 +4,7 @@
   "sources": [
     "main/SensorNodeApplication.swift",
     "main/SensorNodeMessages.swift",
+    "main/SensorNodeMetrics.swift",
     "main/SensorNodeSession.swift"
   ],
   "requirements": {

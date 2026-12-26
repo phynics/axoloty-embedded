@@ -106,15 +106,13 @@ private func notePublishRefusedLocally() {
     _ = carrier_diagnostics_add(CARRIER_METRIC_PUBLISH_FAILURES, 1)
 }
 
-/// Counts facade notifications. A drop report can coalesce several rejected
-/// frames, so it is an observation, not an exact frame-loss total.
+/// Full queues and oversized frames are counted at admission, even if the
+/// session ends before the corresponding report is polled.
 @inline(__always)
 private func notePollOutcome(_ result: ZenohResult) {
     switch result {
-    case .queueFull:
-        _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1)
-    case .frameTooLarge:
-        _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1)
+    case .queueFull, .frameTooLarge:
+        break
     case .damagedFrame:
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DAMAGED, 1)
     case .success, .queueEmpty, .unsupportedEncoding:
@@ -432,7 +430,13 @@ struct ZenohCarrier: ~Copyable {
                 noteSubscriptionFailure()
                 return false
             }
-            if findSlot(keyBytes: base, keyLength: topic.count) != nil { return true }
+            if let index = findSlot(keyBytes: base, keyLength: topic.count) {
+                // Failed removal reserves the slot until close, but the
+                // consumed handle no longer represents a live subscription.
+                if slotAt(index).subscription != nil { return true }
+                noteSubscriptionFailure()
+                return false
+            }
             guard let free = findFreeSlot() else {
                 noteSubscriptionFailure()
                 return false
@@ -462,8 +466,8 @@ struct ZenohCarrier: ~Copyable {
     /// Removes exactly one topic subscription.
     ///
     /// An unknown topic removes nothing and reports failure. A failed removal
-    /// keeps its slot so the declaration can be retried or torn down with
-    /// the session; the session close releases every declaration regardless.
+    /// keeps its slot until teardown. The backend may already have consumed
+    /// its declaration, so only closing the session guarantees cleanup.
     mutating func unsubscribe(topic: Span<UInt8>, deadlineMS: UInt32) -> Bool {
         _ = deadlineMS
         guard phase == .subscribed,
@@ -478,8 +482,15 @@ struct ZenohCarrier: ~Copyable {
                 return false
             }
             var slot = slotAt(index)
-            guard let handle = slot.subscription,
-                  session.unsubscribe(handle) == .success else {
+            guard let handle = slot.subscription else {
+                noteSubscriptionFailure()
+                return false
+            }
+            guard session.unsubscribe(handle) == .success else {
+                // Keep the occupied slot in the gauge, but never poll or
+                // undeclare a handle the backend has consumed.
+                slot.subscription = nil
+                setSlotAt(index, slot)
                 noteSubscriptionFailure()
                 return false
             }
@@ -615,7 +626,6 @@ struct ZenohCarrier: ~Copyable {
                 // a burst costs messages, not a reconnect. Later frames can be
                 // queued behind the report, so poll again: `noEvent` would make
                 // the caller wait although a frame is there.
-                notePollOutcome(.queueFull)
                 polled = session.poll(from: handle, into: &frames)
             }
             switch polled {
@@ -642,7 +652,7 @@ struct ZenohCarrier: ~Copyable {
                     // The sample guard dropped the frame before it reached the
                     // queue, and the facade reports that once, when the queue
                     // is drained. Nothing is left to consume, so the next poll
-                    // cannot see it again. Counted above; the session is sound,
+                    // cannot see it again. The session is sound,
                     // so keep polling instead of ending it. The MQTT carrier
                     // does the same for an oversized message.
                     continue

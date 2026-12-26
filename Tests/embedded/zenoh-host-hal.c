@@ -18,7 +18,7 @@
 #endif
 
 #include "axoloty_zenoh.h"
-#include "zenoh_carrier_bounds.h"
+#include "zenoh_pico_queue.h"
 #include "zenoh_host_test.h"
 #include "zenoh_sample_validation.h"
 
@@ -61,16 +61,6 @@ enum {
     FAIL_ROUTER_COUNT_ERROR = 1 << 9,
     FAIL_ROUTER_DROP_RESTORE_BEFORE_ENTRY = 1 << 10,
     FAIL_ROUTER_APPEARS_AFTER_DEADLINE = 1 << 11,
-    // Report a pending drop to the next poll. The real queue sets this when a
-    // full queue refuses the newest frame; here it is asked for directly, so
-    // the carrier's drop-counter path is observable without racing a producer.
-    // These two start at bit 12, not bit 11: bit 11 belongs to the
-    // late-router vector, and two vectors sharing a bit would make each test
-    // silently drive the other's path instead of the one it names.
-    REPORT_QUEUE_FULL = 1 << 12,
-    // Report a rejected over-bound frame to the next poll, exactly as the real
-    // queue does when its bounded-sample guard refuses a frame.
-    REPORT_FRAME_TOO_LARGE = 1 << 13,
     // Report a delivered frame whose advisory encoding was not CBOR.
     REPORT_UNSUPPORTED_ENCODING = 1 << 14,
     // Report a frame that was dropped because its checksum did not match.
@@ -91,11 +81,9 @@ enum {
 #define HOST_MAX_SUBSCRIPTIONS 8
 
 typedef struct {
-    uint32_t generation;
-    uint32_t depth;
-    uint32_t dropped;
-    uint32_t frames_before_gap;
-    bool has_gap;
+    ZenohPicoQueue queue;
+    // Only the caller-capacity test injects a facade frame larger than the
+    // composed queue can hold. Keep that synthetic frame outside the queue.
     uint32_t key_length;
     uint32_t payload_length;
     uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES];
@@ -200,23 +188,6 @@ static int decode_subscription(const axoloty_zenoh_session_t *session,
     }
     *out_generation = generation;
     return (int)index - 1;
-}
-
-static void host_zenoh_push(HostSubscription *subscription, const void *key, uint32_t key_length,
-                            const void *payload, uint32_t payload_length) {
-    // Like the production queue: a full queue refuses the newest frame, counts
-    // it, and owes one notification after the frames that are queued now.
-    if (subscription->depth >= ZENOH_PICO_QUEUE_CAPACITY) {
-        subscription->dropped += 1;
-        if (!subscription->has_gap) subscription->frames_before_gap = subscription->depth;
-        subscription->has_gap = true;
-        return;
-    }
-    memcpy(subscription->key, key, key_length);
-    if (payload_length > 0) memcpy(subscription->payload, payload, payload_length);
-    subscription->key_length = key_length;
-    subscription->payload_length = payload_length;
-    subscription->depth += 1;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
@@ -396,29 +367,20 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     if (index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (!key || !out_key_length || !payload || !out_payload_length) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     HostSubscription *state = &host_subscriptions[session_index][index];
-    // Like the production queue, report a gap in its place and the rest only
-    // when no frame is queued.
-    if (state->has_gap && state->frames_before_gap == 0) {
-        state->has_gap = false;
-        return AXOLOTY_ZENOH_QUEUE_FULL;
-    }
-    if (state->depth == 0 && (host_failures & REPORT_QUEUE_FULL) != 0) {
-        host_failures &= ~(unsigned)REPORT_QUEUE_FULL;
-        return AXOLOTY_ZENOH_QUEUE_FULL;
-    }
-    if (state->depth == 0 && (host_failures & REPORT_FRAME_TOO_LARGE) != 0) {
-        host_failures &= ~(unsigned)REPORT_FRAME_TOO_LARGE;
-        return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
-    }
-    if (state->depth == 0 && (host_failures & REPORT_DAMAGED_FRAME) != 0) {
+    uint32_t depth = zenoh_pico_queue_depth(&state->queue);
+    if (depth == 0 && (host_failures & REPORT_DAMAGED_FRAME) != 0) {
         host_failures &= ~(unsigned)REPORT_DAMAGED_FRAME;
         return AXOLOTY_ZENOH_DAMAGED_FRAME;
     }
-    if (state->depth == 0 && (host_failures & REPORT_UNSUPPORTED_ENCODING) != 0) {
+    if (depth == 0 && (host_failures & REPORT_UNSUPPORTED_ENCODING) != 0) {
         host_failures &= ~(unsigned)REPORT_UNSUPPORTED_ENCODING;
         return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
     }
-    if (state->depth == 0) return AXOLOTY_ZENOH_QUEUE_EMPTY;
+    if ((host_failures & FAIL_POLL) != 0 && depth > 0) return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    if (!state->key_length) {
+        return zenoh_pico_queue_poll(&state->queue, key, key_capacity, out_key_length,
+                                     payload, payload_capacity, out_payload_length);
+    }
     if (state->key_length > key_capacity || state->payload_length > payload_capacity) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
@@ -427,8 +389,7 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     memcpy(payload, state->payload, state->payload_length);
     *out_key_length = state->key_length;
     *out_payload_length = state->payload_length;
-    state->depth -= 1;
-    if (state->has_gap) state->frames_before_gap -= 1;
+    state->key_length = 0;
     return AXOLOTY_ZENOH_OK;
 }
 
@@ -440,7 +401,7 @@ axoloty_zenoh_result_t axoloty_zenoh_queue_depth(const axoloty_zenoh_session_t *
     uint32_t generation = 0;
     int index = decode_subscription(session, subscription, &generation);
     if (index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-    *out_depth = host_subscriptions[session_index][index].depth;
+    *out_depth = zenoh_pico_queue_depth(&host_subscriptions[session_index][index].queue);
     return AXOLOTY_ZENOH_OK;
 }
 
@@ -452,7 +413,7 @@ axoloty_zenoh_result_t axoloty_zenoh_dropped_frame_count(const axoloty_zenoh_ses
     uint32_t generation = 0;
     int index = decode_subscription(session, subscription, &generation);
     if (index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-    *out_count = host_subscriptions[session_index][index].dropped;
+    *out_count = zenoh_pico_queue_dropped(&host_subscriptions[session_index][index].queue);
     return AXOLOTY_ZENOH_OK;
 }
 
@@ -464,22 +425,36 @@ axoloty_zenoh_result_t axoloty_zenoh_oversized_frame_count(const axoloty_zenoh_s
     uint32_t generation = 0;
     int index = decode_subscription(session, subscription, &generation);
     if (index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-    *out_count = 0;
+    *out_count = zenoh_pico_queue_oversized(&host_subscriptions[session_index][index].queue);
     return AXOLOTY_ZENOH_OK;
 }
 
 uint32_t host_zenoh_queue_capacity(void) { return ZENOH_PICO_QUEUE_CAPACITY; }
 
-void host_zenoh_set_sample(const unsigned char *key, int key_length,
-                           const unsigned char *payload, int payload_length) {
+static HostSubscription *first_subscription(void) {
     for (int session = 0; session < HOST_MAX_SESSIONS; ++session) {
         for (int index = 0; index < HOST_MAX_SUBSCRIPTIONS; ++index) {
-            if (!host_subscription_live[session][index]) continue;
-            host_zenoh_push(&host_subscriptions[session][index], key, (uint32_t)key_length, payload,
-                            (uint32_t)payload_length);
-            return;
+            if (host_subscription_live[session][index]) return &host_subscriptions[session][index];
         }
     }
+    abort();
+}
+
+void host_zenoh_set_sample(const unsigned char *key, int key_length,
+                           const unsigned char *payload, int payload_length) {
+    (void)zenoh_pico_queue_admit(&first_subscription()->queue, key, (uint32_t)key_length,
+                                 payload, (uint32_t)payload_length);
+}
+
+// Only the caller-capacity test bypasses the composed admission guard.
+void host_zenoh_set_facade_frame(const unsigned char *key, uint32_t key_length,
+                                 const unsigned char *payload, uint32_t payload_length) {
+    HostSubscription *state = first_subscription();
+    if (key_length > sizeof(state->key) || payload_length > sizeof(state->payload)) abort();
+    memcpy(state->key, key, key_length);
+    memcpy(state->payload, payload, payload_length);
+    state->key_length = key_length;
+    state->payload_length = payload_length;
 }
 
 int host_zenoh_sample_validation_tests(void) {

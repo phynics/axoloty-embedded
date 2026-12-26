@@ -347,9 +347,8 @@ declares 128 and 512 in `Applications/sensor-node/app.json`.
   (`axoloty_mqtt_oversized_frame_count`) and logged at WARN. The session and the
   frames behind it are unaffected. For Zenoh, a frame beyond the composed bounds
   is dropped in the sample guard before it is queued and counted
-  (`framesOversized`); the facade reports each one once, the carrier counts it and keeps
-  polling, and the session, the subscriptions and the frames behind it are
-  unaffected. A peer that sends oversized frames cannot force a reconnect.
+  in `framesOversized` at admission. Polling continues, and the session,
+  subscriptions and subsequent frames are unaffected. A peer that sends oversized frames cannot force a reconnect.
 - The metrics line carries `readingLastUs`, `readingMaxUs`, `frameLastUs` and
   `frameMaxUs`. They are reported, never budgeted.
 - `Tests/embedded/run-largest-frame.sh` proves on a board that the carrier moves
@@ -359,7 +358,8 @@ declares 128 and 512 in `Applications/sensor-node/app.json`.
   frames dropped and counted (2), no session end. Zenoh: the two oversize frames are not
   delivered, the session does not end (0 session ends, 0 Advertises during the
   probe, one boot) and the node answers a short Discover afterwards. Both records
-  were regenerated at `76a423d`.
+  were regenerated at `76a423d`. The current Zenoh check also requires an increase
+  of exactly two in `framesOversized` and no increase in `framesDropped`.
 
 ### Before and after
 

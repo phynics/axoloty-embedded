@@ -382,6 +382,13 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:${AXOLOTY_EMBEDDED_MACRO_PLUGIN}#EmbeddedApplicationMacroImplementation>"
 )
 
+# Match the optional carrier diagnostics included by the bridging header.
+if(EXISTS "${AXOLOTY_TRANSPORT_MAIN_DIR}/carrier_diagnostics.h")
+    target_compile_options(${COMPONENT_LIB} PRIVATE
+        "$<$<COMPILE_LANGUAGE:Swift>:-DAXOLOTY_CARRIER_DIAGNOSTICS>"
+    )
+endif()
+
 # The carrier-scenario device source is guarded by this macro. It is defined
 # for every build so the source compiles to nothing when the qualification
 # entry point is not selected.

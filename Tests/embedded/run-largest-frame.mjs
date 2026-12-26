@@ -15,7 +15,7 @@
 //   over the topic bound, are not delivered; the carrier drops them, and the
 //   node answers a short Discover afterwards;
 // - Both carriers count each drop and keep the session: MQTT logs it, Zenoh
-//   counts it in the carrier diagnostics (the seam test covers the counter).
+//   reports both oversized frames in the node's metrics without queue loss.
 //   Neither session ends and the node does not advertise again.
 //
 // The runner reads build/size.json first and refuses an image that does not
@@ -27,7 +27,7 @@ import { captureSerial, drainSerial } from "./serial-tools.mjs";
 import { flashFirmware, runFirmware, writeNetworkSettings } from "./esptool-tools.mjs";
 import { bootReasons, createRecordAssembler, judgeImageReport } from "./sensor-node-validator.mjs";
 import { deviceEvidenceRecord, writeDeviceEvidence } from "./write-device-evidence.mjs";
-import { judgeSampleEncodings, openMqttBus, openZenohBus, runFrameProbe } from "./frame-probe.mjs";
+import { judgeSampleEncodings, judgeZenohFrameDrops, openMqttBus, openZenohBus, runFrameProbe } from "./frame-probe.mjs";
 
 const [device, root, esptool, profilePath] = process.argv.slice(2);
 if (!device || !root || !esptool || !profilePath) throw new Error("usage: run-largest-frame.mjs DEVICE ROOT ESPTOOL PROFILE");
@@ -103,6 +103,11 @@ try {
   }
   log(JSON.stringify(results));
 
+  // Require a fresh counter sample after the final responsiveness check.
+  const probeEndMs = Date.now();
+  if (wire === "zenoh") {
+    await waitFor(() => metricsAfter(probeEndMs + 1).length > 0, 60_000, "no metrics after the final probe frame");
+  }
   // Let the node report once more after the last frame.
   await waitFor(() => metricsAfter(probeStartMs + 1).length >= 3 || Date.now() - probeStartMs > 120_000, 130_000, "no metrics after the probe");
   await new Promise(resolve => setTimeout(resolve, 12_000));
@@ -135,11 +140,17 @@ try {
     if (!dropLines.some(line => line.includes(`topic ${bounds.topic + 1},`))) problems.push("no drop line names the topic one byte over");
   }
   // Every sample the device published must carry the CBOR label (#128).
-  if (wire === "zenoh") problems.push(...judgeSampleEncodings(messages));
+  if (wire === "zenoh") {
+    problems.push(...judgeSampleEncodings(messages), ...judgeZenohFrameDrops(before, after));
+  }
   if (boots.length !== 1) problems.push(`the device booted ${boots.length} times in one run`);
   summary = {
     wire, bounds, results, rejectedBefore: before.rejected, rejectedAfter: after.rejected,
     resolvesBefore: before.resolves, resolvesAfter: after.resolves,
+    ...(wire === "zenoh" ? {
+      framesOversizedBefore: before.framesOversized, framesOversizedAfter: after.framesOversized,
+      framesDroppedBefore: before.framesDropped, framesDroppedAfter: after.framesDropped,
+    } : {}),
     carrierDropLines: wire === "mqtt" ? dropLines.map(line => line.replace(/^.*?(dropped)/, "$1")) : undefined,
     sessionEndsDuringProbe: endedSinceProbe.length, advertisesAfterProbe: advertisedSinceProbe.length,
     deviceBoots: boots.length,

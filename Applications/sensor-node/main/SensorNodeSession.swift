@@ -38,24 +38,7 @@ enum SensorNodeStage {
     }
 }
 
-/// Counters reported on the metrics line. They survive a session.
-///
-/// The four `Us` fields are plain counters of platform-clock microseconds, with
-/// no sampling buffer: the last and the largest duration of one reading (from
-/// encoding through the carrier publish returning) and of one served inbound
-/// frame (from `runtime.receive` through the Resolve publish returning). They
-/// are zero until one has completed.
-struct SensorNodeCounters {
-    var sessions: UInt32 = 0
-    var readings: UInt32 = 0
-    var resolves: UInt32 = 0
-    var rejected: UInt32 = 0
-    var publishFailures: UInt32 = 0
-    var readingLastUs: UInt32 = 0
-    var readingMaxUs: UInt32 = 0
-    var frameLastUs: UInt32 = 0
-    var frameMaxUs: UInt32 = 0
-
+extension SensorNodeCounters {
     /// Records one completed reading that started at `startUs`.
     mutating func noteReading(since startUs: UInt64, _ platform: EmbeddedPlatformCapabilities) {
         readingLastUs = sensorNodeElapsedUs(since: startUs, platform)
@@ -91,69 +74,13 @@ private func sensorNodeNowMS(_ platform: EmbeddedPlatformCapabilities) -> UInt64
     ((try? platform.nowMicroseconds()) ?? 0) / 1_000
 }
 
-/// Appends literal text and decimal values into one bounded metrics line.
-private struct MetricsLine {
-    let buffer: UnsafeMutableBufferPointer<UInt8>
-    var count = 0
-
-    mutating func append(_ text: StaticString) {
-        for index in 0..<text.utf8CodeUnitCount where count < buffer.count {
-            buffer[count] = text.utf8Start[index]
-            count += 1
-        }
-    }
-
-    mutating func append(_ value: UInt32) {
-        var divisor: UInt32 = 1
-        while value / divisor >= 10 { divisor *= 10 }
-        while divisor > 0, count < buffer.count {
-            buffer[count] = UInt8(48 + (value / divisor) % 10)
-            count += 1
-            divisor /= 10
-        }
-    }
-}
-
-/// Bytes of the metrics line buffer. The longest possible line has the fixed
-/// text, thirteen fields, and every value at `UInt32.max` (ten digits): 353
-/// bytes with the closing newline. The buffer holds it with room to spare, and
-/// `MetricsLine` would truncate rather than overflow if a field were added.
-private let sensorNodeMetricsLineCapacity = 384
-
 /// Reports the node's footprint and work counters as one JSON line.
 private func logSensorNodeMetrics(_ platform: EmbeddedPlatformCapabilities, counters: SensorNodeCounters) {
     var metrics = axoloty_platform_metrics_v1()
     guard (try? platform.readMetrics(into: &metrics)) != nil else { return }
     withUnsafeTemporaryAllocation(of: UInt8.self, capacity: sensorNodeMetricsLineCapacity) { storage in
-        var line = MetricsLine(buffer: storage)
-        line.append("{\"event\":\"sensor-node-metrics\",\"sessions\":")
-        line.append(counters.sessions)
-        line.append(",\"readings\":")
-        line.append(counters.readings)
-        line.append(",\"resolves\":")
-        line.append(counters.resolves)
-        line.append(",\"rejected\":")
-        line.append(counters.rejected)
-        line.append(",\"publishFailures\":")
-        line.append(counters.publishFailures)
-        line.append(",\"readingLastUs\":")
-        line.append(counters.readingLastUs)
-        line.append(",\"readingMaxUs\":")
-        line.append(counters.readingMaxUs)
-        line.append(",\"frameLastUs\":")
-        line.append(counters.frameLastUs)
-        line.append(",\"frameMaxUs\":")
-        line.append(counters.frameMaxUs)
-        line.append(",\"freeHeap\":")
-        line.append(metrics.free_internal_heap)
-        line.append(",\"minimumFreeHeap\":")
-        line.append(metrics.minimum_free_internal_heap)
-        line.append(",\"stackRemaining\":")
-        line.append(metrics.main_stack_high_water)
-        line.append(",\"stackSize\":")
-        line.append(metrics.main_stack_size)
-        line.append("}\n")
-        _ = try? platform.writeLog(UnsafePointer(storage.baseAddress!), length: UInt32(line.count))
+        let count = writeSensorNodeMetrics(into: storage, counters: counters, metrics: metrics)
+        _ = try? platform.writeLog(UnsafePointer(storage.baseAddress!), length: UInt32(count))
     }
 }
 
