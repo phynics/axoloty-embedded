@@ -7,6 +7,6 @@
   "revision": "6a881c21dad1f778d0529eb9f297bea339016526",
   "revisionFormat": "git-commit-sha1",
   "license": "Apache-2.0 OR EPL-2.0",
-  "versionSource": "phynics/axoloty, issue #797, docs/dependencies/zenoh.md at v1.7.0",
+  "versionSource": "phynics/axoloty, issue #797, docs/dependencies/zenoh.md at v1.8.0",
   "note": "The 1.10.2 tag is an annotated tag object; revision is the commit it points at. Zenoh publishes zenoh/zenoh-c/zenoh-pico as one release train, so this pin must move with the host zenoh-c pin."
 }

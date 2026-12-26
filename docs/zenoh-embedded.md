@@ -47,7 +47,7 @@ instead, which is why the two are alternatives rather than stages.
 | License | `Apache-2.0 OR EPL-2.0` |
 
 The version and revision come from `docs/dependencies/zenoh.md` of `phynics/axoloty`
-at v1.7.0. This repository does not choose them. The `1.10.2` tag is an annotated tag
+at v1.8.0. This repository does not choose them. The `1.10.2` tag is an annotated tag
 object; the revision above is the commit it points at. All three Zenoh components (`zenoh`, `zenoh-c`,
 `zenoh-pico`) ship as one release train and must move together, so this pin
 must move whenever the host `zenoh-c` pin in Axoloty moves.
