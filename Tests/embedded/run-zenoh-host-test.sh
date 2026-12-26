@@ -306,6 +306,10 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$out" -I "$transport_main" \
     -c "$transport_main/zenoh_sample_validation.c" -o "$out/validation.o"
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$transport_main" -c "$transport_main/zenoh_checksum.c" -o "$out/checksum.o"
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$transport_main" -c "$script_dir/zenoh-checksum-test.c" -o "$out/checksum-test.o"
 # The transport-neutral carrier counters the production image links. Compiled
 # from the transport's own source with no Zenoh and no SDK header, exactly as
 # the image compiles it, so the host seam checks the production counters rather
@@ -316,6 +320,12 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$out" -I "$transport_main" -I "$facade_include" \
     -c "$transport_main/zenoh_pico_queue.c" -o "$out/queue.o"
+# This one compiles the queue into itself, to stop it between two atomic
+# operations, so it is a program of its own.
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$out" -I "$transport_main" -I "$facade_include" \
+    "$script_dir/zenoh-queue-interleaving-test.c" -o "$out/queue-interleaving-test"
+"$out/queue-interleaving-test"
 # The host ABI probe uses deterministic private network configuration while
 # compiling the production endpoint and copy callbacks.
 cat >"$tmp/axoloty_network_config.h" <<'EOF'
@@ -345,6 +355,7 @@ swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST \
     "$repo_root/Applications/device-smoke-agent/main/ProfileInterest.swift" \
     "$script_dir/zenoh-host-test.swift" \
     "$out/hal.o" "$out/carrier-table.o" "$out/queue.o" "$out/queue-test.o" "$out/validation.o" "$out/endpoint.o" \
+    "$out/checksum.o" "$out/checksum-test.o" \
     "$out/diagnostics.o" "$out/diagnostics-test.o" \
     "$tmp/_JSONCore.o" "$tmp/AxolotyWire.o" "$tmp/AxolotyZenohCore.o" \
     "$unicode_tables" -Xlinker -lpthread \

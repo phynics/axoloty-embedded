@@ -9,9 +9,9 @@
 
 set -eu
 
-version=1.10.0
+version=1.10.2
 archive="zenoh-c-$version-x86_64-unknown-linux-gnu-standalone.zip"
-sha256=1168b3dffa7f4f48ffabfd640a3878ec0527c0a612ce825aa6f93e2cd05762d1
+sha256=d2da2ac370381d553cb6619abe23549966b80207687ebea6de9c4a491fda5f67
 destination="$1/zenoh-c-$version"
 
 if [ ! -f "$destination/lib/pkgconfig/zenohc.pc" ]; then

@@ -86,6 +86,18 @@ actual_sha=$(sha256sum "$stage/Sources/CAxolotyZenoh/include/axoloty_zenoh.h" | 
     echo "Zenoh contract suite: the facade header does not match the preparation report" >&2
     exit 1
 }
+# The suite reads the receive queue length from the header, where Core has its host
+# length. The staged copy gets the firmware's. A second #define does not work:
+# Swift keeps reading the first one.
+queue_frames=$(sed -n 's/^#define ZENOH_PICO_QUEUE_CAPACITY \([0-9]*\)$/\1/p' "$transport_main/zenoh_carrier_bounds.h")
+sed -i "s/^#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY .*/#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY $queue_frames/" \
+    "$stage/Sources/CAxolotyZenoh/include/axoloty_zenoh.h"
+[ -n "$queue_frames" ] &&
+    grep -qx "#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY $queue_frames" \
+        "$stage/Sources/CAxolotyZenoh/include/axoloty_zenoh.h" || {
+    echo "Zenoh contract suite: cannot set the firmware's receive queue length" >&2
+    exit 1
+}
 contract=$(node -p 'require(process.argv[1]).contractVersion' \
     "$stage/Sources/AxolotyZenohContract/Resources/axoloty-zenoh-facade-v2.json")
 
@@ -149,11 +161,12 @@ compile() {
 }
 compile facade.o -Daxoloty_zenoh_open=axoloty_zenoh_backend_open -c "$transport_main/zenoh_pico_facade.c"
 compile queue.o -c "$transport_main/zenoh_pico_queue.c"
+compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
 compile contract.o -c "$harness/backend/contract_backend.c"
 clang -shared -Wl,--version-script="$work/exports.map" -Wl,--no-undefined \
     -o "$backend/libaxoloty_zenoh_pico.so" \
-    "$backend/facade.o" "$backend/queue.o" "$backend/validation.o" "$backend/contract.o" \
+    "$backend/facade.o" "$backend/queue.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
     "$pico_library" -lpthread -lrt -lm
 
 # --- Build and run ----------------------------------------------------------
@@ -195,6 +208,13 @@ clang -std=gnu11 -O1 -g -Wall -Wextra -I "$stage/Sources/CAxolotyZenoh/include" 
 in_flight_status=0
 python3 "$harness/unsubscribe-in-flight.py" "$port" "$work/unsubscribe-in-flight" || in_flight_status=1
 
+# The suite opens peer sessions only, so it cannot tell what the backend refuses.
+clang -std=gnu11 -O1 -g -Wall -Wextra -I "$stage/Sources/CAxolotyZenoh/include" \
+    "$harness/refused-configurations.c" -L "$backend" -laxoloty_zenoh_pico -Wl,-rpath,"$backend" \
+    -o "$work/refused-configurations"
+refused_status=0
+"$work/refused-configurations" "$AXOLOTY_ZENOH_CONTRACT_ROUTER" || refused_status=1
+
 echo "Zenoh facade contract $contract, Core $core_sha"
 python3 "$script_dir/check-zenoh-contract-results.py" \
     "$work/results-swift-testing.xml" "$harness/known-failures.json" "$suite_status" || {
@@ -211,4 +231,4 @@ python3 "$script_dir/check-zenoh-contract-results.py" \
     echo "Zenoh contract suite: the full log is $work/suite.log" >&2
     exit 1
 }
-exit "$in_flight_status"
+[ "$in_flight_status" -eq 0 ] && [ "$refused_status" -eq 0 ]

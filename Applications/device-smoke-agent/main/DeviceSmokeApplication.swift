@@ -105,7 +105,7 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
     ))
     agentVector(
         "agent:advertise",
-        topic: "coaty/3/axoloty-embedded/ADV/32400000-0000-4000-8000-000000000003",
+        topic: "coaty/3/axoloty-embedded/ADV:CoatyObject/32400000-0000-4000-8000-000000000003",
         payload: "{\"object\":{\"objectId\":\"32400000-0000-4000-8000-000000000003\"}}",
         expected: .advertise
     )
@@ -201,7 +201,7 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
         }
         return result
     }
-    let callbackAdvertiseTopic: StaticString = "coaty/3/axoloty-embedded/ADV/32400000-0000-4000-8000-000000000003"
+    let callbackAdvertiseTopic: StaticString = "coaty/3/axoloty-embedded/ADV:CoatyObject/32400000-0000-4000-8000-000000000003"
     let callbackResolveTopic: StaticString = "coaty/3/axoloty-embedded/RSV/32400000-0000-4000-8000-000000000003/32400000-0000-4000-8000-000000000004"
     let callbackPayload: StaticString = "{\"object\":{\"objectId\":\"32400000-0000-4000-8000-000000000003\"}}"
     record("agent:callbackRejectUnsolicitedResolve", receiveAgentMessage(
@@ -225,7 +225,8 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
     @inline(never)
     func runEncodingVectors() {
     var encodeAgent = StaticDeviceAgent()
-    let advertisePayload: StaticString = "{\"object\":{\"objectId\":\"32400000-0000-4000-8000-000000000003\"}}"
+    // An Advertise needs both types: Core derives its routes from them.
+    let advertisePayload: StaticString = "{\"object\":{\"coreType\":\"CoatyObject\",\"objectId\":\"32400000-0000-4000-8000-000000000003\",\"objectType\":\"coaty.test.Device\"}}"
     let advertiseData = try? AdvertiseWireData(from: WireReader(
         bytes: advertisePayload.utf8Start, length: advertisePayload.utf8CodeUnitCount
     ))
@@ -250,7 +251,7 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
                     ByteSlice(bytes: topicBuffer.baseAddress!, length: encoded.topicLength).equals(
                         "coaty/3/axoloty-embedded/ADV:coaty.test.Device/32400000-0000-4000-8000-000000000001"
                     ) && ByteSlice(bytes: payloadBuffer.baseAddress!, length: encoded.payloadLength).equals(
-                        "{\"object\":{\"objectId\":\"32400000-0000-4000-8000-000000000003\"}}"
+                        advertisePayload
                     ))
         }
     }

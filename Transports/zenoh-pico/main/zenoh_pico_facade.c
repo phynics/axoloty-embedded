@@ -31,6 +31,7 @@
 #include "zenoh-pico/net/session.h"
 
 #include "axoloty_zenoh.h"
+#include "zenoh_checksum.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_sample_validation.h"
 
@@ -109,6 +110,27 @@ static void count_connected_router(const z_id_t *zid, void *context) {
     if (context) ++*(uint32_t *)context;
 }
 
+// Whether the sample's checksum matches, or it has none that has to. The
+// attachment is read in place, piece by piece. A sample without an attachment has
+// no piece. An empty attachment that arrives over a link is not that: zenoh-pico's
+// decoder (_z_push_body_decode_extensions) stores every attachment as exactly one
+// piece, whatever its length, so an empty one reaches the check. Only a sample
+// that zenoh-pico delivers inside its own session could lose that difference, and
+// that delivery (Z_FEATURE_LOCAL_SUBSCRIBER) is off.
+static bool sample_is_intact(const z_loaned_sample_t *sample, const void *key, size_t key_length,
+                             const void *payload, size_t payload_length) {
+    z_bytes_slice_iterator_t pieces = z_bytes_get_slice_iterator(z_sample_attachment(sample));
+    z_view_slice_t piece;
+    if (!z_bytes_slice_iterator_next(&pieces, &piece)) return true;
+    ZenohChecksumCheck check;
+    zenoh_checksum_begin(&check, key, key_length, payload, payload_length);
+    do {
+        const z_loaned_slice_t *bytes = z_view_slice_loan(&piece);
+        zenoh_checksum_add(&check, z_slice_data(bytes), z_slice_len(bytes));
+    } while (z_bytes_slice_iterator_next(&pieces, &piece));
+    return zenoh_checksum_accepts(&check, key, key_length);
+}
+
 // One bounded inbound sample. The sample is borrowed for the duration of this
 // call: the key is read through a view, the payload is copied into a Zenoh-owned
 // string, and both are copied into facade-owned queue storage or dropped.
@@ -146,6 +168,8 @@ static void receive_sample(z_loaned_sample_t *sample, void *context) {
     if (key_length == 0u || key_length > (size_t)INT32_MAX || payload_length > (size_t)INT32_MAX ||
         !axoloty_zenoh_sample_is_valid(key, (int)key_length, payload, (int)payload_length)) {
         zenoh_pico_queue_note_oversized(queue);
+    } else if (!sample_is_intact(sample, key, key_length, payload, payload_length)) {
+        zenoh_pico_queue_note_damaged(queue);
     } else {
         // The encoding is a hint and never decides admission. A label other than
         // CBOR, or none, is counted before the frame can be polled.
@@ -226,6 +250,11 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
     *out_session = NULL;
     if (!config) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (config->mode != AXOLOTY_ZENOH_MODE_CLIENT && config->mode != AXOLOTY_ZENOH_MODE_PEER) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    // zenoh-pico reads one locator for each mode, so this backend supports one
+    // endpoint and no separate listener. The contract's answer is a refusal.
+    if (config->further_connect_endpoint_count > 0u || config->listen_endpoint_count > 0u) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     if (!endpoint_is_valid(config)) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
@@ -391,13 +420,23 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     // advisory, but a tool that reads it then sees the payload format.
     z_put_options_t options;
     z_put_options_default(&options);
-    z_owned_encoding_t encoding;
-    if (z_encoding_clone(&encoding, z_encoding_application_cbor()) < 0) {
+    uint8_t checksum[ZENOH_CHECKSUM_BYTES];
+    zenoh_checksum_write(checksum, key, (size_t)key_length, payload, (size_t)payload_length);
+    z_owned_bytes_t attachment;
+    if (z_bytes_copy_from_buf(&attachment, checksum, sizeof(checksum)) < 0) {
         z_drop(z_move(zenoh_key));
         z_drop(z_move(zenoh_payload));
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
+    z_owned_encoding_t encoding;
+    if (z_encoding_clone(&encoding, z_encoding_application_cbor()) < 0) {
+        z_drop(z_move(zenoh_key));
+        z_drop(z_move(zenoh_payload));
+        z_drop(z_move(attachment));
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
     options.encoding = z_move(encoding);
+    options.attachment = z_move(attachment);
     // zenoh-pico's default gives up when another task holds the send lock, for
     // example while it sends a keep-alive, and the publication fails although the
     // link is sound. Wait for the lock instead, as Core's host facade does.

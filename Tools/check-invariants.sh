@@ -539,7 +539,7 @@ if "mqtt" not in mqtt_requires:
 zenoh_sources = flattened(set_values(zenoh, "AXOLOTY_TRANSPORT_C_SOURCES"))
 zenoh_requires = flattened(set_values(zenoh, "AXOLOTY_TRANSPORT_IDF_REQUIRES"))
 zenoh_swift_sources = flattened(set_values(zenoh, "AXOLOTY_TRANSPORT_SWIFT_SOURCES"))
-for source in ("zenoh_sample_validation.c", "zenoh_pico_queue.c", "zenoh_pico_facade.c", "zenoh_endpoint.c"):
+for source in ("zenoh_sample_validation.c", "zenoh_checksum.c", "zenoh_pico_queue.c", "zenoh_pico_facade.c", "zenoh_endpoint.c"):
     if not any(source in entry for entry in zenoh_sources):
         problems.append("Zenoh manifest no longer selects %s" % source)
 for source in ("ZenohCarrier.swift", "ZenohNetworkProbe.swift"):

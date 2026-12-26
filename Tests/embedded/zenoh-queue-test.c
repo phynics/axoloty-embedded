@@ -214,6 +214,22 @@ static int queue_tests(void) {
     }
     if (zenoh_pico_queue_dropped(queue) != 2 || zenoh_pico_queue_oversized(queue) != 3) return 0;
 
+    // Each damaged frame is reported once, after the frames that are queued and
+    // after an oversized one.
+    zenoh_pico_queue_note_damaged(queue);
+    zenoh_pico_queue_note_damaged(queue);
+    zenoh_pico_queue_note_oversized(queue);
+    deliver_frame(record);
+    static const axoloty_zenoh_result_t after_damage[] = {
+        AXOLOTY_ZENOH_OK, AXOLOTY_ZENOH_FRAME_TOO_LARGE, AXOLOTY_ZENOH_DAMAGED_FRAME, AXOLOTY_ZENOH_DAMAGED_FRAME,
+        AXOLOTY_ZENOH_QUEUE_EMPTY};
+    for (size_t index = 0; index < sizeof(after_damage) / sizeof(after_damage[0]); ++index) {
+        if (zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload, sizeof(payload), &payload_length) !=
+            after_damage[index]) {
+            return 0;
+        }
+    }
+
     // A foreign encoding is counted and reported once for each frame, after the
     // frames that are queued.
     zenoh_pico_queue_note_unsupported_encoding(queue);
@@ -240,6 +256,61 @@ static int queue_tests(void) {
     zenoh_pico_callback_drain(record);
 
     zenoh_pico_subscription_release(record);
+    zenoh_pico_session_release(session);
+    return 1;
+}
+
+// One step of a gap test: `K` keeps a frame, `D` drops one, `F` polls a frame,
+// `R` polls the report of a full queue, and `E` polls nothing. Kept frames are
+// numbered, and polled in that order.
+static int runs(ZenohPicoQueue *queue, const char *steps) {
+    static uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES], payload[AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES];
+    uint32_t key_length = 0, payload_length = 0;
+    uint8_t next_in = 0, next_out = 0;
+    for (; *steps; ++steps) {
+        if (*steps == 'K' || *steps == 'D') {
+            if (zenoh_pico_queue_admit(queue, "k", 1u, &next_in, 1u) != (*steps == 'K')) return 0;
+            if (*steps == 'K') ++next_in;
+            continue;
+        }
+        axoloty_zenoh_result_t result = zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload,
+                                                              sizeof(payload), &payload_length);
+        axoloty_zenoh_result_t expected = *steps == 'F' ? AXOLOTY_ZENOH_OK
+                                          : *steps == 'R' ? AXOLOTY_ZENOH_QUEUE_FULL : AXOLOTY_ZENOH_QUEUE_EMPTY;
+        if (result != expected) return 0;
+        if (result == AXOLOTY_ZENOH_OK && payload[0] != next_out++) return 0;
+    }
+    return 1;
+}
+
+// A full queue is reported after every frame from before the first drop, and
+// before any later frame, also when the queue is never empty.
+static int gap_tests(void) {
+    static const char *const sequences[] = {
+        "KKKKDFFFFRE",         // drained
+        "KKKKDFKFFFRFE",       // a later frame waits behind the report
+        "KKKKDDDFKFFFRFE",     // one report for all drops
+        "KKKKDFKDFKDFFRFRFRE", // one report for each gap
+        "KKKKDFFFFRKKKKDFFFFRE",   // a second gap after the first report
+        "KKKKDFFKKDFFRFFRE",   // both gaps keep their places
+        "KKKKDFKFFFRKKKDFFFFRE",   // a new gap while a later frame is queued
+    };
+    // Positions have 31 bits and run freely, so start some runs just before they
+    // wrap.
+    static const uint32_t starts[] = {0u, 1u, 0x7FFFFFFBu, 0x7FFFFFFCu, 0x7FFFFFFFu};
+    struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
+    if (!session) return 0;
+    for (size_t start = 0; start < sizeof(starts) / sizeof(starts[0]); ++start) {
+        for (size_t index = 0; index < sizeof(sequences) / sizeof(sequences[0]); ++index) {
+            axoloty_zenoh_subscription_t *handle = NULL;
+            struct axoloty_zenoh_subscription *record = NULL;
+            if (zenoh_pico_subscription_reserve(session, &handle, &record) != AXOLOTY_ZENOH_OK) return 0;
+            record->queue->read_index = starts[start];
+            record->queue->write_state = starts[start] << 1;
+            if (!runs(record->queue, sequences[index])) return 0;
+            zenoh_pico_subscription_release(record);
+        }
+    }
     zenoh_pico_session_release(session);
     return 1;
 }
@@ -369,4 +440,4 @@ static int bounds_tests(void) {
     return 1;
 }
 
-int host_zenoh_queue_tests(void) { return registry_tests() && queue_tests() && bounds_tests(); }
+int host_zenoh_queue_tests(void) { return registry_tests() && queue_tests() && gap_tests() && bounds_tests(); }

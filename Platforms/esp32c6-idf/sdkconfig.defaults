@@ -4,6 +4,10 @@ CONFIG_IDF_TARGET="esp32c6"
 # Enable reproducible builds (deterministic .bin output)
 CONFIG_APP_REPRODUCIBLE_BUILD=y
 
+# Keep the smoke harness within flash limits with the same C size
+# optimization as production. Keep assertions, logging and heap tracing.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
 # Swift app tuning. Embedded Swift reserves a ~16 KB temporary-allocation
 # workspace per non-inlined function frame, and the smoke/agent entry point
 # nests several (app_main plus the generated-corpus runner). The original

@@ -115,6 +115,8 @@ private func notePollOutcome(_ result: ZenohResult) {
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1)
     case .frameTooLarge:
         _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1)
+    case .damagedFrame:
+        _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DAMAGED, 1)
     case .success, .queueEmpty, .unsupportedEncoding:
         // A foreign encoding is a hint about a frame that was delivered.
         break
@@ -568,7 +570,7 @@ struct ZenohCarrier: ~Copyable {
     /// router had closed the session. Sending from the polling thread does not
     /// depend on that executor. Three seconds is about a third of the lease.
     ///
-    /// Remove this when the pinned zenoh-pico sets a receive timeout on that socket.
+    /// zenoh-pico 1.10.2 has the same code there. Remove this when the pinned one sets a receive timeout on that socket.
     static let keepAliveIntervalMS: UInt64 = 3_000
 
     /// Sends a keep-alive when the session has been silent for
@@ -606,7 +608,17 @@ struct ZenohCarrier: ~Copyable {
             pollCursor = (pollCursor + 1) % Self.maximumSubscriptions
             let slot = slotAt(pollCursor)
             guard slot.active, let handle = slot.subscription else { continue }
-            switch session.poll(from: handle, into: &frames) {
+            var polled = session.poll(from: handle, into: &frames)
+            if case .result(.queueFull) = polled {
+                // The backend dropped frames while the queue was full, and
+                // reports that at the place of the gap. The session is sound, so
+                // a burst costs messages, not a reconnect. Later frames can be
+                // queued behind the report, so poll again: `noEvent` would make
+                // the caller wait although a frame is there.
+                notePollOutcome(.queueFull)
+                polled = session.poll(from: handle, into: &frames)
+            }
+            switch polled {
             case .frame:
                 // A frame is not counted as received here: it is counted when
                 // it is actually copied out into caller storage, because a
@@ -635,9 +647,13 @@ struct ZenohCarrier: ~Copyable {
                     // does the same for an oversized message.
                     continue
                 case .queueFull:
-                    // The backend dropped the newest frames while the queue was
-                    // full, and reports that once. Counted above. The session is
-                    // sound, so a burst costs messages, not a reconnect.
+                    // A second gap opened between the two polls. The next call
+                    // serves the frames behind it.
+                    continue
+                case .damagedFrame:
+                    // The backend dropped one frame whose checksum did not
+                    // match. The next frame is checked on its own, so damage
+                    // costs a message, not the session.
                     continue
                 case .unsupportedEncoding:
                     // The frame was delivered. Its label says nothing about the

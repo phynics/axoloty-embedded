@@ -20,7 +20,7 @@ re-scoped for the repository split by
 | `zenoh-pico` backend of the facade | here | Landed here (`#814`), compiles and links, not qualified |
 | ESP-IDF component wiring for pinned `zenoh-pico` | here | Pin and wrapper landed; the wrapper publishes its platform profile |
 | Embedded route/subscription wiring | here | Application installs the two host-equivalent profile-interest key expressions |
-| Device/resource qualification | here | Not landed; needs a board (proposed) |
+| Device/resource qualification | here | Per profile, using checks declared in the profile manifest |
 
 The C seam this repository compiles is Axoloty's: the header Core names in the
 preparation report as `zenohCore.facadeHeader`, reached through
@@ -42,15 +42,13 @@ instead, which is why the two are alternatives rather than stages.
 | Field | Value |
 |---|---|
 | Component | `eclipse-zenoh/zenoh-pico` |
-| Version | `1.10.0` |
-| Revision | `96006957fddef401c20c8c2d813c2a630b666974` |
+| Version | `1.10.2` |
+| Revision | `6a881c21dad1f778d0529eb9f297bea339016526` |
 | License | `Apache-2.0 OR EPL-2.0` |
 
-The version and revision come from `phynics/axoloty` issue `#797` and its
-`docs/dependencies/zenoh.md` (fetched branch `exploration/zenoh`). This
-repository did not choose them and cannot verify them here. `#797` records the
-`1.10.0` tag as an annotated tag object and gives the commit it points at; the
-revision above is that commit. All three Zenoh components (`zenoh`, `zenoh-c`,
+The version and revision come from `docs/dependencies/zenoh.md` of `phynics/axoloty`
+at 5af91d0b. This repository does not choose them. The `1.10.2` tag is an annotated tag
+object; the revision above is the commit it points at. All three Zenoh components (`zenoh`, `zenoh-c`,
 `zenoh-pico`) ship as one release train and must move together, so this pin
 must move whenever the host `zenoh-c` pin in Axoloty moves.
 
@@ -62,9 +60,8 @@ environment, and the wrapper fails closed without it.
 
 ## The Core contract dependency
 
-The facade header is Core-owned, and the lock is now at or above it.
-`axoloty-core.lock.json` pins `68e46c76` (Core version `0.8.2`), which carries
-both the header from `#956` and the `zenohCore` report entry from `#974`.
+The facade header is Core-owned. The Core that `axoloty-core.lock.json` pins
+carries the header from `#956` and the `zenohCore` report entry from `#974`.
 
 The preparation report is the supported channel, and for the Zenoh consumer
 artifacts it is now the *only* channel. `zenohCore` carries `module`,
@@ -175,6 +172,29 @@ and returns. A full queue drops the newest frame, an oversized frame is dropped
 rather than truncated, and both counters are cumulative per subscription. The
 carrier counts each of these reports and keeps polling, so neither one ends the
 session. `framesDropped` counts reports, and one report can cover several frames.
+The queue-full report comes at the place of the gap: after every frame queued
+before the first drop, and before any later frame. One report covers the drops
+at one place until it is polled. The other reports come when no frame is queued.
+A dropped frame found the queue full when the callback looked; the consumer may
+have made room before the drop was complete.
+
+The queue accepts several producers, although it has only one today. zenoh-pico
+1.10.2 runs the read, lease, keep-alive and reconnect jobs of a session on one
+thread, its background executor, and calls a subscriber only from the read job.
+The other ways to a callback are not used here: delivery of a session's own
+publications (`Z_FEATURE_LOCAL_SUBSCRIBER`) and liveliness are compiled out, and
+the backend never calls `zp_read`. The queue does not depend on this. A producer
+that finds the queue full marks the gap in the same atomic word as the write
+position, so the mark cannot land at a position that another producer has claimed.
+`Tests/embedded/zenoh-queue-interleaving-test.c` forces those interleavings.
+
+Every publication carries a checksum of its key and payload as its Zenoh
+attachment, and the backend checks it before a frame reaches the queue. Core's
+`docs/protocol/axoloty-1.md` owns the format and the rules. A frame that fails
+the check is dropped and reported as `AXOLOTY_ZENOH_DAMAGED_FRAME`. The carrier
+counts it as `framesDamaged` and keeps polling. `zenoh_checksum.c` reads the
+attachment in place and needs no buffer beyond 16 bytes of stack; its table takes
+64 bytes of flash.
 
 The queue length is firmware's own. `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY` in
 Core's facade header is the length for hosts, which is 1,024 frames since Core
@@ -197,8 +217,15 @@ CI. It is not a device result.
 - The test publisher uses the pinned zenoh-c, as hosts do. zenoh-c and zenoh-pico
   define the same names, so the backend is a shared library that exports the
   facade only.
-- The harness sets the receive queue length that the suite reads to the
-  firmware's four frames.
+- The runner sets the receive queue length in the staged header, which the suite
+  reads, to the firmware's four frames.
+- The backend leaves out `axoloty_zenoh_link_status()`,
+  `axoloty_zenoh_declare_liveliness()`, `axoloty_zenoh_watch_liveliness()` and
+  `axoloty_zenoh_poll_liveliness()`. The facade contract marks them as host only and
+  lets firmware leave them out; hosts then use the presence lease of the device.
+  The shared suite does not call them, so they need no entry in
+  `known-failures.json`. They are a decision, not a gap
+  ([#160](https://github.com/phynics/axoloty-embedded/issues/160)).
 
 **The suite runs through a router.** It opens peer sessions without an endpoint.
 zenoh-pico cannot do that (see [below](#why-peer-mode-and-scouting-are-off)), and
@@ -210,6 +237,8 @@ The runner also checks one case that the suite reaches only by chance: a frame
 that the router sends while an unsubscribe is on its way.
 `Tests/zenoh-contract/unsubscribe-in-flight.py` delays the backend's messages to
 the router, so the case occurs every time.
+`Tests/zenoh-contract/refused-configurations.c` checks the configurations that the
+backend must refuse.
 
 `Tests/zenoh-contract/known-failures.json` lists the tests that fail, each with a
 reason. A `divergence` is a consequence of the router and stays. A `gap` is a
@@ -249,7 +278,7 @@ that the system chooses. Boards without a router therefore need given addresses.
 ## zenoh-pico incompatibilities
 
 These are real differences between the facade contract and what pinned
-`zenoh-pico 1.10.0` can do. None of them is hidden behind a special case in the
+`zenoh-pico 1.10.2` can do. None of them is hidden behind a special case in the
 backend; each is visible in the code or in a returned result code.
 
 - **The fixed five-second unicast open is an acceptance check, not a
@@ -287,7 +316,13 @@ backend; each is visible in the code or in a returned result code.
 - **Multicast scouting is a no-op in this profile.** The contract carries the
   flag. The backend inserts it into the Zenoh configuration, and
   `Z_FEATURE_SCOUTING` and `Z_FEATURE_LINK_UDP_MULTICAST` are 0 in the pinned
-  profile, so Zenoh ignores it. The backend does not pretend otherwise.
+  profile, so Zenoh ignores it. The backend does not pretend otherwise. Gossip
+  scouting is a no-op too: zenoh-pico has no such option.
+- **One endpoint, no listener, no router.** zenoh-pico reads one locator for each
+  mode: a client connects to it and a peer listens on it. The backend returns
+  `AXOLOTY_ZENOH_INVALID_ARGUMENT` for further connect endpoints, for listen
+  endpoints and for router mode, as the contract requires. Clear the
+  configuration structure before use: a field that is not zero asks for more.
 - **A publication must ask zenoh-pico to wait for the send lock.** By default
   `z_put` fails at once when another task holds the lock, for example while it
   sends a keep-alive. `sensor-node` ends its session after a failed publication.
@@ -301,8 +336,11 @@ backend; each is visible in the code or in a returned result code.
   With 50 ms between the backend and the router, every unsubscribe under traffic
   did this. The backend holds the prefix declared instead, for up to 16 prefixes
   per session, including those of live subscriptions. A session that uses more
-  undeclares the one that is idle for longest, and only a frame for that prefix
-  in that moment can still hit the fault.
+  undeclares the one that is idle for longest, and can then hit the fault. With
+  the connection up, that costs the frames for that prefix that are on their way.
+  If the connection is down when the prefix is undeclared, the loss can continue
+  after the reconnect
+  ([#175](https://github.com/phynics/axoloty-embedded/issues/175)).
 - **A late callback is rejected by generation, not by Zenoh.** zenoh-pico
   exposes no "wait for callbacks" primitive. The backend deactivates the
   subscriber, undeclares it, and then waits with a bounded spin for the
@@ -314,7 +352,7 @@ backend; each is visible in the code or in a returned result code.
 
 The carrier sends its own keep-alive from the polling thread every 3 s
 (`keepAliveIntervalMS` in `Transports/zenoh-pico/main/ZenohCarrier.swift`). It
-works around pinned `zenoh-pico 1.10.0` on ESP-IDF
+works around an issue present in `zenoh-pico 1.10.0` and `1.10.2` on ESP-IDF
 ([#112](https://github.com/phynics/axoloty-embedded/issues/112)):
 
 - `_z_tcp_esp32_open` ignores its `tout` argument, so `recv()` has no receive
@@ -328,7 +366,8 @@ works around pinned `zenoh-pico 1.10.0` on ESP-IDF
 A scratch copy of zenoh-pico that set `SO_RCVTIMEO` from `tout`, also with the
 workaround disabled, gave a keep-alive cadence of about 3.4 s and no lease expiry.
 That was an experiment only: this repository has no patch mechanism for pinned
-source. Remove the workaround when the pinned zenoh-pico sets a receive timeout on
+source. zenoh-pico 1.10.2 has the same socket and executor code, so the workaround
+stays. Remove it when the pinned zenoh-pico sets a receive timeout on
 that socket, and rerun `router-restart` and `wifi-recovery` when you do.
 
 `router_absent_then_present` is unavailable by design in the device carrier
@@ -356,37 +395,13 @@ goes away and returns ([#114](https://github.com/phynics/axoloty-embedded/issues
   still passes, so a seam that rejected everything would not pass this check
   either. A malformed report is a **failure**, not a skip: the locked Core
   publishes the contract, so a report without it is not a missing capability.
-- The `esp32c6-zenoh` C backend compiles for `esp32c6` against pinned
-  `zenoh-pico 1.10.0` with no warnings, and a relocatable link of the backend
-  objects against `libzenoh_pico.a` leaves no undefined Zenoh symbol. It
-  defines all eleven `axoloty_zenoh_*` entry points.
-- **Both images build.** The main application seam receives the selected
-  transport's carrier probe as an injected operation, so application source
-  names neither a transport probe nor its carrier-specific adapters. Both
-  profiles build from isolated workspaces and use the production
-  `AxolotyProtocol` path. The Zenoh probe reports unsupported will and
-  self-loopback capabilities explicitly, and reconnect observation polls the
-  real router count without closing or reopening the session. ESP32-C6 image
-  builds produced by the local `axoloty-embedded-dev` container: MQTT
-  `660736` bytes and Zenoh `837152` bytes. The images' build outputs were
-  confirmed before the profile release-manifest check.
-- **Profile build isolation is verified.** Each profile builds in its own proof workspace
-  Each profile builds in its own proof workspace
-  (`<scratch>/firmware-<profile>`), the platform verifies the selection
-  against the profile before configuring, and a build directory whose cached
-  selection names another profile is cleared before reuse. The earlier
-  second-profile failure on `mqtt_carrier_espidf.c` from the shared build
-  directory no longer occurs. Reproducible-build and Swift-linker checks pass
-  for both profiles; the observed MQTT reproducible hash was
-  `123cf479116c4169512c544602d8ccb67d68b1bedafe567309517e15acdf1e2f`.
-- **The C-only carrier scenario passes on a device.** `Profiles/esp32c6-zenoh/qualify-carrier-scenario.sh`
-  ran 12 of 13 steps `passed`, `0` `failed`, with `router_absent_then_present`
-  `unavailable` because a bare device cannot drop and restore the router. The
-  record is `docs/evidence/esp32c6-zenoh-c-only-carrier-scenario.json`; it names
-  the unit, the firmware SHA-256, and the locked Core revision. The run reports
-  `resources` `unexecuted` because the device hook cannot read the worker-stack
-  high-water mark or the steady-state allocation count, and it invents neither.
-  No resource threshold is set yet.
+- Both Zenoh profiles use the same pinned backend. Each builds in a separate
+  proof workspace. The build verifies the profile selection before configuring
+  and clears a build directory whose cached selection names another profile.
+- The host contract suite exercises the firmware backend through a router.
+  Five runs at Core `d00fc272` each passed 22 of 23 tests. The one expected
+  difference was `connectedRouterCount()`. A router client sees one router,
+  while the suite expects a peer session with none.
 
 The release manifest now knows this backend. `write-release-manifest.mjs` reads
 the `eclipse-zenoh/zenoh-pico` identity, version, and revision from
@@ -398,14 +413,19 @@ against the source the manifest cites, so a Zenoh certificate cannot carry the
 SDK version. This correction changes no device result and claims no Zenoh
 release.
 
-## Ambiguities and honest gaps
+## Device qualification
 
-- **A profile claims its Core revision only with device evidence.** The lock is
-  now above the facade, so both profiles declare `68e46c76` and no longer need
-  `AXOLOTY_PREVIEW_CORE_REVISION`. The C-only carrier scenario has now run on a
-  board at that revision (see above), but that is transport-level evidence, not
-  a protocol qualification: the Swift-protocol device checks (the serial smoke, the two-board agent
-  exchange, and board-to-host interop) were blocked on the CBOR wire profile and are tracked in
-  [#51](https://github.com/phynics/axoloty-embedded/issues/51) and
-  [#56](https://github.com/phynics/axoloty-embedded/issues/56). The profile holds
-  no release certificate.
+The [Core lock](../axoloty-core.lock.json) selects the 1.8.0 release. The
+[older Zenoh certificate](../releases/revocations/esp32c6-zenoh) covered 1.0.1.
+A certificate needs a published Core tag and passing records for every check
+in the corresponding profile.
+
+- [Smoke and interoperability](../Profiles/esp32c6-zenoh/profile.json) covers
+  serial smoke, networking, two-device exchange, the C carrier, host interop
+  and recovery from both router and Wi-Fi loss.
+- [Sensor node](../Profiles/esp32c6-sensor-node-zenoh/profile.json) requires
+  normal operation, repeated recovery and largest-frame handling on the same
+  firmware image. Write the [network settings](network-settings.md) separately.
+
+See [release validation](releases.md) for the artifact and source revision
+requirements and [resource budgets](resource-budgets.md) for the measurements.

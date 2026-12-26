@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "status": "revoked",
+  "manifestPath": "releases/esp32c6-mqtt/1.0.1-embedded.1.json",
+  "reason": "Superseded, not found invalid. It certified Core v1.0.1 (78f485fcfdc0) and the lock moved to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1) under issue #178, so its certified Core revision no longer matches the lock and its evidence records were reset. A replacement certificate needs the profile requalified at the new lock."
+}

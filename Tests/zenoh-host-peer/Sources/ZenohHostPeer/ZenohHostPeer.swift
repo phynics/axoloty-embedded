@@ -237,7 +237,7 @@ struct ZenohHostPeer {
             for selector in selectors {
                 streams.append(try builder.events(matching: selector, buffering: .failAfterDrop(capacity: 8)))
             }
-            let binding = ZenohBinding(configuration: try ZenohBindingConfiguration(connectEndpoint: endpoint))
+            let binding = ZenohBinding(configuration: try ZenohBindingConfiguration(connectEndpoints: [endpoint]))
             return (AxolotyRuntime(definition: try builder.finish(), transport: binding), streams)
         } catch {
             throw PeerFailure(detail: "runtime composition failed: \(error)")

@@ -60,10 +60,18 @@ A numerical threshold does not transfer to another platform, Core revision, or
 toolchain. Relocking Core or changing the SDK means measuring again and
 resetting the budgets with new evidence.
 
+**Core v1.0.1 remains the budget baseline.** The 1.8.0 upgrade keeps those
+limits. The [normal sensor runs](https://github.com/phynics/axoloty-embedded/issues/178#issuecomment-8096632781)
+at Core `d00fc272` met the 6,144 B remaining stack floor. The least stack
+remaining was 19,448 B on Zenoh and 19,392 B on MQTT. Minimum free heap
+was 274,956 B and 279,024 B respectively. Both 120-second runs used a
+36,864 B stack. See [sizes after Core v1.0.1](#sizes-after-core-v101).
+
 ## Application state limit
 
 `capacities.applicationStateBytes` in `app.json` limits the stride of the
-application's `State`. The build fails when the state is over the limit:
+application's `State`. The build fails when the state is over the limit. This
+example is from before the limit of `sensor-node` was raised to 8,192 B:
 
 ```text
 error: application state limit: the State of application 'sensor-node' is 8032 B (stride), 864 B over its applicationStateBytes limit of 7168 B in app.json. [...]
@@ -223,7 +231,9 @@ measurements of the production application. The sensor-node columns repeat the
 `profile.json` budgets next to the measurement they came from.
 
 Application state: the `State` of the application is 6,661 B (from `nm` on the
-ELF, both profiles) with a stride of 6,664 B, so `applicationStateBytes` is 7,168 (7 KiB).
+ELF, both profiles) with a stride of 6,664 B at Core v1.0.1. At Core v1.6.1 the
+stride is 8,032 B. The entry and the build check compare the stride, so
+`applicationStateBytes` is 8,192 (8 KiB).
 
 ### Stack: the 16 KB target was evaluated and is not met
 
@@ -263,11 +273,13 @@ boot works. The evidence is in `docs/evidence/<profile>-sensor-node-recovery.jso
 (`SENSOR_OUTAGE_CYCLES=6`, 20 s each), past the old subscription capacity of 4 in
 the MQTT carrier. The node ended its session, advertised again after every
 outage with no device restart, and a second host observer completed a Discover
-and read three readings after each return. Free heap after each cycle stayed flat
-(MQTT 283,244 to 283,204 B; Zenoh 280,652 to 280,052 B), so no leak shows, and the
-minimum free heap (277,940 and 272,736 B) and stack remaining (7,292 and
-7,684 B) stayed above the floors. The evidence is in
-`docs/evidence/<profile>-sensor-node-recovery-cycles.json`. The MQTT carrier now
+and read three readings after each return. In the Core 1.0.1 records at
+firmware repository commit `4b867ba`, free heap after recovery fell from
+280,516 to 279,868 B on Zenoh and from 283,260 to 283,168 B on MQTT. Six
+cycles cannot tell us whether this decline continues. Minimum free heap was
+270,100 B on Zenoh and 278,288 B on MQTT. The least remaining stack was
+7,128 B and 7,292 B respectively. See [#168](https://github.com/phynics/axoloty-embedded/issues/168).
+The MQTT carrier now
 also resets its will, subscriptions and reconnect baseline on disconnect.
 The run script refuses an image that does not read its settings from flash.
 
@@ -501,3 +513,33 @@ run's scratch directory, not tracked). The record, verbatim:
 The smoke application runs with the 128 KiB main stack of `sdkconfig.defaults`; the
 production configuration uses 36 KiB. The parse timings are in
 [esp32c6-wire-parse-time.md](evidence/esp32c6-wire-parse-time.md).
+
+## Sizes after Core v1.0.1
+
+[The Core upgrade](https://github.com/phynics/axoloty-embedded/issues/178)
+moves firmware from 1.0.1 to the 1.8.0 commit. The smoke profiles now use
+ESP-IDF's size optimization (`-Os`) for C, as the production profiles already
+did. Smoke logging, assertions and heap tracing remain enabled.
+
+The table is an intermediate measurement at Core v1.6.1
+(`26f1b920a56cab5d8a6265bbe08b55fd4113e765`) with zenoh-pico 1.10.0. These are local
+builds in the development container, not release artifacts: the smoke images at
+firmware revision `47e1dee`, the sensor-node images (placeholder network header) at
+`f4dfe5b`. The Core v1.0.1 figure is in parentheses. Sizes in bytes.
+
+| | Smoke MQTT | Smoke Zenoh | Sensor node MQTT | Sensor node Zenoh |
+|---|---|---|---|---|
+| Image | 721,904 (673,296) | 722,112 (674,704) | 865,776 (840,624) | 769,792 (739,568) |
+| Flash text | 553,138 (504,510) | 546,120 (498,932) | 676,734 (651,368) | 612,712 (582,792) |
+| Static RAM | 164,716 (163,756) | 158,604 (157,628) | 142,312 (141,120) | 140,664 (139,272) |
+| `.bss` | 75,763 (74,803) | 70,299 (69,323) | 37,379 (36,011) | 36,051 (34,659) |
+| Flash text left in the budget | 1,870 | 2,744 | 40,066 | 29,336 |
+
+All four pass their budgets, and no budget changed. The smoke images have almost no
+flash text left: the next change can exceed the limit.
+
+**Not measured after Core v1.0.1:** the minimum free heap, the main stack remaining and
+every timing. They need a device run. The runtime floors in `profile.json` and every
+heap, stack and timing figure in this document are from Core v1.0.1 or older. The
+`basis` strings in `profile.json` name Core v1.0.1 and stay, because the limits come
+from it.

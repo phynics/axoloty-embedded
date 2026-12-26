@@ -79,7 +79,7 @@ int host_carrier_diagnostics_tests(void) {
     size_t written = carrier_diagnostics_write_json(report, sizeof(report));
     if (!check(written > 0u && written < needed, "a zero report writes within the bound")) return 0;
     if (!check(strstr(report, "{\"publishAttempts\":0,\"publishFailures\":0,\"framesReceived\":0,"
-                              "\"framesDropped\":0,\"framesOversized\":0,\"pollErrors\":0,"
+                              "\"framesDropped\":0,\"framesOversized\":0,\"framesDamaged\":0,\"pollErrors\":0,"
                               "\"sessionOpens\":0,\"sessionCloses\":0,\"sessionFailures\":0,"
                               "\"reconnectsObserved\":0,\"activeSubscriptions\":0,"
                               "\"activeSubscriptionsPeak\":0}") == report,
@@ -101,7 +101,8 @@ int host_carrier_diagnostics_tests(void) {
     static const CarrierMetric metrics[CARRIER_METRIC_COUNT] = {
         CARRIER_METRIC_PUBLISH_ATTEMPTS,     CARRIER_METRIC_PUBLISH_FAILURES,
         CARRIER_METRIC_FRAMES_RECEIVED,      CARRIER_METRIC_FRAMES_DROPPED,
-        CARRIER_METRIC_FRAMES_OVERSIZED,     CARRIER_METRIC_POLL_ERRORS,
+        CARRIER_METRIC_FRAMES_OVERSIZED,     CARRIER_METRIC_FRAMES_DAMAGED,
+        CARRIER_METRIC_POLL_ERRORS,
         CARRIER_METRIC_SESSION_OPENS,        CARRIER_METRIC_SESSION_CLOSES,
         CARRIER_METRIC_SESSION_FAILURES,     CARRIER_METRIC_RECONNECTS_OBSERVED,
     };
@@ -168,7 +169,7 @@ int host_carrier_diagnostics_tests(void) {
     if (!check(written > 0u, "a populated report writes")) return 0;
     static const char *const names[CARRIER_METRIC_COUNT] = {
         "publishAttempts", "publishFailures", "framesReceived", "framesDropped",
-        "framesOversized", "pollErrors", "sessionOpens", "sessionCloses",
+        "framesOversized", "framesDamaged", "pollErrors", "sessionOpens", "sessionCloses",
         "sessionFailures", "reconnectsObserved",
     };
     for (int index = 0; index < CARRIER_METRIC_COUNT; ++index) {

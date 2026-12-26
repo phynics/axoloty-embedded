@@ -2,8 +2,7 @@
 # that selects "configuration": "production". The smoke profiles do not select
 # it: their budgets describe the harness configuration.
 
-# Size over speed, silent assertions, and warnings only at run time.
-CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Keep the shared size optimization and use silent assertions and warnings only.
 CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 

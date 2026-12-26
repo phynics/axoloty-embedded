@@ -14,8 +14,8 @@
 #include "axoloty_zenoh.h"
 #include "zenoh_carrier_bounds.h"
 
-_Static_assert(ZENOH_PICO_QUEUE_CAPACITY == 4,
-               "update AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY in Tests/zenoh-contract");
+_Static_assert(ZENOH_PICO_QUEUE_CAPACITY == AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY,
+               "the runner did not give the suite the firmware's receive queue length");
 
 // The runner compiles the backend's axoloty_zenoh_open under this name.
 axoloty_zenoh_result_t axoloty_zenoh_backend_open(const axoloty_zenoh_config_t *config,

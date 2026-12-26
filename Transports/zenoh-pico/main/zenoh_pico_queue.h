@@ -35,9 +35,10 @@
 ///
 /// A frame beyond them is dropped and counted as oversized, never truncated.
 ///
-/// `published` is the per-slot publication flag. A producer claims a write
+/// `published` is the per-slot publication state: 0 for a slot that is free or
+/// is being filled, else one of the two values below. A producer claims a write
 /// position, fills the slot, and then publishes it; the consumer reads only
-/// published slots and clears the flag as it releases them. No lock is
+/// published slots and clears the state as it releases them. No lock is
 /// involved, and two producers never share a slot because a position is
 /// claimed with one compare-and-swap.
 typedef struct {
@@ -48,19 +49,37 @@ typedef struct {
     uint8_t payload[AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES];
 } ZenohPicoFrame;
 
+/// A published frame.
+#define ZENOH_PICO_FRAME_READY 1u
+/// A published frame with a gap before it whose report was not polled yet.
+#define ZENOH_PICO_FRAME_READY_AFTER_GAP 2u
+
 /// One subscription's bounded receive queue and its cumulative counters.
 ///
 /// The counters are cumulative for the lifetime of the queue. The report fields
-/// carry the pending poll notifications: one for all frames that a full queue
-/// dropped, and one for each oversized frame and each foreign encoding.
+/// carry the pending poll notifications: one for each oversized frame, each
+/// damaged frame and each foreign encoding.
+///
+/// `write_state` holds the next write position in its upper 31 bits. Its lowest
+/// bit is set while a full queue has dropped frames since the frame before that
+/// position. The bit and the position are one word on purpose: a producer can
+/// set the bit only at the position for which it found the queue full, and the
+/// producer that claims the position takes the bit into its frame. So a gap is
+/// always reported at its place, however many producers there are and wherever
+/// they are preempted. `read_index` is a 31-bit position too.
+///
+/// One report covers the drops at one place until it is taken. A drop that marks
+/// its gap after that has its own report, although it is at the same place. While the
+/// queue stays full, the consumer gets at least one frame between two reports, so
+/// a flood cannot keep it busy with reports alone.
 typedef struct {
     uint32_t read_index;
-    uint32_t write_index;
+    uint32_t write_state;
     uint32_t dropped;
     uint32_t oversized;
     uint32_t unsupported_encodings;
-    uint32_t report_full;
     uint32_t report_oversized;
+    uint32_t report_damaged;
     uint32_t report_unsupported_encodings;
     uint32_t session_index;
     uint32_t subscriber_index;
@@ -167,11 +186,20 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
 /// oversized-frame notification.
 void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue);
 
+/// Queues the notification for one frame that was dropped because its checksum
+/// did not match.
+void zenoh_pico_queue_note_damaged(ZenohPicoQueue *queue);
+
 /// Counts one frame whose advisory encoding is not `application/cbor` and
 /// queues its notification. The frame itself is admitted like any other.
 void zenoh_pico_queue_note_unsupported_encoding(ZenohPicoQueue *queue);
 
-/// Copies the oldest complete frame into caller storage.
+/// Copies the oldest complete frame into caller storage, or returns the next
+/// notification.
+///
+/// `AXOLOTY_ZENOH_QUEUE_FULL` comes at the place of the gap: after every frame
+/// queued before the first drop, and before any later one. The others come when
+/// no frame is queued.
 axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
                                              uint8_t *key, uint32_t key_capacity, uint32_t *out_key_length,
                                              uint8_t *payload, uint32_t payload_capacity,

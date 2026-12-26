@@ -5,7 +5,7 @@
   "transport": "mqtt-espidf",
   "board": "ESP32-C6-DevKitC-1",
   "core": {
-    "revision": "78f485fcfdc0c8490c75066725bcd27100262128"
+    "revision": "5af91d0b15d71423c8db63ef00768813216399e1"
   },
   "budgets": {
     "basis": "Smoke harness image, not the production application. Measured at firmware revision 71cd8fb (Core v1.0.1, 2026-11-02) plus 10 percent, rounded up to the next KiB. See docs/resource-budgets.md.",

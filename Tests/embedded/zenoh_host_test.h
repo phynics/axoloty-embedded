@@ -35,6 +35,7 @@ enum {
     HOST_ZENOH_REPORT_QUEUE_FULL = 1 << 12,
     HOST_ZENOH_REPORT_FRAME_TOO_LARGE = 1 << 13,
     HOST_ZENOH_REPORT_UNSUPPORTED_ENCODING = 1 << 14,
+    HOST_ZENOH_REPORT_DAMAGED_FRAME = 1 << 15,
 };
 
 /// Frames one subscription of the fake holds before it drops the newest.
@@ -67,6 +68,9 @@ void host_zenoh_set_scheduler_hz(uint32_t hz);
 
 /// The bounded-sample guard vectors.
 int host_zenoh_sample_validation_tests(void);
+
+/// The checksum vectors, against the production source.
+int host_zenoh_checksum_tests(void);
 
 /// The bounded receive queue, its drop counters, and the handle generations,
 /// checked against the real `zenoh_pico_queue` the device links.
