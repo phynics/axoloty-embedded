@@ -20,7 +20,7 @@ re-scoped for the repository split by
 | `zenoh-pico` backend of the facade | here | Landed here (`#814`), compiles and links, not qualified |
 | ESP-IDF component wiring for pinned `zenoh-pico` | here | Pin and wrapper landed; the wrapper publishes its platform profile |
 | Embedded route/subscription wiring | here | Application installs the two host-equivalent profile-interest key expressions |
-| Device/resource qualification | here | Not landed; needs a board (proposed) |
+| Device/resource qualification | here | Per profile, using checks declared in the profile manifest |
 
 The C seam this repository compiles is Axoloty's: the header Core names in the
 preparation report as `zenohCore.facadeHeader`, reached through
@@ -47,7 +47,7 @@ instead, which is why the two are alternatives rather than stages.
 | License | `Apache-2.0 OR EPL-2.0` |
 
 The version and revision come from `docs/dependencies/zenoh.md` of `phynics/axoloty`
-at v1.8.0. This repository does not choose them. The `1.10.2` tag is an annotated tag
+at d00fc272. This repository does not choose them. The `1.10.2` tag is an annotated tag
 object; the revision above is the commit it points at. All three Zenoh components (`zenoh`, `zenoh-c`,
 `zenoh-pico`) ship as one release train and must move together, so this pin
 must move whenever the host `zenoh-c` pin in Axoloty moves.
@@ -352,7 +352,7 @@ backend; each is visible in the code or in a returned result code.
 
 The carrier sends its own keep-alive from the polling thread every 3 s
 (`keepAliveIntervalMS` in `Transports/zenoh-pico/main/ZenohCarrier.swift`). It
-works around pinned `zenoh-pico 1.10.0` on ESP-IDF
+works around an issue present in `zenoh-pico 1.10.0` and `1.10.2` on ESP-IDF
 ([#112](https://github.com/phynics/axoloty-embedded/issues/112)):
 
 - `_z_tcp_esp32_open` ignores its `tout` argument, so `recv()` has no receive
@@ -395,37 +395,13 @@ goes away and returns ([#114](https://github.com/phynics/axoloty-embedded/issues
   still passes, so a seam that rejected everything would not pass this check
   either. A malformed report is a **failure**, not a skip: the locked Core
   publishes the contract, so a report without it is not a missing capability.
-- The `esp32c6-zenoh` C backend compiles for `esp32c6` against pinned
-  `zenoh-pico 1.10.0` with no warnings, and a relocatable link of the backend
-  objects against `libzenoh_pico.a` leaves no undefined Zenoh symbol. It
-  defines all eleven `axoloty_zenoh_*` entry points.
-- **Both images build.** The main application seam receives the selected
-  transport's carrier probe as an injected operation, so application source
-  names neither a transport probe nor its carrier-specific adapters. Both
-  profiles build from isolated workspaces and use the production
-  `AxolotyProtocol` path. The Zenoh probe reports unsupported will and
-  self-loopback capabilities explicitly, and reconnect observation polls the
-  real router count without closing or reopening the session. ESP32-C6 image
-  builds produced by the local `axoloty-embedded-dev` container: MQTT
-  `660736` bytes and Zenoh `837152` bytes. The images' build outputs were
-  confirmed before the profile release-manifest check.
-- **Profile build isolation is verified.** Each profile builds in its own proof workspace
-  Each profile builds in its own proof workspace
-  (`<scratch>/firmware-<profile>`), the platform verifies the selection
-  against the profile before configuring, and a build directory whose cached
-  selection names another profile is cleared before reuse. The earlier
-  second-profile failure on `mqtt_carrier_espidf.c` from the shared build
-  directory no longer occurs. Reproducible-build and Swift-linker checks pass
-  for both profiles; the observed MQTT reproducible hash was
-  `123cf479116c4169512c544602d8ccb67d68b1bedafe567309517e15acdf1e2f`.
-- **The C-only carrier scenario passes on a device.** `Profiles/esp32c6-zenoh/qualify-carrier-scenario.sh`
-  ran 12 of 13 steps `passed`, `0` `failed`, with `router_absent_then_present`
-  `unavailable` because a bare device cannot drop and restore the router. The
-  record is `docs/evidence/esp32c6-zenoh-c-only-carrier-scenario.json`; it names
-  the unit, the firmware SHA-256, and the locked Core revision. The run reports
-  `resources` `unexecuted` because the device hook cannot read the worker-stack
-  high-water mark or the steady-state allocation count, and it invents neither.
-  No resource threshold is set yet.
+- Both Zenoh profiles use the same pinned backend. Each builds in a separate
+  proof workspace. The build verifies the profile selection before configuring
+  and clears a build directory whose cached selection names another profile.
+- The host contract suite exercises the firmware backend through a router.
+  Five runs at Core `d00fc272` each passed 22 of 23 tests. The one expected
+  difference was `connectedRouterCount()`. A router client sees one router,
+  while the suite expects a peer session with none.
 
 The release manifest now knows this backend. `write-release-manifest.mjs` reads
 the `eclipse-zenoh/zenoh-pico` identity, version, and revision from
@@ -437,14 +413,19 @@ against the source the manifest cites, so a Zenoh certificate cannot carry the
 SDK version. This correction changes no device result and claims no Zenoh
 release.
 
-## Ambiguities and honest gaps
+## Device qualification
 
-- **A profile claims its Core revision only with device evidence.** The lock is
-  now above the facade, so both profiles declare `68e46c76` and no longer need
-  `AXOLOTY_PREVIEW_CORE_REVISION`. The C-only carrier scenario has now run on a
-  board at that revision (see above), but that is transport-level evidence, not
-  a protocol qualification: the Swift-protocol device checks (the serial smoke, the two-board agent
-  exchange, and board-to-host interop) were blocked on the CBOR wire profile and are tracked in
-  [#51](https://github.com/phynics/axoloty-embedded/issues/51) and
-  [#56](https://github.com/phynics/axoloty-embedded/issues/56). The profile holds
-  no release certificate.
+The [Core lock](../axoloty-core.lock.json) selects the 1.8.0 merge. The
+[older Zenoh certificate](../releases/revocations/esp32c6-zenoh) covered 1.0.1.
+A certificate needs a published Core tag and passing records for every check
+in the corresponding profile.
+
+- [Smoke and interoperability](../Profiles/esp32c6-zenoh/profile.json) covers
+  serial smoke, networking, two-device exchange, the C carrier, host interop
+  and recovery from both router and Wi-Fi loss.
+- [Sensor node](../Profiles/esp32c6-sensor-node-zenoh/profile.json) requires
+  normal operation, repeated recovery and largest-frame handling on the same
+  firmware image. Write the [network settings](network-settings.md) separately.
+
+See [release validation](releases.md) for the artifact and source revision
+requirements and [resource budgets](resource-budgets.md) for the measurements.

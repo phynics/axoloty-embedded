@@ -60,10 +60,12 @@ A numerical threshold does not transfer to another platform, Core revision, or
 toolchain. Relocking Core or changing the SDK means measuring again and
 resetting the budgets with new evidence.
 
-**The budgets still have Core v1.0.1 as their basis.** The Core lock is at
-v1.7.0, and no limit was changed for it. No device ran an image after v1.0.1, so the
-heap and stack floors have no measurement at the lock. The sizes are in
-[Sizes after Core v1.0.1](#sizes-after-core-v101).
+**Core v1.0.1 remains the budget baseline.** The 1.8.0 upgrade keeps those
+limits. The [normal sensor runs](https://github.com/phynics/axoloty-embedded/issues/178#issuecomment-8096632781)
+at Core `d00fc272` met the 6,144 B remaining stack floor. The least stack
+remaining was 19,448 B on Zenoh and 19,392 B on MQTT. Minimum free heap
+was 274,956 B and 279,024 B respectively. Both 120-second runs used a
+36,864 B stack. See [sizes after Core v1.0.1](#sizes-after-core-v101).
 
 ## Application state limit
 
@@ -271,11 +273,13 @@ boot works. The evidence is in `docs/evidence/<profile>-sensor-node-recovery.jso
 (`SENSOR_OUTAGE_CYCLES=6`, 20 s each), past the old subscription capacity of 4 in
 the MQTT carrier. The node ended its session, advertised again after every
 outage with no device restart, and a second host observer completed a Discover
-and read three readings after each return. Free heap after each cycle stayed flat
-(MQTT 283,244 to 283,204 B; Zenoh 280,652 to 280,052 B), so no leak shows, and the
-minimum free heap (277,940 and 272,736 B) and stack remaining (7,292 and
-7,684 B) stayed above the floors. The evidence is in
-`docs/evidence/<profile>-sensor-node-recovery-cycles.json`. The MQTT carrier now
+and read three readings after each return. In the Core 1.0.1 records at
+firmware repository commit `4b867ba`, free heap after recovery fell from
+280,516 to 279,868 B on Zenoh and from 283,260 to 283,168 B on MQTT. Six
+cycles cannot tell us whether this decline continues. Minimum free heap was
+270,100 B on Zenoh and 278,288 B on MQTT. The least remaining stack was
+7,128 B and 7,292 B respectively. See [#168](https://github.com/phynics/axoloty-embedded/issues/168).
+The MQTT carrier now
 also resets its will, subscriptions and reconnect baseline on disconnect.
 The run script refuses an image that does not read its settings from flash.
 
@@ -512,9 +516,12 @@ production configuration uses 36 KiB. The parse timings are in
 
 ## Sizes after Core v1.0.1
 
-The lock moved from Core v1.0.1 to v1.7.0 under
-[#178](https://github.com/phynics/axoloty-embedded/issues/178). The images were not
-measured at v1.7.0 yet. The table is an intermediate measurement at Core v1.6.1
+[The Core upgrade](https://github.com/phynics/axoloty-embedded/issues/178)
+moves firmware from 1.0.1 to the 1.8.0 commit. The smoke profiles now use
+ESP-IDF's size optimization (`-Os`) for C, as the production profiles already
+did. Smoke logging, assertions and heap tracing remain enabled.
+
+The table is an intermediate measurement at Core v1.6.1
 (`26f1b920a56cab5d8a6265bbe08b55fd4113e765`) with zenoh-pico 1.10.0. These are local
 builds in the development container, not release artifacts: the smoke images at
 firmware revision `47e1dee`, the sensor-node images (placeholder network header) at

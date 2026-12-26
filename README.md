@@ -9,16 +9,22 @@ stays Embedded-Swift compatible. The split is tracked by
 
 ## Current state
 
-| Profile | Application × platform × transport | Builds | Device qualification |
-|---|---|---|---|
-| [`esp32c6-mqtt`](./Profiles/esp32c6-mqtt) | device-smoke-agent × ESP32-C6 (ESP-IDF) × ESP-IDF MQTT | yes; not checked for reproducibility at the locked Core | **none for the locked Core**: the certificates up to `1.0.1-embedded.1` are for an older Core and [revoked](./releases/revocations/esp32c6-mqtt) |
-| [`esp32c6-zenoh`](./Profiles/esp32c6-zenoh) | device-smoke-agent × ESP32-C6 (ESP-IDF) × zenoh-pico 1.10.2 | yes; not checked for reproducibility at the locked Core | **none for the locked Core**: `1.0.1-embedded.1` is for Core 1.0.1 and [superseded](./releases/revocations/esp32c6-zenoh). History: C-only carrier scenario passed on device ([#8](https://github.com/phynics/axoloty-embedded/issues/8)); open work is in the [roadmap](https://github.com/phynics/axoloty-embedded/issues/162) |
+The firmware targets the [Core 1.8.0 merge](https://github.com/phynics/axoloty/commit/d00fc2728547b57d4bf9179095213e4ccba61653).
+All four profiles run on ESP32-C6 with ESP-IDF. Zenoh uses zenoh-pico 1.10.2
+and CBOR. The existing ESP-MQTT profiles use Coaty JSON pending
+[the MQTT decision](https://github.com/phynics/axoloty-embedded/issues/163).
 
-Both profiles requalify on hardware against a tagged Core release under the
-[finalization plan](https://github.com/phynics/axoloty/issues/796#issuecomment-6047498382).
-A profile counts as qualified only through an unrevoked certificate in
-[`releases/`](./releases) backed by device-tier evidence in
-[`docs/evidence/`](./docs/evidence).
+| Application | Zenoh | MQTT |
+|---|---|---|
+| Smoke and interoperability harness | [esp32c6-zenoh](./Profiles/esp32c6-zenoh) | [esp32c6-mqtt](./Profiles/esp32c6-mqtt) |
+| Production reference sensor | [esp32c6-sensor-node-zenoh](./Profiles/esp32c6-sensor-node-zenoh) | [esp32c6-sensor-node-mqtt](./Profiles/esp32c6-sensor-node-mqtt) |
+
+The two [superseded certificates](./releases/revocations) cover Core 1.0.1.
+The [normal sensor runs](https://github.com/phynics/axoloty-embedded/issues/178#issuecomment-8096632781)
+establish a baseline for the upgrade. For qualification, check the profile's
+unrevoked certificate in [releases](./releases) and its
+[device evidence](./docs/evidence). The [roadmap](https://github.com/phynics/axoloty-embedded/issues/162)
+tracks outstanding checks.
 
 ## Ownership boundary
 
