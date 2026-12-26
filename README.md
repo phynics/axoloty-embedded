@@ -9,7 +9,7 @@ stays Embedded-Swift compatible. The split is tracked by
 
 ## Current state
 
-The firmware targets the [Core 1.8.0 merge](https://github.com/phynics/axoloty/commit/d00fc2728547b57d4bf9179095213e4ccba61653).
+The firmware targets the [Core 1.8.0 release](https://github.com/phynics/axoloty/releases/tag/v1.8.0).
 All four profiles run on ESP32-C6 with ESP-IDF. Zenoh uses zenoh-pico 1.10.2
 and CBOR. The existing ESP-MQTT profiles use Coaty JSON pending
 [the MQTT decision](https://github.com/phynics/axoloty-embedded/issues/163).

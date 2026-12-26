@@ -47,7 +47,7 @@ instead, which is why the two are alternatives rather than stages.
 | License | `Apache-2.0 OR EPL-2.0` |
 
 The version and revision come from `docs/dependencies/zenoh.md` of `phynics/axoloty`
-at d00fc272. This repository does not choose them. The `1.10.2` tag is an annotated tag
+at 5af91d0b. This repository does not choose them. The `1.10.2` tag is an annotated tag
 object; the revision above is the commit it points at. All three Zenoh components (`zenoh`, `zenoh-c`,
 `zenoh-pico`) ship as one release train and must move together, so this pin
 must move whenever the host `zenoh-c` pin in Axoloty moves.
@@ -415,7 +415,7 @@ release.
 
 ## Device qualification
 
-The [Core lock](../axoloty-core.lock.json) selects the 1.8.0 merge. The
+The [Core lock](../axoloty-core.lock.json) selects the 1.8.0 release. The
 [older Zenoh certificate](../releases/revocations/esp32c6-zenoh) covered 1.0.1.
 A certificate needs a published Core tag and passing records for every check
 in the corresponding profile.

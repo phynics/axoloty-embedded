@@ -5,5 +5,5 @@
   "tier": "build",
   "status": "unexecuted",
   "recordedAt": "2026-12-26",
-  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (d00fc2728547b57d4bf9179095213e4ccba61653); this check has not been rerun against the new lock. The previous passing record is in git history."
+  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
 }
