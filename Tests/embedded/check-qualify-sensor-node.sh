@@ -49,8 +49,10 @@ qualify() {
         "$fake/Profiles/$profile/qualify.sh" >"$work/log" 2>&1 || status=$?
 }
 expect_all_started() {
+    cycles=6
+    if [ "$profile" = esp32c6-sensor-node-zenoh ]; then cycles=100; fi
     printf '%s\n' "run-sensor-node.sh $profile mode=normal cycles=1" \
-        "run-sensor-node.sh $profile mode=recovery cycles=6" \
+        "run-sensor-node.sh $profile mode=recovery cycles=$cycles" \
         "run-largest-frame.sh $profile mode=normal cycles=1" >"$work/expected"
     cmp -s "$work/expected" "$work/started" || { cat "$work/log" "$work/started" >&2; fail "$profile did not start every required check"; }
 }

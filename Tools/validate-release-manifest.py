@@ -22,6 +22,7 @@
 import json
 import os
 import re
+import statistics
 import sys
 
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -294,6 +295,19 @@ def validate_size_report(report, manifest, profile):
         if status == "not-configured":
             check(declared_build is None, "not-configured contradicts profile budgets")
     return problems
+
+
+def recovery_heap_passes(metrics):
+    """Recompute the loss from the samples, independent of the manifest writer."""
+    if not isinstance(metrics, dict) or type(metrics.get("deviceBoots")) is not int or metrics["deviceBoots"] != 1:
+        return False
+    recovery = metrics.get("recovery")
+    if not isinstance(recovery, dict) or recovery.get("cycles") != 100:
+        return False
+    values = recovery.get("freeHeapAfterEachCycleBytes")
+    return (isinstance(values, list) and len(values) == 100
+            and all(type(value) is int and 0 <= value <= 2**53 - 1 for value in values)
+            and statistics.median(values[:10]) - statistics.median(values[-10:]) <= 1024)
 
 
 def validate_evidence(record, path):
@@ -686,6 +700,10 @@ def validate(repo_root, manifest_path, require_qualified, allow_revoked):
             problems.append("evidence path %r does not exist" % relative)
             continue
         record = load(candidate)
+        if (status == "qualified" and profile_name == "esp32c6-sensor-node-zenoh"
+                and record.get("check") == "sensor-node-recovery-cycles"
+                and not recovery_heap_passes(record.get("runtimeResourceMetrics"))):
+            problems.append("%s needs 100 recoveries in one boot with at most 1024 B of heap loss" % relative)
         for problem in validate_evidence(record, relative):
             problems.append(problem)
         # docs/evidence.md: only a device record carries the compatibility

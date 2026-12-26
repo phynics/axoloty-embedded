@@ -14,15 +14,6 @@
 # include/zenoh-pico/config.h.in and include/zenoh-pico.h.in, and the source
 # list mirrors its top-level CMakeLists.txt plus cmake/platforms/espidf.cmake.
 #
-# VERIFIED AGAINST THE REAL PINNED TREE: with the report from
-# Tools/prepare-zenoh-pico.sh, this wrapper configures and the pinned
-# zenoh-pico 1.10.0 sources compile for esp32c6 -- 132 C objects, zero
-# compiler errors. Two assumptions needed fixing to get there: the revision
-# check below used a CMake regex syntax (`{40}`) that MATCHES does not
-# support, and CONFIGURE_DEPENDS is invalid in the requirements pass (script
-# mode). The esp32c6-zenoh profile image still does not link, because the
-# application carrier seam and the platform network bootstrap are
-# MQTT-shaped; generalizing them is #816/#817 work, not a wrapper concern.
 # The assumptions that can be checked cheaply fail closed: a missing
 # template, a missing listed source, or a missing report is a configure
 # error, not a silent misbuild -- but only once this transport is selected.
@@ -249,6 +240,7 @@ list(APPEND AXOLOTY_ZENOH_PICO_SOURCES
     "${AXOLOTY_ZENOH_PICO_DIR}/src/link/transport/udp/address.c"
     "${AXOLOTY_ZENOH_PICO_DIR}/src/link/transport/upper/serial_protocol.c"
     "${AXOLOTY_ZENOH_PICO_DIR}/src/link/transport/upper/tls_stream.c"
+    "${CMAKE_CURRENT_LIST_DIR}/executor_task.c"
     # cmake/platforms/espidf.cmake
     "${AXOLOTY_ZENOH_PICO_DIR}/src/system/espidf/system.c"
     "${AXOLOTY_ZENOH_PICO_DIR}/src/system/socket/esp32.c"
@@ -294,4 +286,12 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 # initializes the variable, so this option can go in a change of its own.
 set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/executor.c"
     PROPERTIES COMPILE_OPTIONS "-Wno-error=maybe-uninitialized"
+)
+
+# Only the executor joins a copy of an inline task. Redirect its two calls
+# and their prototypes together. Other zenoh-pico task users own their
+# task differently, so the component-wide definitions must stay unchanged.
+set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/background_executor.c"
+    PROPERTIES COMPILE_DEFINITIONS
+    "_z_task_init=axoloty_executor_task_init;_z_task_join=axoloty_executor_task_join"
 )
