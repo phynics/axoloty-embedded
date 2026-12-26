@@ -326,6 +326,11 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
     -I "$out" -I "$transport_main" -I "$facade_include" \
     "$script_dir/zenoh-queue-interleaving-test.c" -o "$out/queue-interleaving-test"
 "$out/queue-interleaving-test"
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$script_dir/fixtures/executor-task" \
+    -I "$repo_root/Platforms/esp32c6-idf/components/zenoh_pico" \
+    "$script_dir/executor-task-test.c" -o "$out/executor-task-test"
+"$out/executor-task-test"
 # The host ABI probe uses deterministic private network configuration while
 # compiling the production endpoint and copy callbacks.
 cat >"$tmp/axoloty_network_config.h" <<'EOF'

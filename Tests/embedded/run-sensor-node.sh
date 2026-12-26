@@ -47,4 +47,6 @@ if (!matches.some(mac => mac.toLowerCase() === process.env.EXPECTED_MAC.toLowerC
   console.error('device MAC does not match the expected board; refusing to flash'); process.exit(1);
 }
 JS
-timeout 1950 node "$script_dir/run-sensor-node.mjs" "$AXOLOTY_DEVICE_PORT" "$root" "$SENSOR_HOST_PEER" "$esptool" "$repo_root/Profiles/$profile/profile.json"
+# The 100-cycle heap check may run for up to 12,000 seconds. Allow an
+# additional 150 seconds for flashing, boot and observer shutdown.
+timeout 12150 node "$script_dir/run-sensor-node.mjs" "$AXOLOTY_DEVICE_PORT" "$root" "$SENSOR_HOST_PEER" "$esptool" "$repo_root/Profiles/$profile/profile.json"

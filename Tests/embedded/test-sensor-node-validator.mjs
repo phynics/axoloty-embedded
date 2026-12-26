@@ -142,6 +142,20 @@ assert.equal(result.metrics.recovery.cycles, 6);
 assert.equal(result.metrics.recovery.outages.length, 6);
 assert.equal(result.metrics.recovery.freeHeapAfterEachCycleBytes[5], 239500);
 assert.equal(result.metrics.recovery.maximumReadvertisedAfterMs, 11_000);
+// Compare ten-cycle medians at either end of a long run. A single
+// unusually low sample does not change the verdict. The absolute floors
+// still apply to every sample.
+const hundred = Array.from({ length: 100 }, (_, i) => ({ startMs: 100000 + i * 100000, endMs: 120000 + i * 100000 }));
+function longRun(loss, transport = "zenoh-pico") {
+  const records = hundred.flatMap((window, i) =>
+    cycle(window.startMs, 10 + i * 10, i, i === 99 ? 232000 : 240000 - (i >= 90 ? loss : 0)));
+  return evaluateSensorRun([...manyBefore, ...records], null, { mode: "recovery", transport, outages: hundred });
+}
+assert.equal(longRun(1024).passed, true);
+assert.equal(longRun(1024).metrics.recovery.freeHeapLossBytes, 1024);
+assert.match(longRun(1025).reason, /heap loss/);
+assert.equal(longRun(1025, "mqtt-espidf").passed, true);
+assert.equal(longRun(-100).passed, true);
 // One cycle that never recovers fails the run and names the outage.
 const dropped = many.filter(record => !(record.receivedAtMs === 331_000));
 let verdict = evaluateSensorRun(dropped, null, manyOptions);

@@ -7,7 +7,7 @@
 // SENSOR_OUTAGE_STOP_COMMAND, waits SENSOR_OUTAGE_SECONDS (default 20), then runs
 // SENSOR_OUTAGE_START_COMMAND. The commands stop and restart the broker or
 // router; the runner holds no knowledge of how. SENSOR_OUTAGE_CYCLES (default 1,
-// at most 20) repeats the outage in one boot: after each return the node must
+// at most 100) repeats the outage in one boot: after each return the node must
 // advertise again and report twice before the next outage starts, with no
 // device restart. A second host observer starts as each carrier returns and
 // must finish cleanly.
@@ -46,10 +46,10 @@ const ready = path.join(root, "sensor-observer.ready");
 fs.mkdirSync(evidence, { recursive: true });
 fs.rmSync(ready, { force: true });
 const cycles = Number(process.env.SENSOR_OUTAGE_CYCLES ?? 1);
-if (!Number.isSafeInteger(cycles) || cycles < 1 || cycles > 20) throw new Error("invalid SENSOR_OUTAGE_CYCLES");
+if (!Number.isSafeInteger(cycles) || cycles < 1 || cycles > 100) throw new Error("invalid SENSOR_OUTAGE_CYCLES");
 if (mode === "normal" && cycles !== 1) throw new Error("SENSOR_OUTAGE_CYCLES needs SENSOR_MODE=recovery");
 const deadlineSeconds = Number(process.env.SENSOR_DEADLINE_SECONDS ?? (mode === "recovery" ? 300 + 100 * (cycles - 1) : 120));
-if (!Number.isSafeInteger(deadlineSeconds) || deadlineSeconds < 40 || deadlineSeconds > 1800) throw new Error("invalid SENSOR_DEADLINE_SECONDS");
+if (!Number.isSafeInteger(deadlineSeconds) || deadlineSeconds < 40 || deadlineSeconds > (mode === "recovery" ? 12000 : 1800)) throw new Error("invalid SENSOR_DEADLINE_SECONDS");
 const records = [];
 const assembler = createRecordAssembler();
 /** True once outage `index` ended, the node re-advertised and two metrics lines followed. */
@@ -166,7 +166,7 @@ try {
     await Promise.race([exit, new Promise(resolve => setTimeout(resolve, 1000))]);
   }
   validation = evaluateSensorRun(records, JSON.parse(fs.readFileSync(profilePath)).budgets?.runtime ?? null,
-    { mode, outages: mode === "recovery" ? outages : undefined });
+    { mode, transport, outages: mode === "recovery" ? outages : undefined });
   boots = bootReasons(lines);
   if (boots.length !== 1) throw new Error(`the device booted ${boots.length} times in one run (${boots.join(", ") || "no banner seen"}), at most one reset is expected`);
   const observerProblems = mode === "recovery"

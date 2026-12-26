@@ -3,6 +3,8 @@
 // Judges one `sensor-node` soak from its serial lines. Every field of the result
 // comes from what the device reported; a run with too few samples never passes.
 
+import { maximumHeapLossBytes, recoveryHeapLoss } from "../../Platforms/esp32c6-idf/tools/recovery-heap.mjs";
+
 /** The fewest metrics lines that count as a soak. */
 export const MINIMUM_SAMPLES = 3;
 
@@ -158,6 +160,13 @@ export function evaluateSensorRun(records, budgets = null, options = {}) {
     frameMaxUs: Math.max(...samples.map(sample => sample.frameMaxUs)),
   };
   if (mode === "recovery") judgeRecovery(records, samples, ended, options.outages ?? (options.outage ? [options.outage] : undefined), metrics, failures);
+  if (options.transport === "zenoh-pico" && metrics?.recovery?.cycles === 100) {
+    const loss = recoveryHeapLoss(metrics.recovery);
+    metrics.recovery.freeHeapLossBytes = loss;
+    if (loss === null || loss > maximumHeapLossBytes) {
+      failures.push(`recovery heap loss is ${loss} B against a limit of ${maximumHeapLossBytes} B`);
+    }
+  }
   if (metrics && budgets) {
     for (const [metric, floor] of Object.entries(budgets)) {
       if (TIMING_FIELDS.includes(metric)) failures.push(`runtime budget names ${metric}, which is reported and never budgeted`);
