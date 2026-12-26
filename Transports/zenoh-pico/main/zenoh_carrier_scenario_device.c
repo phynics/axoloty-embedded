@@ -22,6 +22,8 @@
 
 #if AXOLOTY_QUALIFICATION_CARRIER_SCENARIO
 
+#include "axoloty_zenoh.h"
+#include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_image_format.h"
 #include "esp_ota_ops.h"
@@ -110,12 +112,63 @@ static uint32_t device_flash_image_bytes(void) {
     return (uint32_t)metadata.image_len;
 }
 
+// Variant only. The host sees every request independently of the UART and
+// echoes one per burst. A boot nonce separates this board from stale traffic.
+// Payload is an opaque marker, nonce and sequence in network byte order.
+#define LOAD_SCENARIO 3U
+#define LOAD_BUDGET_MS 900000U
+
+static void run_recovery_load(const uint8_t *endpoint, uint32_t length) {
+    static const uint8_t request[] = "bench/ax107/request";
+    static const uint8_t reply[] = "bench/ax107/reply";
+    const axoloty_zenoh_config_t config = {
+        .mode = AXOLOTY_ZENOH_MODE_CLIENT,
+        .connect_endpoint = endpoint,
+        .connect_endpoint_length = length,
+    };
+    axoloty_zenoh_session_t *session = NULL;
+    axoloty_zenoh_subscription_t *sub = NULL;
+    if (axoloty_zenoh_open(&config, &session) != AXOLOTY_ZENOH_OK) return;
+    if (axoloty_zenoh_subscribe(session, reply, sizeof(reply) - 1, &sub) != AXOLOTY_ZENOH_OK) {
+        (void)axoloty_zenoh_close(session);
+        return;
+    }
+    const uint32_t nonce = esp_random();
+    uint8_t bytes[13] = { 'A', 'X', '1', '0', '7' };
+    for (unsigned i = 0; i < 4; ++i) bytes[5+i] = (uint8_t)(nonce >> (24 - 8*i));
+    printf("load:boot %08x\n", (unsigned)nonce);
+    for (unsigned first = 1; axoloty_network_deadline_remaining_ms(); first += 4) {
+        unsigned failures = 0;
+        for (unsigned index = 0; index < 4; ++index) {
+            for (unsigned i = 0; i < 4; ++i) bytes[9+i] = (uint8_t)((first+index) >> (24 - 8*i));
+            if (axoloty_zenoh_publish(session, request, sizeof(request) - 1, bytes, sizeof(bytes)) != AXOLOTY_ZENOH_OK)
+                failures |= 1U << index;
+        }
+        printf("load:tx %u %u %u %u\n", first, failures, axoloty_network_ip_acquisitions(),
+               axoloty_network_unforced_retries());
+        for (unsigned index = 0; index < 4; ++index) {
+            uint8_t key[sizeof(reply)], payload[sizeof(bytes)];
+            uint32_t key_length, payload_length;
+            if (axoloty_zenoh_poll(session, sub, key, sizeof(key), &key_length,
+                                   payload, sizeof(payload), &payload_length) != AXOLOTY_ZENOH_OK) break;
+            if (payload_length != sizeof(bytes) || memcmp(bytes, payload, 9) != 0) continue;
+            unsigned id = 0;
+            for (unsigned i = 9; i < sizeof(bytes); ++i) id = (id << 8) | payload[i];
+            printf("load:rx %u\n", id);
+        }
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    (void)axoloty_zenoh_close(session);
+}
+
 void app_main(void) {
     if (!axoloty_network_configured()) {
         esp_rom_printf("carrier scenario: no network configuration; no router\n");
         return;
     }
-    if (axoloty_network_prepare(DEVICE_NETWORK_DEADLINE_MS) == 0u) {
+    const int load = axoloty_network_scenario() == LOAD_SCENARIO;
+    if (axoloty_network_prepare(load ? LOAD_BUDGET_MS : DEVICE_NETWORK_DEADLINE_MS) == 0u) {
         esp_rom_printf("carrier scenario: the network did not come up in time\n");
         (void)axoloty_network_cleanup();
         return;
@@ -125,6 +178,11 @@ void app_main(void) {
     const int endpoint_length = axoloty_zenoh_copy_endpoint(endpoint, (int)sizeof(endpoint));
     if (endpoint_length <= 0) {
         esp_rom_printf("carrier scenario: no router endpoint is configured\n");
+        (void)axoloty_network_cleanup();
+        return;
+    }
+    if (load) {
+        run_recovery_load(endpoint, (uint32_t)endpoint_length);
         (void)axoloty_network_cleanup();
         return;
     }

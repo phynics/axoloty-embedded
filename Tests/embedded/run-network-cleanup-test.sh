@@ -21,10 +21,15 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-"$compiler" -std=gnu11 -O1 -g -Wall -Wextra -Werror \
-    -I "$script_dir/fixtures/network-cleanup" \
-    -I "$repo_root/Platforms/esp32c6-idf/main" \
-    "$repo_root/Platforms/esp32c6-idf/main/network_bootstrap.c" \
-    "$script_dir/network-cleanup-test.c" \
-    -o "$tmp/network-cleanup-test"
-"$tmp/network-cleanup-test"
+# No opt-in is the MQTT policy. Also exercise the Zenoh selection.
+for policy in default extended; do
+    set --
+    if [ "$policy" = extended ]; then set -- -DAXOLOTY_EXTENDED_WIFI_RETRY=1; fi
+    "$compiler" "$@" -std=gnu11 -O1 -g -Wall -Wextra -Werror \
+        -I "$script_dir/fixtures/network-cleanup" \
+        -I "$repo_root/Platforms/esp32c6-idf/main" \
+        "$repo_root/Platforms/esp32c6-idf/main/network_bootstrap.c" \
+        "$script_dir/network-cleanup-test.c" \
+        -o "$tmp/network-cleanup-test"
+    "$tmp/network-cleanup-test"
+done

@@ -256,6 +256,9 @@ if wanted build; then
     check_script recovery-evidence \
         'node is not available for the recovery evidence checks' \
         sh -c 'node Tests/embedded/test-router-session-analyzer.mjs && node Tests/embedded/test-recovery-record.mjs && node Tests/embedded/test-evidence-record.mjs'
+    check_script recovery-load \
+        'node or python3 is not available for the load and relay checks' \
+        sh -c 'node Tests/embedded/test-recovery-load.mjs && python3 Tests/embedded/test-tcp-relay.py'
     check_script zenoh-host-seam \
         'swiftc or a host C compiler is not available for the Zenoh seam check' \
         Tests/embedded/run-zenoh-host-test.sh

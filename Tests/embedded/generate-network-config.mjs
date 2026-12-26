@@ -37,7 +37,8 @@ if (!/^[0-9]+$/.test(values.zenohPort) || Number(values.zenohPort) < 1 || Number
   throw new Error("invalid Zenoh port");
 }
 if (!["none", "A", "B"].includes(values.role)) throw new Error("invalid device role");
-if (!["exchange", "last-will", "broker-restart"].includes(values.scenario)) {
+if (!["exchange", "last-will", "broker-restart"].includes(values.scenario) &&
+    !(transport === "esp32c6-zenoh" && values.scenario === "recovery-load")) {
   throw new Error("invalid agent scenario");
 }
 if (!/^[A-Za-z0-9._-]{0,63}$/.test(values.runtimeIdentity)) throw new Error("invalid runtime identity");
@@ -49,7 +50,7 @@ for (const [name, value] of Object.entries(values).slice(0, 3)) {
 }
 const bytes = value => [...Buffer.from(value, "utf8"), 0].join(", ");
 const role = { none: 0, A: 1, B: 2 }[values.role];
-const scenario = { exchange: 0, "last-will": 1, "broker-restart": 2 }[values.scenario];
+const scenario = { exchange: 0, "last-will": 1, "broker-restart": 2, "recovery-load": 3 }[values.scenario];
 const header = `// Generated private build input; do not commit or log values.\n#ifndef AXOLOTY_NETWORK_CONFIG_H\n#define AXOLOTY_NETWORK_CONFIG_H\n#include <stddef.h>\n#define AXOLOTY_NETWORK_CONFIGURED 1\nstatic const unsigned char axoloty_wifi_ssid[] = { ${bytes(values.ssid)} };\nstatic const size_t axoloty_wifi_ssid_length = sizeof(axoloty_wifi_ssid) - 1;\nstatic const unsigned char axoloty_wifi_password[] = { ${bytes(values.password)} };\nstatic const size_t axoloty_wifi_password_length = sizeof(axoloty_wifi_password) - 1;\nstatic const char axoloty_mqtt_host[] = { ${bytes(values.host)} };\nstatic const unsigned int axoloty_mqtt_port = ${Number(values.port)}U;\nstatic const char axoloty_zenoh_host[] = { ${bytes(values.zenohHost)} };\nstatic const unsigned int axoloty_zenoh_port = ${Number(values.zenohPort)}U;\nstatic const unsigned int axoloty_device_role = ${role}U;\nstatic const unsigned int axoloty_agent_scenario = ${scenario}U;\nstatic const char axoloty_runtime_identity[] = { ${bytes(values.runtimeIdentity)} };\n#endif\n`;
 fs.mkdirSync(path.dirname(output), { recursive: true });
 fs.writeFileSync(output, header, { mode: 0o600 });

@@ -32,6 +32,10 @@ __attribute__((weak)) void axoloty_transport_network_cleanup(void) {}
 #define AXOLOTY_DEVICE_DISPLAY_NAME "ESP32-C6 A"
 #endif
 
+#ifndef AXOLOTY_EXTENDED_WIFI_RETRY
+#define AXOLOTY_EXTENDED_WIFI_RETRY 0
+#endif
+
 #define WIFI_BIT (1U << 0)
 #define IP_BIT (1U << 1)
 #define WIFI_FAIL_BIT (1U << 2)
@@ -46,6 +50,13 @@ __attribute__((weak)) void axoloty_transport_network_cleanup(void) {}
 static EventGroupHandle_t network_events;
 static esp_netif_t *network_netif;
 static AxolotyAtomicUInt network_wifi_retry_count;
+static AxolotyAtomicUInt network_ip_count;
+static AxolotyAtomicUInt network_retries;
+static esp_timer_handle_t retry_timer;
+static AxolotyAtomicUInt retry_tick_pending;
+// Owned by the event loop. A zero delay means no retry is armed.
+static uint32_t retry_start_ms, retry_delay_ms;
+static const char retry_event[] = "axoloty_wifi_retry";
 static AxolotyAtomicInt network_forced_wifi_disconnect;
 static int network_event_loop_ready;
 static int network_wifi_initialized;
@@ -68,10 +79,76 @@ static TickType_t network_wait_ticks(uint32_t start, uint32_t timeout, uint32_t 
     return pdMS_TO_TICKS(remaining < maximum_wait_ms ? remaining : maximum_wait_ms);
 }
 
+unsigned int axoloty_network_ip_acquisitions(void) {
+    return axoloty_atomic_uint_load(&network_ip_count);
+}
+
+unsigned int axoloty_network_unforced_retries(void) {
+    return axoloty_atomic_uint_load(&network_retries);
+}
+
+// Keep all driver calls on the event loop. The timer never touches the driver
+// or the event group, both of which can go away during teardown.
+static void retry_tick(void *arg) {
+    (void)arg;
+    // Never block the shared timer task. If the queue is full, the periodic
+    // timer tries again 100 ms later. Only the event loop consumes the retry.
+    if (axoloty_atomic_uint_fetch_or(&retry_tick_pending, 1U)) return;
+    if (esp_event_post(retry_event, 0, NULL, 0, 0) != ESP_OK) {
+        axoloty_atomic_uint_store(&retry_tick_pending, 0U);
+    }
+}
+
+static void retry_network(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg; (void)base; (void)id; (void)data;
+    axoloty_atomic_uint_store(&retry_tick_pending, 0U);
+    if (!retry_delay_ms || network_deadline(retry_start_ms, retry_delay_ms)) return;
+    retry_delay_ms = 0;
+    (void)esp_timer_stop(retry_timer);
+    if (axoloty_atomic_int_load(&network_cleaning_up) ||
+        axoloty_atomic_int_load(&network_forced_wifi_disconnect) ||
+        axoloty_atomic_uint_load(&network_wifi_retry_count) < 5U) return;
+    if (axoloty_network_deadline_remaining_ms()) {
+        axoloty_atomic_uint_fetch_add(&network_retries, 1U);
+        if (esp_wifi_connect() == ESP_OK) return;
+    }
+    xEventGroupSetBits(network_events, WIFI_FAIL_BIT);
+}
+
+// After five immediate attempts on an established link, retry with backoff
+// while the application's overall network deadline still has time. Allocate
+// only on this path. Cold boot and explicit disconnect retain their own limits.
+static int schedule_retry(unsigned attempts) {
+    unsigned delay_ms = attempts >= 8U ? 4000U : 500U << (attempts - 5U);
+    if (!axoloty_network_ip_acquisitions() || axoloty_network_deadline_remaining_ms() <= delay_ms) return 0;
+    if (!retry_timer) {
+        axoloty_atomic_uint_store(&retry_tick_pending, 0U);
+        const esp_timer_create_args_t timer = { .callback = retry_tick, .name = "wifi_retry" };
+        if (esp_timer_create(&timer, &retry_timer) != ESP_OK) return 0;
+        if (esp_event_handler_register(retry_event, 0, retry_network, NULL) != ESP_OK) {
+            esp_timer_delete(retry_timer);
+            retry_timer = NULL;
+            return 0;
+        }
+    }
+    if (retry_delay_ms) return 1;
+    retry_start_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    if (esp_timer_start_periodic(retry_timer, 100000ULL) != ESP_OK) return 0;
+    retry_delay_ms = delay_ms;
+    axoloty_atomic_uint_fetch_add(&network_wifi_retry_count, 1U);
+    return 1;
+}
+
 static void network_ip_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg; (void)base; (void)data;
     if (id == IP_EVENT_STA_GOT_IP) {
         axoloty_atomic_uint_store(&network_wifi_retry_count, 0);
+        if (retry_timer) {
+            retry_delay_ms = 0;
+            (void)esp_timer_stop(retry_timer);
+        }
+        axoloty_atomic_uint_fetch_add(&network_ip_count, 1U);
+        if (AXOLOTY_EXTENDED_WIFI_RETRY) xEventGroupClearBits(network_events, WIFI_FAIL_BIT);
         xEventGroupSetBits(network_events, IP_BIT);
     }
 }
@@ -85,12 +162,15 @@ static void network_wifi_event(void *arg, esp_event_base_t base, int32_t id, voi
         if (id == WIFI_EVENT_STA_DISCONNECTED) xEventGroupSetBits(network_events, WIFI_FAIL_BIT);
     } else if (id == WIFI_EVENT_STA_START) esp_wifi_connect();
     else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (AXOLOTY_EXTENDED_WIFI_RETRY) xEventGroupClearBits(network_events, IP_BIT);
+        unsigned attempts = axoloty_atomic_uint_load(&network_wifi_retry_count);
         if (axoloty_atomic_int_load(&network_forced_wifi_disconnect)) {
             xEventGroupSetBits(network_events, WIFI_FAIL_BIT);
-        } else if (axoloty_atomic_uint_load(&network_wifi_retry_count) < 5U) {
+        } else if (attempts < 5U) {
             axoloty_atomic_uint_fetch_add(&network_wifi_retry_count, 1U);
+            axoloty_atomic_uint_fetch_add(&network_retries, 1U);
             esp_wifi_connect();
-        } else {
+        } else if (!AXOLOTY_EXTENDED_WIFI_RETRY || !schedule_retry(attempts)) {
             xEventGroupSetBits(network_events, WIFI_FAIL_BIT);
         }
     }
@@ -102,6 +182,8 @@ unsigned int axoloty_network_prepare(unsigned int overall_deadline_ms) {
     return 0;
 #else
     const uint32_t start = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    axoloty_atomic_uint_store(&network_ip_count, 0U);
+    axoloty_atomic_uint_store(&network_retries, 0U);
     network_overall_start = start;
     network_overall_deadline_ms = overall_deadline_ms;
     network_event_loop_ready = 0;
@@ -260,6 +342,13 @@ unsigned int axoloty_network_cleanup(void) {
     }
     if (network_ip_handler_registered) {
         esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, network_ip_event);
+    }
+    if (retry_timer) {
+        (void)esp_timer_stop(retry_timer);
+        esp_event_handler_unregister(retry_event, 0, retry_network);
+        retry_delay_ms = 0;
+        esp_timer_delete(retry_timer);
+        retry_timer = NULL;
     }
     esp_err_t deinit = !network_wifi_initialized || esp_wifi_deinit() == ESP_OK ? ESP_OK : ESP_FAIL;
     if (network_netif) esp_netif_destroy_default_wifi(network_netif);

@@ -1,0 +1,141 @@
+# Zenoh recovery under load
+
+The [#107](https://github.com/phynics/axoloty-embedded/issues/107) check uses
+a private C qualification image of `esp32c6-zenoh`. It exercises the same
+bounded facade, Wi-Fi bootstrap and pinned client as the smoke firmware.
+It does not run the Swift exchange or the production sensor application.
+The separate forced-drop and router-restart checks still apply.
+
+## Running the bench
+
+Use a dedicated access point and one board. Keep the router, relay, frame
+observer and serial monitor on a host that stays up when the AP disappears.
+Start from the repository root in the firmware development environment.
+Set `AXOLOTY_WIFI_SSID`, `AXOLOTY_WIFI_PASSWORD`, `AXOLOTY_DEVICE_PORT` and
+`AXOLOTY_ZENOH_HOST` privately. The host is the relay's Wi-Fi address.
+The Unix socket needs a short path in a private directory. Keep the build
+and logs private. The image contains the network configuration.
+
+```bash
+set -e
+bench=$(mktemp -d)
+export AXOLOTY_ZENOH_PORT=7448 EMBEDDED_PROOF_ROOT="$bench/load"
+export AXOLOTY_ROUTER_LOG="$bench/router.log"
+socket="$bench/relay.sock"
+router=$(Tests/embedded/provision-zenohd.sh "$bench/router")
+client=$(Tests/embedded/provision-zenoh-c.sh "$bench/host")
+heavy clang Tests/embedded/zenoh-frame-io.c -I"$client/include" -L"$client/lib" \
+  -Wl,-rpath,"$client/lib" -lzenohc -o "$bench/frame-io"
+heavy sh Tests/embedded/build-recovery-load.sh
+
+(cd "$router" && RUST_LOG=zenoh_transport=debug,zenoh_link_tcp=debug,zenohd=info \
+  exec ./zenohd -l tcp/127.0.0.1:7447 --no-multicast-scouting) >"$AXOLOTY_ROUTER_LOG" 2>&1 &
+router_pid=$!
+python3 Tests/embedded/tcp-relay.py --zenoh --listen "$AXOLOTY_ZENOH_HOST:$AXOLOTY_ZENOH_PORT" \
+  --target 127.0.0.1:7447 --control "$socket" --log "$bench/relay.jsonl" &
+relay_pid=$!
+trap 'kill "$relay_pid" "$router_pid" 2>/dev/null || true' EXIT
+
+repo_root=$PWD
+device_runner_name=recovery-load
+. Tests/embedded/device-common.sh
+load_esptool
+write_device_manifest "$AXOLOTY_DEVICE_PORT" "$EMBEDDED_PROOF_ROOT/working-evidence"
+run_load_case() {
+  heavy node Tests/embedded/run-recovery-load.mjs "$AXOLOTY_DEVICE_PORT" \
+    "$EMBEDDED_PROOF_ROOT" "$bench/frame-io" "$esptool" "$socket" tcp/127.0.0.1:7447 "$1"
+}
+run_load_case wifi-unforced
+run_load_case sweep
+```
+
+Before the Wi-Fi run, export `AXOLOTY_AP_DOWN_COMMAND` and
+`AXOLOTY_AP_UP_COMMAND`. These trusted shell commands must disable and
+restore **only the dedicated AP** and return on completion. The runner
+attempts restoration on error. Do not substitute a relay cut for an AP
+outage. The runner never calls the firmware's forced reconnect operation.
+Use a separate relay per board. To use the relay with the sensor runner,
+omit `--zenoh` and use `python3 Tests/embedded/tcp-relay.py --control "$socket" down`
+and the corresponding `up` as the two outage commands. A down relay closes
+existing streams and immediately closes new connections. Put the host
+observer on the router side of the relay.
+
+## What a pass measures
+
+Each check is a required variant record, tied to the queried unit, staged
+image hash, firmware revision and prepared Core revision. A failed rerun
+leaves a blocking sidecar. No record means no certificate. An individual
+check name can replace `sweep` to rerun one impairment. The evidence
+directory holds the raw serial log, ledgers and per-check inputs under a
+fresh `recovery-load-*` directory. The tracked records contain the summaries.
+
+- `wifi-unforced` holds the AP down for 90 s. The device must attempt more
+  than five unforced retries. Reacquiring an address or completing a fresh
+  round trip before the AP restoration request fails the run. An address
+  must be reacquired after that request in the same boot.
+  After five immediate attempts, an established Zenoh station retries after
+  0.5, 1, 2 and then 4 s while its caller's overall network budget remains.
+  A full event queue defers submission to the next 100 ms tick. MQTT retains
+  its limit of five immediate retries.
+  A cold start still waits at most 30 s. The variant gives the run 900 s.
+  A session already beyond its original budget gets no extended retries.
+- `blackhole-2s`, `blackhole-8s`, `blackhole-15s`, `blackhole-30s` and
+  `blackhole-90s` discard complete Zenoh batches in both directions. A
+  successful publish must actually reach the discard point. If either side
+  closes during the hold, the relay keeps discarding the other side's
+  traffic until restoration or until that side closes too.
+- `loss-1pct`, `loss-5pct` and `loss-10pct` independently sample whole
+  batches for 20 s with seed 107 and a 10 ms wait per surviving batch in
+  each direction. The wait serializes batches and limits throughput. The
+  achieved number of drops depends on arrivals. These are split TCP streams.
+  This experiment cannot measure radio losses or TCP retransmission costs.
+- `mid-exchange` closes the stream for 2 s between the host receiving a
+  numbered request and sending its echo. That reply must be absent.
+  It is a carrier round trip, not a Discover/Resolve transaction.
+
+The device offers four 13-byte requests per burst and waits 100 ms after
+each burst. A blocked publish can reduce the rate. Every burst reports
+the first sequence and a four-bit failure mask. A boot nonce distinguishes
+other traffic. The host echoes the first request of every burst it receives.
+The validator requires pre-fault replies, offers during impairment, and
+three fresh echoes after restoration. Relay-only checks reject any change in
+Wi-Fi retry or address acquisition counts. The longest interval without a
+completed burst on serial (`maxOfferGapMs`) covers the start of the hold
+through the third qualifying echo. Gaps over 1 s fail the check, allowing
+ten nominal burst intervals for scheduling and serial jitter. This
+observation cannot separate a blocked publish from a delayed serial read.
+
+The host keeps reading the UART and observer during relay commands.
+After restoration it sends a challenge on the reply key with the current
+boot nonce and a reserved high-bit ID unique to the check. It repeats
+every 250 ms until the board reports the ID. The board polls replies
+after each burst, so only requests numbered above the last burst at that
+acknowledgment can qualify. Buffered requests and the challenge itself
+cannot count. The validator allows 60 s for the first qualifying round
+trip. That is a test deadline. `recoveryMs` is the observed time from completion of restoration
+to the host reading the first qualifying echo on serial. The router log
+supplies lease expiry counts for the relay's upstream sockets. A TCP open
+alone proves no recovery.
+
+For each window, **offered = delivered + dropped + failed + unaccounted**.
+The independent host subscriber counts delivered IDs. Dropped counts
+successful IDs found in discarded device batches. Failed counts nonzero
+facade results. Unaccounted counts other successful IDs absent after a 1 s
+drain. It includes any in-flight hole and delayed deliveries beyond the
+observation window. It cannot locate a loss inside the network. Duplicate
+deliveries, contradictory classifications, serial gaps and restarts fail.
+The firmware already selects `Z_CONGESTION_CONTROL_BLOCK` for send-lock
+contention. A zero return from `z_put` is local acceptance. A later relay
+drop is invisible to the caller. The four-slot receive queue and application
+bounds are unchanged. The harness does not retry a numbered request.
+
+## Application limits
+
+The smoke exchange has a 90 s overall budget. Discover uses a 5 s request
+timeout. The smoke vectors accept multiple Resolve responses until the
+deadline and distinguish a duplicate terminal response from a mismatched
+or expired correlation. Role A repeats Advertise at 2 s intervals until
+discovery in the ordinary exchange. These rules do not guarantee exactly
+one response. This qualification promises no delivery or ordering across
+reconnect, durable buffering, crash detection, or recovery time on another
+network. Use the records for observed times and counts on each tested image.

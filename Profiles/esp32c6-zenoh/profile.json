@@ -25,7 +25,17 @@
       { "check": "c-only-carrier-scenario", "artifact": "variant", "records": 1, "units": 1 },
       { "check": "host-interop", "artifact": "variant", "records": 2, "units": 1 },
       { "check": "router-restart", "artifact": "variant", "records": 1, "units": 1 },
-      { "check": "wifi-recovery", "artifact": "variant", "records": 1, "units": 1 }
+      { "check": "wifi-recovery", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "wifi-unforced", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "blackhole-2s", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "blackhole-8s", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "blackhole-15s", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "blackhole-30s", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "blackhole-90s", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "loss-1pct", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "loss-5pct", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "loss-10pct", "artifact": "variant", "records": 1, "units": 1 },
+      { "check": "mid-exchange", "artifact": "variant", "records": 1, "units": 1 }
     ]
   }
 }

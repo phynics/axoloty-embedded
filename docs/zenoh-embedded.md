@@ -433,8 +433,11 @@ in the corresponding profile.
   serial smoke, networking, two-device exchange, the C carrier, host interop
   and recovery from both router and Wi-Fi loss.
 - [Sensor node](../Profiles/esp32c6-sensor-node-zenoh/profile.json) requires
-  normal operation, repeated recovery and largest-frame handling on the same
+  normal operation, 100 recoveries and largest-frame handling on the same
   firmware image. Write the [network settings](network-settings.md) separately.
 
 See [release validation](releases.md) for the artifact and source revision
 requirements and [resource budgets](resource-budgets.md) for the measurements.
+
+See [recovery under load](recovery-load.md) for the separate unforced
+Wi-Fi, loss, latency, blackhole and interrupted exchange checks.
