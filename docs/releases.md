@@ -156,6 +156,14 @@ the released file ([network settings](network-settings.md)). Every required chec
 application (`RELEASE_CHECKS`), so a profile cannot drop a check or accept another image
 for it, and it refuses a certificate for an image with compiled settings.
 
+The MQTT runner requests six outages in one boot. Zenoh requires 100 in
+one boot. For Zenoh the generator and the certificate validator both compute
+the median free heap after the first ten recoveries and after the last ten.
+A decline greater than 1,024 bytes blocks certification. The ordinary heap
+and stack floors still apply throughout the run. Shorter runs are useful for
+diagnosis but cannot qualify Zenoh. Allow about an hour for the recovery
+check alone with ten-second outages, and longer with the default twenty.
+
 ### Requalifying
 
 Evidence commits move `HEAD`, and the revision comparison is exact. So one profile

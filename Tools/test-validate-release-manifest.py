@@ -750,6 +750,15 @@ writeEvidenceRecord(record, output, { withheldDir: output + ".withheld" });
                 return json.loads((build / "manifest.json").read_text(encoding="utf-8"))
 
             records = {check: write_record(repo, profile, check, "0", "passed", image, REVISION, "unit-0") for check in sensor_checks}
+            recovery = records["sensor-node-recovery-cycles"]
+            if transport == "zenoh-pico":
+                def write_recovery(values):
+                    data = json.loads(recovery.read_text(encoding="utf-8"))
+                    data["runtimeResourceMetrics"] = {"deviceBoots": 1, "recovery": {
+                        "cycles": len(values), "freeHeapAfterEachCycleBytes": values}}
+                    write_json(recovery, data)
+
+                write_recovery([270000] * 90 + [268976] * 10)
             qualified = sensor_manifest()
             write_json(published, qualified)
             require(run(repo, published, "--require-qualified"), 0, "%s: three passed records on the release image were refused" % profile)
@@ -768,6 +777,13 @@ writeEvidenceRecord(record, output, { withheldDir: output + ".withheld" });
                     raise SystemExit("%s: the generator qualified a bad record" % profile)
                 document["qualification"]["status"] = document["compatibility"]["status"] = "qualified"
                 return document
+
+            if transport == "zenoh-pico":
+                valid = recovery.read_text(encoding="utf-8")
+                for values in ([270000] * 6, [270000] * 90 + [268975] * 10, [None] * 100):
+                    write_recovery(values)
+                    refuse(forged(), "invalid recovery measurements were accepted", "100 recoveries")
+                recovery.write_text(valid, encoding="utf-8")
 
             # Each check on its own must name this image and this Core, and must have
             # passed. A forged status does not help, and neither does a missing record.

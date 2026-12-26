@@ -283,6 +283,25 @@ The MQTT carrier now
 also resets its will, subscriptions and reconnect baseline on disconnect.
 The run script refuses an image that does not read its settings from flash.
 
+**Long Zenoh recovery check.** On the Core 1.8.0 preview, the ESP32-C6
+recovered from all [100 ten-second carrier outages](https://github.com/phynics/axoloty-embedded/issues/168#issuecomment-8099549595)
+without rebooting. Median free heap fell from 277,820 B after the first ten
+recoveries to 271,956 B after the last ten. The minimum of 252,184 B still
+passed the 246,784 B floor. Each new Zenoh executor leaked its launch block
+and the event group used to join it. The ESP-IDF adapter now releases the
+launch block on entry and deletes the completion semaphore after the join.
+
+The [repeat run with the executor fix](https://github.com/phynics/axoloty-embedded/issues/168#issuecomment-8101158225)
+also recovered 100 times in one boot on the preview. The first and last
+ten recoveries had median free heap of 278,180 B and 278,156 B respectively,
+a decline of 24 B. Free heap stayed at or above 259,436 B and the main
+task reported at least 19,304 B of unused stack.
+
+The [certificate check](releases.md#sensor-node-certificates) compares the
+same two windows and limits the decline to 1,024 B. The medians reduce the
+effect of network buffers still in flight at the time of a sample. A finite
+run cannot rule out slower leaks.
+
 ### Other notes
 
 - **F2.** zenoh-pico's `executor.c` reports `sleeping_idx` as possibly

@@ -22,6 +22,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { maximumHeapLossBytes, recoveryHeapLoss } from "./recovery-heap.mjs";
 
 const [repoRootInput, profilePathInput, lockPathInput, versionPathInput,
   preparationPathInput, provenancePathInput, outputPathInput] = process.argv.slice(2);
@@ -203,11 +204,19 @@ const fingerprint = crypto.createHash("sha256").update(stableStringify({
 // --- Qualification: a passed device record for this exact artifact and Core.
 const evidenceDir = path.join(repoRoot, "docs", "evidence");
 const evidence = [];
+const outstanding = [];
 if (fs.existsSync(evidenceDir)) {
   for (const name of fs.readdirSync(evidenceDir).sort()) {
     if (!name.endsWith(".json")) continue;
     const record = read(path.join(evidenceDir, name));
     if (record.profile !== profile.name) continue;
+    if (profile.name === "esp32c6-sensor-node-zenoh" && record.check === "sensor-node-recovery-cycles" && record.status === "passed") {
+      const metrics = record.runtimeResourceMetrics;
+      const loss = recoveryHeapLoss(metrics?.recovery);
+      if (metrics?.deviceBoots !== 1 || loss === null || loss > maximumHeapLossBytes) {
+        outstanding.push(`${name} needs 100 recoveries in one boot with at most ${maximumHeapLossBytes} B of heap loss`);
+      }
+    }
     const entry = {
       path: `docs/evidence/${name}`,
       check: record.check ?? null,
@@ -233,7 +242,6 @@ const requiredChecks = profile.qualification?.requiredChecks;
 if (!Array.isArray(requiredChecks) || requiredChecks.length === 0) {
   throw new Error(`profile ${profile.name} declares no qualification.requiredChecks; refusing to guess what certifies it`);
 }
-const outstanding = [];
 for (const required of requiredChecks) {
   if (typeof required.check !== "string" || !["release", "variant"].includes(required.artifact) ||
       !Number.isInteger(required.records) || required.records < 1 ||

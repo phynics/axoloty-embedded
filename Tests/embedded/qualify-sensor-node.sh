@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 # Run every check a sensor-node certificate requires on one board: the runtime
-# soak, six carrier outages in one boot, and the largest frame. Each runner builds
+# soak, repeated carrier outages in one boot, and the largest frame. Each runner builds
 # the release image, flashes it, writes the network settings separately, and writes
 # docs/evidence/<profile>-<check>.json. A failed check does not stop the others.
 #
@@ -77,7 +77,9 @@ run_check() {
     fi
 }
 run_check sensor-node-runtime "$script_dir/run-sensor-node.sh"
-run_check sensor-node-recovery-cycles SENSOR_MODE=recovery SENSOR_OUTAGE_CYCLES=6 "$script_dir/run-sensor-node.sh"
+cycles=6
+if [ "$network" = esp32c6-zenoh ]; then cycles=100; fi
+run_check sensor-node-recovery-cycles SENSOR_MODE=recovery SENSOR_OUTAGE_CYCLES="$cycles" "$script_dir/run-sensor-node.sh"
 run_check sensor-node-largest-frame "$script_dir/run-largest-frame.sh"
 
 if [ -n "$failed" ]; then
