@@ -19,7 +19,7 @@ function metrics(at) {
 
 // Each observer commits locally. The capture, serial stream and device
 // publication stamps are separate inputs, including the unanswered Discover.
-export function synthetic() {
+export function synthetic(extendedCycle = null) {
   let end = 0, sequence = 0, previousReceipt, ordinalA = 0;
   const trace = {
     origin: "synthetic",
@@ -27,7 +27,7 @@ export function synthetic() {
     cycles: [],
   };
   for (let index = 0; index <= 100; index++) {
-    const stop = end + 500;
+    const stop = end + 500 + (index === extendedCycle ? 8000 : 0);
     const t0 = index ? stop + 10100 : 0;
     end = t0 + (index ? 120000 : 7000);
     const session = "session-" + index;
@@ -50,6 +50,20 @@ export function synthetic() {
         B: reader("B", index, t0, t0 + 10000) });
       w.serial.push(metrics(stop - 100), { kind: "ended", boot, at: stop + 100,
         session: "session-" + (index - 1) });
+      if (index === extendedCycle) {
+        // A keeps receiving while the harness waits for a metrics sample.
+        const previous = trace.cycles.at(-2);
+        const last = previous.A.events.at(-1);
+        for (let i = 0; i < 4; i++) {
+          previousReceipt += 2000;
+          sequence++;
+          const fields = { sequence, value: sequence % 100 };
+          w.publications.push({ ...previous.publications.at(-1), ...fields, deviceAt: previousReceipt - 10 });
+          const event = { ...last, ...fields, ordinal: ordinalA += 10 };
+          time(event, previousReceipt);
+          w.A.events.push(event);
+        }
+      }
       emit("A", "stale", previousReceipt + 6000);
       discover("A", t0 + 10, index * 3);
       discover("B", t0 + 20, index * 3 + 1);
@@ -149,6 +163,55 @@ export function controls() {
   const fail = (name, observer, reason, change, cycle = affected) =>
     cases.push({ name, change, expected: { passed: false, cycle, observer, reason } });
   pass("baseline", () => {});
+  pass("metrics-119999", w => { w.serial.at(-1).at = w.t0 + 119999; });
+  fail("metrics-120000", null, "serial milestones", w => { w.serial.at(-1).at = w.t0 + 120000; });
+  fail("B-below-pre-cut", "B", "regressed sequence", w => {
+    // Zero was never published. Give B its own matching sender record.
+    Object.assign(reading(w.B), { sequence: 0, value: 0 });
+    w.publications.push({ ...w.publications[0], sequence: 0, value: 0 });
+  });
+  fail("queued-before-interrupt", "B", "receipt before generation", w => {
+    reset(w, true);
+    time(first(w.B, "interrupt"), w.t0 + 4000);
+    const queued = w.B.events[4];
+    queued.committed = queued.applied = w.t0 + 4001;
+  });
+  fail("restart-overdue", "B", "missing qualifying round", w => {
+    reset(w, true);
+    w.B.events.splice(4, 1);
+    const next = w.B.events.find(e => e.kind === "reading" && e.generation === 1);
+    next.committed = next.applied = w.t0 + 6000;
+  });
+  pass("pending-at-end", (w, t) => {
+    const previous = t.cycles[w.index - 2];
+    const pending = previous.A.events.pop();
+    pending.applied = previous.A.through + 1;
+    w.A.events.unshift(pending);
+  });
+  pass("pending-at-stop", (w, t) => {
+    const pending = t.cycles[w.index - 2].A.events.pop();
+    pending.committed = w.stop;
+    pending.applied = w.stop + 1;
+    w.A.events.unshift(pending);
+  });
+  function lastReceipt(w, t, at) {
+    // A publication still in flight as the router shuts down can reach
+    // the host later. Keep its original session and sender timestamp.
+    const pending = t.cycles[w.index - 2].A.events.pop();
+    time(pending, at);
+    w.A.events.unshift(pending);
+    time(stale(w), at + 6000);
+  }
+  pass("while-stopping", (w, t) => lastReceipt(w, t, w.stop + 1));
+  pass("silence-7000", (w, t) => lastReceipt(w, t, w.t0 - 7000));
+  fail("silence-6999", "A", "pre-cut continuity", (w, t) => lastReceipt(w, t, w.t0 - 6999));
+  const extended = cases.length;
+  pass("continuous-pre-cut", () => {});
+  fail("pre-cut-gap", "A", "pre-cut continuity", w => w.A.events.splice(0, 2));
+  fail("pre-cut-session", "A", "publication mismatch", w => {
+    w.publications[0].session = w.A.events.at(-1).session;
+  });
+  for (const control of cases.slice(extended)) control.extendedCycle = affected;
   pass("interrupted-A", (w, t) => {
     const event = stale(w);
     const interruption = { ...event, kind: "interrupt", ordinal: event.ordinal - 1, epoch: 1 };
@@ -263,7 +326,7 @@ export function controls() {
 }
 
 export function generate(control) {
-  const trace = synthetic();
+  const trace = synthetic(control.extendedCycle);
   control.change(trace.cycles[affected - 1], trace);
   return trace;
 }

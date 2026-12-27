@@ -76,7 +76,7 @@ function serial(w, state, end) {
         s.freeHeap >= s.minimumFreeHeap && s.minimumFreeHeap >= limits.freeHeap, "heap floor");
       requireFact(natural(s.stackRemaining) && s.stackRemaining >= limits.stack, "stack floor");
       if (s.at < w.stop && s.at > state.end) pre = s;
-      if (announced && s.at > announced.at) post.push(s);
+      if (announced && s.at > announced.at && s.at < end) post.push(s);
       break;
     default: throw new Miss("unknown serial event");
     }
@@ -95,15 +95,16 @@ function sensorFields(e) {
 
 // Independent sender ledger. The entire possible send interval must fit
 // between gate release and receipt. UUIDs alone survive power cycles.
-function verifyReading(e, w, ledger, state) {
+function verifyReading(e, w, ledger, state, beforeCut = false) {
   requireFact(sensorFields(e) && e.channel === "sensor-readings" && natural(e.sequence) &&
     e.sequence <= uint32Max && e.value === e.sequence % 100, "invalid reading");
   const p = ledger.get(e.sequence);
   requireFact(p && sensorFields(p) && p.channel === e.channel && p.value === e.value &&
-    p.session === state.session && p.boot === state.boot && e.session === p.session &&
+    p.session === (beforeCut ? state.previousSession : state.session) && p.boot === state.boot && e.session === p.session &&
     e.boot === p.boot && natural(p.deviceAt), "publication mismatch");
   const at = p.deviceAt + w.clock.offset;
-  requireFact(natural(at) && at - w.clock.uncertainty >= (w.index ? w.release : state.bootAt) &&
+  const earliest = beforeCut ? state.previousRelease : (w.index ? w.release : state.bootAt);
+  requireFact(natural(at) && at - w.clock.uncertainty >= earliest &&
     at + w.clock.uncertainty <= e.received, "publication time");
 }
 
@@ -135,18 +136,15 @@ function judgeWatch(w, name, state, end, ledger, captures) {
   const prior = recovering ? state.lastA : null;
   const until = w.index ? w.t0 + limits.deadline : end;
   const release = w.index ? w.release : 0;
-  const prev = prior?.last;
-  if (recovering) {
-    requireFact(w.stop - prev.received < limits.stale && w.t0 - prev.received >= limits.silence,
-      "pre-cut continuity");
-  }
+  let prev = prior?.last;
+  let generationStart = watch.attached;
   let generation = prior?.generation ?? 0;
   let epoch = prior?.epoch ?? 0;
   let ordinal = prior?.ordinal ?? 0;
   let applied = prior?.applied ?? watch.attached;
   let commit = prior?.commit ?? watch.attached;
   let lastStart = prior?.lastStart ?? -Infinity;
-  let sequence = prev?.sequence ?? -1;
+  let sequence = persistent ? (prev?.sequence ?? -1) : state.preCutSequence;
   let stale = 0, duplicates = 0, missing = 0;
   let primary = false, needsRound = recovering;
   let lastReceipt = prev?.received ?? watch.attached;
@@ -157,13 +155,37 @@ function judgeWatch(w, name, state, end, ledger, captures) {
     requireFact([e.received, e.committed, e.applied, e.ordinal].every(natural) &&
       e.ordinal > ordinal && e.received >= watch.attached && e.received <= e.committed &&
       e.committed <= e.applied && e.applied >= applied && e.applied <= watch.through &&
-      e.committed >= (recovering ? w.stop : watch.attached), "event clock");
+      (!recovering || e.applied > state.end), "event clock");
     // Commit and application are separately ordered. A paused reader can
     // apply an earlier change after the next one has already committed.
     requireFact(e.committed >= commit, "commit order");
     commit = e.committed;
     ordinal = e.ordinal;
     applied = e.applied;
+    // A continues to observe the previous session while the harness waits
+    // for its pre-cut metrics. These values cannot count towards recovery.
+    // Window membership follows application time. An earlier receipt may
+    // still be pending at the boundary or when the stop command is sent.
+    if (recovering && e.kind === "reading" && e.received < w.t0) {
+      requireFact(generation === prior.generation &&
+        e.generation === generation && e.epoch === epoch, "pre-cut event");
+      if (state.previousLedger.has(e.sequence)) {
+        verifyReading(e, state.previousWindow, state.previousLedger, state, true);
+      } else {
+        verifyReading(e, w, ledger, state, true);
+      }
+      requireFact(e.sequence >= sequence, "regressed sequence");
+      if (e.sequence === sequence) {
+        duplicates++;
+        continue;
+      }
+      requireFact(e.received >= lastReceipt && applied - lastReceipt < limits.stale, "pre-cut continuity");
+      missing += e.sequence - sequence - 1;
+      sequence = e.sequence;
+      lastReceipt = e.received;
+      prev = e;
+      continue;
+    }
     if (e.kind === "interrupt" || e.kind === "stale") {
       requireFact(!qualified, "interruption after recovery");
       if (e.kind === "interrupt") {
@@ -178,11 +200,14 @@ function judgeWatch(w, name, state, end, ledger, captures) {
           "stale boundary");
         needsRound = true;
       }
+      generationStart = e.committed;
       generation++;
       request = answer = first = last = null;
       count = 0;
     }
     requireFact(e.generation === generation && e.epoch === epoch, "old generation");
+    requireFact(e.kind === "interrupt" || e.kind === "stale" || e.received >= generationStart,
+      "receipt before generation");
     switch (e.kind) {
     case "interrupt": case "stale": break;
     case "discover": {
@@ -223,7 +248,8 @@ function judgeWatch(w, name, state, end, ledger, captures) {
         requireFact(e.received >= last.received && applied - last.received < limits.stale, "reading gap");
       } else {
         first = e;
-        if (needsRound || e.committed - lastReceipt >= limits.stale) {
+        // Discarded progress cannot extend B's deadline from attachment.
+        if (needsRound || e.committed - watch.attached >= limits.stale) {
           needsRound = true;
           answer = null;
         }
@@ -241,7 +267,12 @@ function judgeWatch(w, name, state, end, ledger, captures) {
       qualified = { at: applied, answer: answer.id, first: first.sequence };
     }
   }
-  requireFact(!recovering || stale === 1, "missing stale");
+  if (recovering) {
+    requireFact(w.stop - prev.received < limits.stale && w.t0 - prev.received >= limits.silence,
+      "pre-cut continuity");
+    requireFact(stale === 1, "missing stale");
+    state.preCutSequence = prev.sequence;
+  }
   requireFact(w.index || primary, "missing primary");
   requireFact(count >= limits.readings, "insufficient readings");
   requireFact(qualified, "missing qualifying round");
@@ -267,6 +298,7 @@ export function judgeTrial(trace) {
     for (const w of [trace.initial, ...trace.cycles]) {
       requireFact(w?.index === cycle && cycle <= limits.cycles, "cycle order");
       const end = boundary(w, state.end);
+      state.previousSession = state.session;
       const drops = serial(w, state, end);
       requireFact(Array.isArray(w.publications) && Array.isArray(w.captures), "missing ledger");
       const ledger = new Map();
@@ -297,6 +329,9 @@ export function judgeTrial(trace) {
         observer = unused.source === hosts.A ? "A" : "B";
         throw new Miss("unmatched request capture");
       }
+      state.previousWindow = w;
+      state.previousLedger = ledger;
+      state.previousRelease = cycle ? w.release : state.bootAt;
       state.end = end;
       cycle++;
     }

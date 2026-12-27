@@ -44,10 +44,16 @@ verification of the independent captures.
   held closed until return. Include the delay in the shared 90-second
   window. Record resource settlement time and residual count. A must
   stay live to the 120-second boundary, even if both observers finish early.
+  Assign A’s changes to windows by application time. Leave each sender
+  record in its original ledger. An old-session reading can still be
+  pending at the window boundary or reach A as the router shuts down.
+  Measure at least seven seconds of silence from the last valid receipt
+  to restoration. Both observers must advance beyond that sequence.
 - Keep the complete serial stream of boot markers, serving session ends,
   announcements and metrics in arrival order. Use a fresh session ID
   at re-announcement. Include every sample, including the last one before
-  each cut and at least two after each new announcement. Counter deltas
+  each cut and at least two after each new announcement
+  and strictly before the cycle ends. Counter deltas
   cover that last pre-cut sample through the final sample of each cycle.
   Totals cover this one boot through its last sample. The tail after it
   is unobserved. Unknown counters invalidate accounting. Two drops may
@@ -56,7 +62,8 @@ verification of the independent captures.
   unique sender record with device timestamp, boot, session, source, object,
   types, Channel and value. The entire send interval, computed as
   `deviceAt + clock.offset ± clock.uncertainty`, must be after restoration
-  or exactly at release, and no later than receipt. Use one offset and
+  or exactly at release, and no later than receipt. Between cycles use
+  the preceding release. Use one offset and
   a conservative uncertainty bound per window. Unattributable, repeated
   sender sequences cannot support this proof.
 - Identify A and B by process instance, runtime and watch, plus source,
@@ -64,7 +71,8 @@ verification of the independent captures.
   Each watch supplies its changes in local commit order, with receipt,
   commit, application, ordinal, recovery generation and transport epoch.
   Start both counters at zero. Advance the generation on stale or
-  interruption and the epoch on interruption. A stale transition does
+  interruption and the epoch on interruption. A queued receipt preceding
+  that boundary cannot enter the new generation. A stale transition does
   not require a link event. Only advancing readings count. Duplicate
   observations cannot reset age. Sequence gaps report missing values
   without attributing them to a particular queue.
@@ -75,7 +83,8 @@ verification of the independent captures.
   correlation. A Resolve has no requester field. Every new round uses
   a new UUID, including unanswered requests and across B restarts.
   The first reading after stale or an overdue first commit invalidates
-  earlier answers. Compare local ordinals on a tie. A later interruption
+  earlier answers. B’s six-second deadline runs from attachment even
+  if an interruption discards earlier readings. Compare local ordinals on a tie. A later interruption
   clears partial progress without moving the shared deadline.
 
 This checks normalized records. A hardware adapter still needs to establish
