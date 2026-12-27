@@ -10,6 +10,8 @@
     "main/DeviceSmokeSeam.swift",
     "main/EmbeddedApplication.swift",
     "main/ObjectModelModuleConsumer.swift",
+    "main/PresenceCheck.swift",
+    "main/PresenceSession.swift",
     "main/ProfileInterest.swift",
     "main/ProtocolModuleConsumer.swift",
     "main/StaticDeviceAgent.swift"

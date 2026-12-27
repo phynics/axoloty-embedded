@@ -430,7 +430,7 @@ A certificate needs a published Core tag and passing records for every check
 in the corresponding profile.
 
 - [Smoke and interoperability](../Profiles/esp32c6-zenoh/profile.json) covers
-  serial smoke, networking, two-device exchange, the C carrier, host interop
+  serial smoke, networking, two-device exchange, presence expiry, the C carrier, host interop
   and recovery from both router and Wi-Fi loss.
 - [Sensor node](../Profiles/esp32c6-sensor-node-zenoh/profile.json) requires
   normal operation, 100 recoveries and largest-frame handling on the same
@@ -441,3 +441,136 @@ requirements and [resource budgets](resource-budgets.md) for the measurements.
 
 See [recovery under load](recovery-load.md) for the separate unforced
 Wi-Fi, loss, latency, blackhole and interrupted exchange checks.
+
+## Two-board presence check
+
+The Zenoh smoke certificate requires a [two-board presence check](https://github.com/phynics/axoloty-embedded/issues/156).
+Each board runs its own network variant at the release source revision.
+The runner writes one record per board. A failed qualification after both
+images are verified blocks a previous pass until a successful rerun. The
+measurement mode leaves both records untouched. Neither the release image
+nor the sensor node enables this fixture.
+
+Use two boards and an isolated router. Set the usual private Wi-Fi settings,
+`AXOLOTY_ZENOH_HOST` and `AXOLOTY_ZENOH_PORT` for the direct route to the
+router. Set `PRESENCE_RELAY_PORT` and, if different, `PRESENCE_RELAY_HOST`
+for a TCP relay forwarding to that router. Only A uses this relay. B needs
+an uninterrupted path to judge absence. The commands below are operator
+inputs, the same synchronous shell commands as the sensor recovery runner.
+
+```sh
+export AXOLOTY_DEVICE_PORT=/dev/BOARD_A EMBEDDED_DEVICE_B=/dev/BOARD_B
+export SENSOR_OUTAGE_STOP_COMMAND='my-relay down'
+export SENSOR_OUTAGE_START_COMMAND='my-relay up'
+export SENSOR_OUTAGE_SECONDS=8
+heavy Tests/embedded/run-presence-test.sh
+```
+
+Run in the build environment with ESP-IDF, Node and Swift. Use
+`--build-only` without devices and `--run-only` to reuse the same proof
+directories at the same absolute paths. They default to
+`$AXOLOTY_SCRATCH/device/presence-a` and `$AXOLOTY_SCRATCH/device/presence-b`.
+The builds contain private settings. Keep binaries and logs private.
+
+The session loop polls Core's static runtime and refreshes one canonical
+IoSource every 5 s with a 45 s lease. Reopening a session sends an immediate
+Advertise, skips missed periods and keeps the original phase. The fixture
+samples network bring-up time for its boot epoch and rejects repeated
+epochs. A second logical source on A advertises without a lease. B advertises
+a local actor and establishes an Associate with the leased source. These
+three identities fill the check's three 256-byte runtime slots. Carrier
+bounds stay at 256/2048. This exercise cannot establish a seven-agent limit.
+
+The runner requires an observed short disconnect and return without a
+departure. It then resets A into the loader without a Deadvertise, waits
+for B's expiry and starts A again. B checks identity membership through
+Core's fixed state projection. The control must remain, and the returning
+source must fill the freed slot. Expiry age uses B's clock from its last
+accepted refresh through the first expiry poll. The validator allows
+100 ms of polling delay and rejects early expiry.
+
+Expiry removes the object, leaving its Associate row. The first Advertise
+after expiry fills a vacant slot. Core has no previous epoch there to replace,
+so the row can remain indefinitely. The check measures that residual window
+by resetting A again while the new lease is still live. B must observe
+Core's removal action and zero rows on the changed-epoch delivery. A pass
+does **not** demonstrate automatic Associate cleanup after lease expiry.
+
+### Observed presence under impairment
+
+The [two-board run](https://github.com/phynics/axoloty-embedded/issues/156#issuecomment-8106155745)
+used firmware `38748c17`, Core `5af91d0b` and Zenoh 1.10.2 on ESP32-C6.
+Each private network variant occupied 1,152,800 bytes. With a 45 s lease
+and a 5 s refresh interval, the observer saw a 12,098 ms gap across a
+short disconnect and expired the object 45,003 ms after the last refresh
+when the owner reset. The unleased control stayed in the table. The
+Associate remained for another 13,168 ms, until the second reset changed
+the live epoch. That interval depended on the test sequence.
+
+The sweep used the same two images. Each row covers one run, including
+startup and recovery. Sent includes session replays and periodic sends.
+Skipped periods count refresh opportunities without a send. The gap
+uses the observer's clock. The loss settings applied a
+10 ms delay and probabilistic drops of whole Zenoh batches, with seed 107.
+In the first 20 seconds at 1% and 5% the relay delayed 59 batches per run
+and dropped none. The 120 s runs reused that seed. Relay drops include
+both directions and can include control traffic.
+
+| Condition | Sent | Received | Skipped periods | Longest gap (ms) | Expiries | Relay drops |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blackhole 2 s | 5 | 5 | 0 | 5130 | 0 | 5 |
+| Blackhole 8 s | 6 | 5 | 0 | 10046 | 0 | 23 |
+| Blackhole 15 s | 8 | 5 | 0 | 16670 | 0 | 42 |
+| Blackhole 30 s | 11 | 5 | 0 | 31765 | 0 | 80 |
+| Blackhole 90 s | 24 | 6 | 0 | 91527 | 1 | 231 |
+| 1% for 20 s | 9 | 9 | 0 | 5135 | 0 | 0 |
+| 5% for 20 s | 9 | 9 | 0 | 5131 | 0 | 0 |
+| 10% for 20 s | 9 | 9 | 0 | 5120 | 0 | 1 |
+| Cut during refresh | 6 | 5 | 2 | 17012 | 0 | 1 |
+| 1% for 120 s | 28 | 27 | 0 | 10035 | 0 | 4 |
+| 5% for 120 s | 29 | 28 | 0 | 9896 | 0 | 16 |
+| 10% for 120 s | 29 | 27 | 0 | 10016 | 0 | 31 |
+
+The 30 s blackhole caused no departure. During the 90 s blackhole, B
+expired the peer once, then accepted its announcement and two renewals.
+Cutting a refresh after 198 of 212 bytes produced a 17,012 ms gap without
+a departure. Two periodic opportunities passed without a send.
+
+With a full table, Core can deliver an untracked peer's refresh repeatedly
+without scheduling expiry. The host regression covers this case. Size
+the table for every object whose expiry matters.
+
+Across the twelve runs, the owner had at least 120,496 bytes
+of free heap and 25,044 bytes of stack remaining.
+The observer minima were 114,764 and 24,920 bytes,
+respectively. Neither board reported a queue gap. These are observed
+minima in the presence fixture. The smoke and sensor release images
+require their own qualification.
+
+### Reproducing the impairment runs
+
+For each impairment, set `PRESENCE_MODE=measure`, a descriptive
+`PRESENCE_IMPAIRMENT` and the stop/start commands to apply and clear that
+impairment. Choose 1–120 seconds, for example 2, 8, 15, 30 or 90 for a
+blackhole, or apply 1–10 percent loss during the observation window.
+This mode observes recovery and skips the two resets. It produces no
+certificate. B's working evidence holds a timestamped JSON trace of both
+boards, including device and image identities, resource minima, queue-full
+notifications (which may coalesce), and accepted sends versus received
+Advertisements. Those counts include connection replays and exclude periods
+skipped while disconnected. They measure application delivery over the
+capture window, not packet loss. Each board also has its last serial log.
+Preview runs keep all records in working evidence.
+
+For a mid-exchange interruption, use the dedicated relay in `--zenoh`
+mode with only A connected. Set `PRESENCE_IMPAIRMENT=mid-exchange`.
+Use `tcp-relay.py --control "$socket" cut-refresh` to stop and
+`tcp-relay.py --control "$socket" up` to restore. The relay waits up to
+12 seconds for the next unfragmented batch containing both lease fields,
+sends the original length and part of the envelope, then closes the stream.
+The relay log records both byte counts. The outage timer starts after the
+cut. A timeout fails the run.
+
+Run `heavy Tests/embedded/run-presence-host-test.sh` against prepared Core
+and `heavy node --test Tests/embedded/test-presence-validator.mjs` for the
+hardware-free checks.
