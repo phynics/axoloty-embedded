@@ -46,7 +46,7 @@
 
 static z_owned_session_t zenoh_pico_open_sessions[AXOLOTY_ZENOH_MAX_SESSIONS];
 static z_owned_subscriber_t
-    zenoh_pico_declared_subscribers[AXOLOTY_ZENOH_MAX_SUBSCRIBERS][AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
+    zenoh_pico_declared_subscribers[AXOLOTY_ZENOH_MAX_SESSIONS][AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
 
 // zenoh-pico declares the part of a subscribed key before its first wildcard to
 // the router under a numeric id, and forgets the id when the last subscriber

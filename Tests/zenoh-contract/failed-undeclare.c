@@ -48,14 +48,34 @@ int main(void) {
     assert(axoloty_zenoh_close(session) == AXOLOTY_ZENOH_OK);
     assert(calls == 2 && record->queue == NULL);
 
-    // A failure during close must still release the session and every slot.
-    assert(axoloty_zenoh_open(&config, &session) == AXOLOTY_ZENOH_OK);
-    for (int i = 0; i < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; ++i) (void)subscribe(session);
+    // Fill every row of the backend's declaration table at once.
+    axoloty_zenoh_session_t *sessions[AXOLOTY_ZENOH_MAX_SESSIONS];
+    for (int row = 0; row < AXOLOTY_ZENOH_MAX_SESSIONS; ++row) {
+        assert(axoloty_zenoh_open(&config, &sessions[row]) == AXOLOTY_ZENOH_OK);
+        for (int i = 0; i < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; ++i) handle = subscribe(sessions[row]);
+        axoloty_zenoh_subscription_t *extra = NULL;
+        assert(axoloty_zenoh_subscribe(sessions[row], (const uint8_t *)"test/*", 6, &extra)
+               == AXOLOTY_ZENOH_CAPACITY_EXCEEDED);
+        assert(!extra);
+    }
+    // Reuse the final slot. Its old token must not remove the new declaration.
+    session = sessions[AXOLOTY_ZENOH_MAX_SESSIONS - 1];
+    assert(axoloty_zenoh_unsubscribe(session, handle) == AXOLOTY_ZENOH_OK);
+    (void)subscribe(session);
+    assert(axoloty_zenoh_unsubscribe(session, handle) == AXOLOTY_ZENOH_INVALID_ARGUMENT);
+
+    // A failed undeclare during close still releases every slot in that row.
     fail_next = 1;
-    assert(axoloty_zenoh_close(session) == AXOLOTY_ZENOH_TRANSPORT_ERROR);
-    assert(calls == 2 + AXOLOTY_ZENOH_MAX_SUBSCRIBERS);
-    assert(session->state == AXOLOTY_ZENOH_SESSION_CLOSED);
-    for (int i = 0; i < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; ++i) assert(!session->subscribers[i].queue);
+    for (int row = AXOLOTY_ZENOH_MAX_SESSIONS - 1; row >= 0; --row) {
+        session = sessions[row];
+        int before = calls;
+        axoloty_zenoh_result_t expected = row == AXOLOTY_ZENOH_MAX_SESSIONS - 1
+            ? AXOLOTY_ZENOH_TRANSPORT_ERROR : AXOLOTY_ZENOH_OK;
+        assert(axoloty_zenoh_close(session) == expected);
+        assert(calls == before + AXOLOTY_ZENOH_MAX_SUBSCRIBERS);
+        assert(session->state == AXOLOTY_ZENOH_SESSION_CLOSED);
+        for (int i = 0; i < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; ++i) assert(!session->subscribers[i].queue);
+    }
     puts("failed undeclare and session cleanup passed");
     return 0;
 }
