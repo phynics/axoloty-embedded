@@ -1035,7 +1035,7 @@ private struct EmbeddedZenohHostTest {
         let text = String(cString: json)
         for name in ["publishAttempts", "publishFailures", "framesReceived", "framesDropped",
                      "framesOversized", "framesDamaged", "pollErrors", "sessionOpens", "sessionCloses",
-                     "sessionFailures", "reconnectsObserved", "activeSubscriptions",
+                     "sessionFailures", "reconnectsObserved", "conversionFailures", "activeSubscriptions",
                      "activeSubscriptionsPeak"] {
             check(containsText(text, "\"\(name)\":"), "the report names \(name)")
         }

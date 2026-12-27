@@ -15,8 +15,8 @@
 // Zenoh and no SDK header so the host seam can check them without a board.
 //
 // A Zenoh callback runs on a Zenoh task. It claims its generation, copies one
-// bounded frame into facade-owned storage, and returns. It never calls Swift,
-// never allocates, and never keeps Zenoh memory.
+// bounded frame into facade-owned storage, and returns. It never calls Swift
+// or keeps Zenoh memory. Converting a nonempty payload allocates.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,6 +31,7 @@
 #include "zenoh-pico/net/session.h"
 
 #include "axoloty_zenoh.h"
+#include "carrier_diagnostics.h"
 #include "zenoh_checksum.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_sample_validation.h"
@@ -151,24 +152,32 @@ static void receive_sample(z_loaned_sample_t *sample, void *context) {
         key_length = z_string_len(key_string);
     }
 
+    const z_loaned_bytes_t *bytes = z_sample_payload(sample);
+    const size_t payload_length = z_bytes_len(bytes);
     z_owned_string_t payload_string;
     const void *payload = NULL;
-    size_t payload_length = 0;
     bool payload_copied = false;
-    if (z_bytes_to_string(z_sample_payload(sample), &payload_string) == 0) {
-        const z_loaned_string_t *payload_view = z_string_loan(&payload_string);
-        payload = (const void *)z_string_data(payload_view);
-        payload_length = z_string_len(payload_view);
+    if (!axoloty_zenoh_sample_fits(key, key_length, payload_length)) {
+        zenoh_pico_queue_note_oversized(queue);
+        goto done;
+    }
+    // Only the original loan can establish that the payload was empty.
+    // A local conversion error says nothing about its checksum or encoding.
+    if (payload_length != 0u) {
+        if (z_bytes_to_string(bytes, &payload_string) != 0) {
+            (void)carrier_diagnostics_add(CARRIER_METRIC_CONVERSION_FAILURES, 1u);
+            goto done;
+        }
         payload_copied = true;
+        const z_loaned_string_t *view = z_string_loan(&payload_string);
+        payload = z_string_data(view);
+        if (!payload || z_string_len(view) != payload_length) {
+            (void)carrier_diagnostics_add(CARRIER_METRIC_CONVERSION_FAILURES, 1u);
+            goto done;
+        }
     }
 
-    // The bounded-sample guard is the single admission rule: an empty key, an
-    // oversize key, an oversize payload, or a null buffer is dropped rather
-    // than truncated.
-    if (key_length == 0u || key_length > (size_t)INT32_MAX || payload_length > (size_t)INT32_MAX ||
-        !axoloty_zenoh_sample_is_valid(key, (int)key_length, payload, (int)payload_length)) {
-        zenoh_pico_queue_note_oversized(queue);
-    } else if (!sample_is_intact(sample, key, key_length, payload, payload_length)) {
+    if (!sample_is_intact(sample, key, key_length, payload, payload_length)) {
         zenoh_pico_queue_note_damaged(queue);
     } else {
         // The encoding is a hint and never decides admission. A label other than
@@ -180,6 +189,7 @@ static void receive_sample(z_loaned_sample_t *sample, void *context) {
         (void)zenoh_pico_queue_admit(queue, key, (uint32_t)key_length, payload, (uint32_t)payload_length);
     }
 
+done:
     if (payload_copied) z_string_drop(z_string_move(&payload_string));
     zenoh_pico_callback_leave(record);
 }

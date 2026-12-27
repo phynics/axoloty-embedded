@@ -5,6 +5,9 @@
 
 #include <stddef.h>
 
+/// Check the loan's original lengths before converting its payload.
+int axoloty_zenoh_sample_fits(const void *key, size_t key_length, size_t payload_length);
+
 /// Returns true only for a bounded, complete inbound Zenoh sample.
 ///
 /// Carrier mechanics only: this is the byte-bound guard the `zenoh-pico`
