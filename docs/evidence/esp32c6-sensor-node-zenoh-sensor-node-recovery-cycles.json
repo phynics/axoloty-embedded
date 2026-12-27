@@ -3,7 +3,1400 @@
   "profile": "esp32c6-sensor-node-zenoh",
   "check": "sensor-node-recovery-cycles",
   "tier": "device",
-  "status": "unexecuted",
-  "recordedAt": "2026-12-26",
-  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
+  "status": "passed",
+  "recordedAt": "2026-12-27",
+  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
+  "firmwareSHA256": "4684208993ec15fbec983264fdb7e2ff2abb6afe3d41b463351abe0c9f09d03d",
+  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
+  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+  "protocol": "202 metrics samples across 100 carrier outages in one boot, with host-observed Advertise, Resolve and readings before the first and after each",
+  "result": "202/202 passed",
+  "runtimeResourceMetrics": {
+    "mode": "recovery",
+    "samples": 202,
+    "readings": 1010,
+    "resolves": 101,
+    "minimumFreeHeapBytes": 252204,
+    "stackRemainingBytes": 19320,
+    "stackSizeBytes": 36864,
+    "readingLastUs": 3727,
+    "readingMaxUs": 4713,
+    "frameLastUs": 4393,
+    "frameMaxUs": 5174,
+    "recovery": {
+      "cycles": 100,
+      "maximumReadvertisedAfterMs": 16227,
+      "freeHeapAfterEachCycleBytes": [
+        279128,
+        278992,
+        278828,
+        278824,
+        278876,
+        278848,
+        278388,
+        278920,
+        278820,
+        278728,
+        278728,
+        278620,
+        278224,
+        278800,
+        278864,
+        278896,
+        278704,
+        278440,
+        278896,
+        278840,
+        278404,
+        278884,
+        278820,
+        278800,
+        278288,
+        278196,
+        278248,
+        278764,
+        278776,
+        278276,
+        278324,
+        278752,
+        278844,
+        278372,
+        278356,
+        278588,
+        278264,
+        278764,
+        278344,
+        278808,
+        278800,
+        278832,
+        278768,
+        278820,
+        278828,
+        278736,
+        278344,
+        278784,
+        278832,
+        278828,
+        278896,
+        278872,
+        278836,
+        278816,
+        278800,
+        278052,
+        278692,
+        278208,
+        278724,
+        278696,
+        278672,
+        278660,
+        278724,
+        278724,
+        278808,
+        278844,
+        278824,
+        278888,
+        278820,
+        278820,
+        278808,
+        275644,
+        278748,
+        278748,
+        278800,
+        278852,
+        278856,
+        278852,
+        278856,
+        278816,
+        278844,
+        278792,
+        278780,
+        278792,
+        278820,
+        278800,
+        278232,
+        278808,
+        278768,
+        278840,
+        278344,
+        278888,
+        278888,
+        278616,
+        278812,
+        278812,
+        278812,
+        278784,
+        278684,
+        278672
+      ],
+      "outages": [
+        {
+          "outageMs": 10086,
+          "sessionEndedAfterMs": 2023,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 3812,
+          "freeHeapAfterBytes": 279128,
+          "minimumFreeHeapBytes": 272608,
+          "stackRemainingBytes": 19464
+        },
+        {
+          "outageMs": 10101,
+          "sessionEndedAfterMs": 3975,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 5606,
+          "freeHeapAfterBytes": 278992,
+          "minimumFreeHeapBytes": 254752,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10078,
+          "sessionEndedAfterMs": 1938,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14543,
+          "freeHeapAfterBytes": 278828,
+          "minimumFreeHeapBytes": 254752,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10099,
+          "sessionEndedAfterMs": 3939,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9054,
+          "freeHeapAfterBytes": 278824,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10256,
+          "sessionEndedAfterMs": 1954,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 6947,
+          "freeHeapAfterBytes": 278876,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10131,
+          "sessionEndedAfterMs": 3918,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9105,
+          "freeHeapAfterBytes": 278848,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10223,
+          "sessionEndedAfterMs": 1967,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 12160,
+          "freeHeapAfterBytes": 278388,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10232,
+          "sessionEndedAfterMs": 1923,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 6864,
+          "freeHeapAfterBytes": 278920,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10103,
+          "sessionEndedAfterMs": 3947,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1455,
+          "freeHeapAfterBytes": 278820,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 2041,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 12269,
+          "freeHeapAfterBytes": 278728,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10078,
+          "sessionEndedAfterMs": 3901,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1398,
+          "freeHeapAfterBytes": 278728,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10078,
+          "sessionEndedAfterMs": 1938,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4542,
+          "freeHeapAfterBytes": 278620,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10098,
+          "sessionEndedAfterMs": 3991,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 13141,
+          "freeHeapAfterBytes": 278224,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10123,
+          "sessionEndedAfterMs": 1913,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9354,
+          "freeHeapAfterBytes": 278800,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10082,
+          "sessionEndedAfterMs": 3989,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4252,
+          "freeHeapAfterBytes": 278864,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10242,
+          "sessionEndedAfterMs": 1964,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 6898,
+          "freeHeapAfterBytes": 278896,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10204,
+          "sessionEndedAfterMs": 3961,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 8925,
+          "freeHeapAfterBytes": 278704,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10178,
+          "sessionEndedAfterMs": 1950,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14414,
+          "freeHeapAfterBytes": 278440,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10086,
+          "sessionEndedAfterMs": 3907,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 13283,
+          "freeHeapAfterBytes": 278896,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10102,
+          "sessionEndedAfterMs": 3983,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1462,
+          "freeHeapAfterBytes": 278840,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 1888,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9553,
+          "freeHeapAfterBytes": 278404,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10083,
+          "sessionEndedAfterMs": 1978,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4576,
+          "freeHeapAfterBytes": 278884,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10084,
+          "sessionEndedAfterMs": 3927,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4105,
+          "freeHeapAfterBytes": 278820,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 1911,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 5751,
+          "freeHeapAfterBytes": 278800,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 3987,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1500,
+          "freeHeapAfterBytes": 278288,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10068,
+          "sessionEndedAfterMs": 1964,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2152,
+          "freeHeapAfterBytes": 278196,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 3903,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1403,
+          "freeHeapAfterBytes": 278248,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10156,
+          "sessionEndedAfterMs": 1963,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 11013,
+          "freeHeapAfterBytes": 278764,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10091,
+          "sessionEndedAfterMs": 3937,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4139,
+          "freeHeapAfterBytes": 278776,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10070,
+          "sessionEndedAfterMs": 2006,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 7122,
+          "freeHeapAfterBytes": 278276,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10090,
+          "sessionEndedAfterMs": 3989,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 6014,
+          "freeHeapAfterBytes": 278324,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10174,
+          "sessionEndedAfterMs": 1959,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14668,
+          "freeHeapAfterBytes": 278752,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 3987,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9099,
+          "freeHeapAfterBytes": 278844,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10081,
+          "sessionEndedAfterMs": 1944,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4568,
+          "freeHeapAfterBytes": 278372,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10070,
+          "sessionEndedAfterMs": 3911,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1497,
+          "freeHeapAfterBytes": 278356,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10070,
+          "sessionEndedAfterMs": 1954,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2204,
+          "freeHeapAfterBytes": 278588,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10082,
+          "sessionEndedAfterMs": 3962,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 3257,
+          "freeHeapAfterBytes": 278264,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10081,
+          "sessionEndedAfterMs": 1992,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4581,
+          "freeHeapAfterBytes": 278764,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 3918,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1407,
+          "freeHeapAfterBytes": 278344,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10072,
+          "sessionEndedAfterMs": 1956,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4587,
+          "freeHeapAfterBytes": 278808,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 3912,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1435,
+          "freeHeapAfterBytes": 278800,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 1965,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2194,
+          "freeHeapAfterBytes": 278832,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10103,
+          "sessionEndedAfterMs": 3954,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1453,
+          "freeHeapAfterBytes": 278768,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10091,
+          "sessionEndedAfterMs": 1977,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 12150,
+          "freeHeapAfterBytes": 278820,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10129,
+          "sessionEndedAfterMs": 4002,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1470,
+          "freeHeapAfterBytes": 278828,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10075,
+          "sessionEndedAfterMs": 2041,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2260,
+          "freeHeapAfterBytes": 278736,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10078,
+          "sessionEndedAfterMs": 3931,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1432,
+          "freeHeapAfterBytes": 278344,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10103,
+          "sessionEndedAfterMs": 1989,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 12123,
+          "freeHeapAfterBytes": 278784,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10073,
+          "sessionEndedAfterMs": 3950,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9096,
+          "freeHeapAfterBytes": 278832,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 1894,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4510,
+          "freeHeapAfterBytes": 278828,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10094,
+          "sessionEndedAfterMs": 3966,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4143,
+          "freeHeapAfterBytes": 278896,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10086,
+          "sessionEndedAfterMs": 1896,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9385,
+          "freeHeapAfterBytes": 278872,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10077,
+          "sessionEndedAfterMs": 3907,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 7185,
+          "freeHeapAfterBytes": 278836,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 1916,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4726,
+          "freeHeapAfterBytes": 278816,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10089,
+          "sessionEndedAfterMs": 3979,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4151,
+          "freeHeapAfterBytes": 278800,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10069,
+          "sessionEndedAfterMs": 1908,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2105,
+          "freeHeapAfterBytes": 278052,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10078,
+          "sessionEndedAfterMs": 3975,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14268,
+          "freeHeapAfterBytes": 278692,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10104,
+          "sessionEndedAfterMs": 1966,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2388,
+          "freeHeapAfterBytes": 278208,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10092,
+          "sessionEndedAfterMs": 3917,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1394,
+          "freeHeapAfterBytes": 278724,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10093,
+          "sessionEndedAfterMs": 1931,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 5993,
+          "freeHeapAfterBytes": 278696,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10090,
+          "sessionEndedAfterMs": 3921,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4378,
+          "freeHeapAfterBytes": 278672,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10076,
+          "sessionEndedAfterMs": 1911,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2097,
+          "freeHeapAfterBytes": 278660,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 3910,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1425,
+          "freeHeapAfterBytes": 278724,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10082,
+          "sessionEndedAfterMs": 1995,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 12222,
+          "freeHeapAfterBytes": 278724,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10102,
+          "sessionEndedAfterMs": 3931,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1429,
+          "freeHeapAfterBytes": 278808,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10081,
+          "sessionEndedAfterMs": 1946,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 10894,
+          "freeHeapAfterBytes": 278844,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10096,
+          "sessionEndedAfterMs": 3920,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 475,
+          "freeHeapAfterBytes": 278824,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10071,
+          "sessionEndedAfterMs": 1937,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 833,
+          "freeHeapAfterBytes": 278888,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 3952,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 3199,
+          "freeHeapAfterBytes": 278820,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 1932,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4768,
+          "freeHeapAfterBytes": 278820,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10080,
+          "sessionEndedAfterMs": 3946,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4098,
+          "freeHeapAfterBytes": 278808,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10075,
+          "sessionEndedAfterMs": 1984,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14051,
+          "freeHeapAfterBytes": 275644,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 3961,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4443,
+          "freeHeapAfterBytes": 278748,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10081,
+          "sessionEndedAfterMs": 1888,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14504,
+          "freeHeapAfterBytes": 278748,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10076,
+          "sessionEndedAfterMs": 3915,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14118,
+          "freeHeapAfterBytes": 278800,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10100,
+          "sessionEndedAfterMs": 1963,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 3954,
+          "freeHeapAfterBytes": 278852,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10081,
+          "sessionEndedAfterMs": 3957,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4144,
+          "freeHeapAfterBytes": 278856,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 1914,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 16106,
+          "freeHeapAfterBytes": 278852,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10093,
+          "sessionEndedAfterMs": 3870,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1422,
+          "freeHeapAfterBytes": 278856,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10072,
+          "sessionEndedAfterMs": 1955,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4536,
+          "freeHeapAfterBytes": 278816,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10076,
+          "sessionEndedAfterMs": 4023,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9416,
+          "freeHeapAfterBytes": 278844,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10094,
+          "sessionEndedAfterMs": 1978,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4773,
+          "freeHeapAfterBytes": 278792,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10069,
+          "sessionEndedAfterMs": 3935,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4113,
+          "freeHeapAfterBytes": 278780,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10086,
+          "sessionEndedAfterMs": 1948,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2101,
+          "freeHeapAfterBytes": 278792,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 3974,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 14139,
+          "freeHeapAfterBytes": 278820,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10071,
+          "sessionEndedAfterMs": 1958,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4546,
+          "freeHeapAfterBytes": 278800,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 3967,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4126,
+          "freeHeapAfterBytes": 278232,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10068,
+          "sessionEndedAfterMs": 1979,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 9584,
+          "freeHeapAfterBytes": 278808,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10074,
+          "sessionEndedAfterMs": 3975,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4201,
+          "freeHeapAfterBytes": 278768,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10083,
+          "sessionEndedAfterMs": 1940,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 16227,
+          "freeHeapAfterBytes": 278840,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10191,
+          "sessionEndedAfterMs": 3957,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 12851,
+          "freeHeapAfterBytes": 278344,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10153,
+          "sessionEndedAfterMs": 1992,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 7067,
+          "freeHeapAfterBytes": 278888,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10093,
+          "sessionEndedAfterMs": 3918,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1400,
+          "freeHeapAfterBytes": 278888,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10125,
+          "sessionEndedAfterMs": 1939,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4480,
+          "freeHeapAfterBytes": 278616,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10101,
+          "sessionEndedAfterMs": 3976,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 1493,
+          "freeHeapAfterBytes": 278812,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10093,
+          "sessionEndedAfterMs": 1905,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 8535,
+          "freeHeapAfterBytes": 278812,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10085,
+          "sessionEndedAfterMs": 3956,
+          "sessionEndedStages": [
+            "serving",
+            "connect"
+          ],
+          "readvertisedAfterMs": 2891,
+          "freeHeapAfterBytes": 278812,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 1942,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4563,
+          "freeHeapAfterBytes": 278784,
+          "minimumFreeHeapBytes": 254492,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 4027,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4730,
+          "freeHeapAfterBytes": 278684,
+          "minimumFreeHeapBytes": 252204,
+          "stackRemainingBytes": 19320
+        },
+        {
+          "outageMs": 10079,
+          "sessionEndedAfterMs": 1966,
+          "sessionEndedStages": [
+            "serving",
+            "connect",
+            "connect"
+          ],
+          "readvertisedAfterMs": 4551,
+          "freeHeapAfterBytes": 278672,
+          "minimumFreeHeapBytes": 252204,
+          "stackRemainingBytes": 19320
+        }
+      ],
+      "sessions": 257,
+      "freeHeapLossBytes": 40
+    },
+    "deviceBoots": 1
+  },
+  "configuration": {
+    "name": "production",
+    "sdkconfigSha256": "3e14e6acd8df3ff2a35dd6d13aeba1a687787f388a71d0b85765e787e82378bc",
+    "networkConfigured": true,
+    "networkSettings": "flash"
+  },
+  "firmwareImageBytes": 762944
 }

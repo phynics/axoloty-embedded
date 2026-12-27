@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 2,
+  "mode": "release",
+  "profile": "esp32c6-sensor-node-zenoh",
+  "application": "sensor-node",
+  "platform": "esp32c6-idf",
+  "board": "ESP32-C6-DevKitC-1",
+  "transport": {
+    "name": "zenoh-pico",
+    "backend": "eclipse-zenoh/zenoh-pico",
+    "component": "eclipse-zenoh/zenoh-pico",
+    "version": "1.10.2",
+    "revision": "6a881c21dad1f778d0529eb9f297bea339016526",
+    "versionSource": "Platforms/esp32c6-idf/dependencies/zenoh-pico.lock.json"
+  },
+  "compatibility": {
+    "scope": "profile",
+    "status": "qualified",
+    "description": "Profile esp32c6-sensor-node-zenoh is qualified against Axoloty 1.8.0 (5af91d0b15d7) on ESP32-C6-DevKitC-1."
+  },
+  "axoloty": {
+    "version": "1.8.0",
+    "tag": "v1.8.0",
+    "sha": "5af91d0b15d71423c8db63ef00768813216399e1",
+    "dirty": false,
+    "contractSha256": "8c94b7edf5dede29592121decc5aba2f2e66e68cd540195c327e78165bcd9014"
+  },
+  "embedded": {
+    "version": "1.8.0-embedded.1",
+    "sha": "11869a8f3f8ad76e979615a86917decc127f04a2",
+    "dirty": false
+  },
+  "toolchain": {
+    "swift": "Swift version 6.4.4 (swift-6.4.4-RELEASE)\nTarget: x86_64-unknown-linux-gnu",
+    "sdk": "ESP-IDF v5.4",
+    "target": "esp32c6"
+  },
+  "configurationFingerprint": "b1fab708452af772adf23fc5127c39a709ddf4efb388f60bf560a16aeb29952e",
+  "image": {
+    "path": "axoloty-swift.bin",
+    "sha256": "4684208993ec15fbec983264fdb7e2ff2abb6afe3d41b463351abe0c9f09d03d",
+    "byteCount": 762944
+  },
+  "resources": {
+    "available": true,
+    "report": {
+      "schemaVersion": 1,
+      "kind": "build-size",
+      "profile": "esp32c6-sensor-node-zenoh",
+      "application": "sensor-node",
+      "platform": "esp32c6-idf",
+      "transport": "zenoh-pico",
+      "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+      "configuration": {
+        "name": "production",
+        "sdkconfigSha256": "3e14e6acd8df3ff2a35dd6d13aeba1a687787f388a71d0b85765e787e82378bc",
+        "networkConfigured": true,
+        "networkSettings": "flash"
+      },
+      "metrics": {
+        "imageBytes": 762944,
+        "flashTextBytes": 605782,
+        "flashRodataBytes": 52468,
+        "iramTextBytes": 91720,
+        "initializedDataBytes": 12869,
+        "dramBssBytes": 35595,
+        "staticRamBytes": 140184
+      },
+      "image": {
+        "bytes": 762944,
+        "sha256": "4684208993ec15fbec983264fdb7e2ff2abb6afe3d41b463351abe0c9f09d03d",
+        "appPartitionBytes": 2031616,
+        "partitionHeadroomBytes": 1268672
+      },
+      "budgets": {
+        "basis": "production reference application sensor-node, build configuration production, measured with the network stack linked (sizing-only placeholder header) on Core 78f485fcfdc0 at firmware revision 71cd8fb (2026-11-02); build budgets are measured plus 10 percent rounded up to the next KiB, runtime floors are the lowest of the normal and recovery runs minus 10 percent rounded down to the next KiB",
+        "build": {
+          "imageBytes": 814080,
+          "flashTextBytes": 642048,
+          "staticRamBytes": 153600,
+          "dramBssBytes": 38912
+        }
+      },
+      "enforcement": {
+        "status": "passed",
+        "results": [
+          {
+            "metric": "imageBytes",
+            "measured": 762944,
+            "budget": 814080,
+            "headroomBytes": 51136,
+            "passed": true
+          },
+          {
+            "metric": "flashTextBytes",
+            "measured": 605782,
+            "budget": 642048,
+            "headroomBytes": 36266,
+            "passed": true
+          },
+          {
+            "metric": "staticRamBytes",
+            "measured": 140184,
+            "budget": 153600,
+            "headroomBytes": 13416,
+            "passed": true
+          },
+          {
+            "metric": "dramBssBytes",
+            "measured": 35595,
+            "budget": 38912,
+            "headroomBytes": 3317,
+            "passed": true
+          }
+        ]
+      }
+    }
+  },
+  "qualification": {
+    "status": "qualified",
+    "requiredChecks": [
+      {
+        "check": "sensor-node-runtime",
+        "artifact": "release",
+        "records": 1,
+        "units": 1
+      },
+      {
+        "check": "sensor-node-recovery-cycles",
+        "artifact": "release",
+        "records": 1,
+        "units": 1
+      },
+      {
+        "check": "sensor-node-largest-frame",
+        "artifact": "release",
+        "records": 1,
+        "units": 1
+      }
+    ],
+    "outstanding": [],
+    "evidence": [
+      {
+        "path": "docs/evidence/esp32c6-sensor-node-zenoh-sensor-node-largest-frame.json",
+        "check": "sensor-node-largest-frame",
+        "tier": "device",
+        "status": "passed",
+        "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+        "firmwareSHA256": "4684208993ec15fbec983264fdb7e2ff2abb6afe3d41b463351abe0c9f09d03d",
+        "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
+        "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8"
+      },
+      {
+        "path": "docs/evidence/esp32c6-sensor-node-zenoh-sensor-node-recovery-cycles.json",
+        "check": "sensor-node-recovery-cycles",
+        "tier": "device",
+        "status": "passed",
+        "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+        "firmwareSHA256": "4684208993ec15fbec983264fdb7e2ff2abb6afe3d41b463351abe0c9f09d03d",
+        "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
+        "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8"
+      },
+      {
+        "path": "docs/evidence/esp32c6-sensor-node-zenoh-sensor-node-recovery.json",
+        "check": "sensor-node-recovery",
+        "tier": "device",
+        "status": "unexecuted",
+        "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
+      },
+      {
+        "path": "docs/evidence/esp32c6-sensor-node-zenoh-sensor-node-runtime.json",
+        "check": "sensor-node-runtime",
+        "tier": "device",
+        "status": "passed",
+        "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+        "firmwareSHA256": "4684208993ec15fbec983264fdb7e2ff2abb6afe3d41b463351abe0c9f09d03d",
+        "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
+        "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8"
+      }
+    ]
+  }
+}
