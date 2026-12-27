@@ -81,7 +81,7 @@ int host_carrier_diagnostics_tests(void) {
     if (!check(strstr(report, "{\"publishAttempts\":0,\"publishFailures\":0,\"framesReceived\":0,"
                               "\"framesDropped\":0,\"framesOversized\":0,\"framesDamaged\":0,\"pollErrors\":0,"
                               "\"sessionOpens\":0,\"sessionCloses\":0,\"sessionFailures\":0,"
-                              "\"reconnectsObserved\":0,\"activeSubscriptions\":0,"
+                              "\"reconnectsObserved\":0,\"conversionFailures\":0,\"activeSubscriptions\":0,"
                               "\"activeSubscriptionsPeak\":0}") == report,
                "the reset report is exactly the zero report")) return 0;
 
@@ -105,6 +105,7 @@ int host_carrier_diagnostics_tests(void) {
         CARRIER_METRIC_POLL_ERRORS,
         CARRIER_METRIC_SESSION_OPENS,        CARRIER_METRIC_SESSION_CLOSES,
         CARRIER_METRIC_SESSION_FAILURES,     CARRIER_METRIC_RECONNECTS_OBSERVED,
+        CARRIER_METRIC_CONVERSION_FAILURES,
     };
     for (int index = 0; index < CARRIER_METRIC_COUNT; ++index) {
         if (!check(carrier_diagnostics_add(metrics[index], 1u),
@@ -170,7 +171,7 @@ int host_carrier_diagnostics_tests(void) {
     static const char *const names[CARRIER_METRIC_COUNT] = {
         "publishAttempts", "publishFailures", "framesReceived", "framesDropped",
         "framesOversized", "framesDamaged", "pollErrors", "sessionOpens", "sessionCloses",
-        "sessionFailures", "reconnectsObserved",
+        "sessionFailures", "reconnectsObserved", "conversionFailures",
     };
     for (int index = 0; index < CARRIER_METRIC_COUNT; ++index) {
         if (!check(parse_field(report, names[index]) == (uint32_t)(index + 1),

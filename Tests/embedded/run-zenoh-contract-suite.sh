@@ -29,7 +29,13 @@ transport_main="$repo_root/Transports/zenoh-pico/main"
 component="$repo_root/Platforms/esp32c6-idf/components/zenoh_pico"
 bounds_include="$repo_root/Tests/host-carrier-bounds/include"
 
-for tool in clang swift cmake node python3 git curl unzip tar pkg-config; do
+# --receive-only needs no router, host publisher or Swift after Core preparation.
+case "$*" in
+    "") extra_tools="swift curl unzip pkg-config" ;;
+    --receive-only) extra_tools="" ;;
+    *) echo "usage: $0 [--receive-only]" >&2; exit 64 ;;
+esac
+for tool in clang cmake node python3 git tar $extra_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
         echo "Zenoh contract suite requires '$tool'" >&2
         exit 69
@@ -49,8 +55,6 @@ report=${AXOLOTY_PREPARATION_REPORT:-"$scratch/core-preparation.json"}
 }
 "$repo_root/Tools/prepare-zenoh-pico.sh" >&2
 pico="$scratch/zenoh-pico"
-zenohd_dir=$("$script_dir/provision-zenohd.sh" "$scratch/zenohd")
-zenoh_c=$("$script_dir/provision-zenoh-c.sh" "$scratch/zenoh-host")
 
 core_dir=$(node -p 'require(process.argv[1]).core.sourceDir' "$report")
 core_sha=$(node -p 'require(process.argv[1]).core.sha' "$report")
@@ -165,6 +169,16 @@ compile diagnostics.o -c "$transport_main/carrier_diagnostics.c"
 compile queue.o -c "$transport_main/zenoh_pico_queue.c"
 compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
+# Drive the callback directly so the failed allocation can only belong to
+# the conversion. Leave the shared library and the other tests untouched.
+compile receive-sample "$harness/receive-sample.c" -Wl,--wrap=z_malloc \
+    "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
+    "$pico_library" -lpthread -lrt -lm
+"$backend/receive-sample"
+[ -n "$extra_tools" ] || exit 0
+
+zenohd_dir=$("$script_dir/provision-zenohd.sh" "$scratch/zenohd")
+zenoh_c=$("$script_dir/provision-zenoh-c.sh" "$scratch/zenoh-host")
 compile contract.o -c "$harness/backend/contract_backend.c"
 clang -shared -Wl,--version-script="$work/exports.map" -Wl,--no-undefined \
     -o "$backend/libaxoloty_zenoh_pico.so" \
