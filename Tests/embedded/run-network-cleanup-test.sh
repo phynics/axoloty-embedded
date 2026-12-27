@@ -22,9 +22,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # No opt-in is the MQTT policy. Also exercise the Zenoh selection.
-for policy in default extended; do
+for policy in default extended timed; do
     set --
     if [ "$policy" = extended ]; then set -- -DAXOLOTY_EXTENDED_WIFI_RETRY=1; fi
+    if [ "$policy" = timed ]; then set -- -DAXOLOTY_EXTENDED_WIFI_RETRY=1 -DAXOLOTY_LOAD_TIMING=1; fi
     "$compiler" "$@" -std=gnu11 -O1 -g -Wall -Wextra -Werror \
         -I "$script_dir/fixtures/network-cleanup" \
         -I "$repo_root/Platforms/esp32c6-idf/main" \

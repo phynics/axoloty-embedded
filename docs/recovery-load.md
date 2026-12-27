@@ -99,6 +99,35 @@ and the corresponding `up` as the two outage commands. A down relay closes
 existing streams and immediately closes new connections. Put the host
 observer on the router side of the relay.
 
+## Diagnose long gaps
+
+For [#107](https://github.com/phynics/axoloty-embedded/issues/107), run the
+recipe in a fresh bench directory with `export AXOLOTY_LOAD_TIMING=1` set
+before both the build and the runner. Start with `wifi-unforced`. Rebuild
+older fixtures to generate `recovery-load-build.json`. The runner checks
+the mode and image digest before flashing and checks the boot marker
+again on startup. A timing run writes private
+`diagnostic-<check>.json` and `timing.json` files in the run directory.
+It cannot qualify the release or clear a previous failed check.
+
+Find the two reports around a gap in `serial.log`. Match their first request
+numbers to `intervals` in `timing.json`. Compare elapsed microseconds on each
+clock. The clock origins differ.
+
+- Each device interval includes the current four publish calls and the
+  preceding burst's report, polls, other output, flush and delay. The first
+  report has no previous interval. Retry calls run on a separate task and
+  can overlap these measurements. Only the first 32 completed calls are
+  retained. Check `missingRetries` before drawing conclusions.
+- A large `readPause` points to a gap between host reads. `readCall` measures
+  the read itself and `readToLedger` includes line handling after that read.
+  Buffering can also affect the difference between host and device intervals.
+  The qualification check clips its measured gap to the observation window.
+
+Retain failed attempts. Record the private image size and extra serial bytes.
+Repeat with the variable unset, a new bench directory and an ordinary build
+to measure the effect of instrumentation. The 1,000 ms criterion still applies.
+
 ## What a pass measures
 
 Each check is a required variant record, tied to the queried unit, staged

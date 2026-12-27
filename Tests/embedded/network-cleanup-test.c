@@ -135,6 +135,9 @@ esp_err_t esp_wifi_stop(void) {
     return ESP_OK;
 }
 esp_err_t esp_wifi_connect(void) {
+#ifdef AXOLOTY_LOAD_TIMING
+    if (axoloty_network_unforced_retries()) now_ms += 2;
+#endif
     ++connect_calls;
     associated = 1;
     if (!ip_never_arrives) post(IP_EVENT, IP_EVENT_STA_GOT_IP);
@@ -280,6 +283,14 @@ int main(void) {
     }
     if (axoloty_network_ip_acquisitions() != 2 || axoloty_network_unforced_retries() != 30)
         fail("no recovery after a long outage");
+#ifdef AXOLOTY_LOAD_TIMING
+    AxolotyRetryTiming timing;
+    for (unsigned i = 0; i < 30; ++i) {
+        if (!axoloty_network_retry_timing(i, &timing) || timing.duration_us != 2000U)
+            fail("missing or incorrect driver duration");
+    }
+    if (axoloty_network_retry_timing(30, &timing)) fail("extra driver duration");
+#endif
     if (axoloty_network_cleanup() != 1 || retry_callback) fail("retry timer outlived teardown");
 
     bring_up();

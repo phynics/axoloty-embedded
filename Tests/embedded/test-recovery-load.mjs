@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { evaluateLoad, parseBurst, scenarios } from "./recovery-load-validator.mjs";
+import { checkLoadBuild, loadBuildReport, loadTiming } from "./recovery-load-timing.mjs";
+import { evaluateLoad, offerWindow, parseBurst, scenarios } from "./recovery-load-validator.mjs";
 
 const profile = JSON.parse(fs.readFileSync(new URL("../../Profiles/esp32c6-zenoh/profile.json", import.meta.url)));
 for (const scenario of scenarios) {
@@ -11,6 +12,61 @@ for (const scenario of scenarios) {
 }
 assert.throws(() => parseBurst("load:tx 1 16 1 0", 1));
 assert.throws(() => parseBurst("load:tx 5 1", 1));
+
+// The host must select the evidence destination before the first UART
+// line. Losing USB at boot must not turn a diagnostic into qualification.
+const provenance = { artifact: { sha256: "c".repeat(64) } };
+const commands = timed => ["network_bootstrap.c", "zenoh_carrier_scenario_device.c"].map(file => ({
+  file: "/src/" + file,
+  command: "cc -DAXOLOTY_QUALIFICATION_CARRIER_SCENARIO=1" + (timed ? " -DAXOLOTY_LOAD_TIMING=1" : "")
+}));
+const diagnostic = loadBuildReport(commands(true), provenance);
+const ordinary = loadBuildReport(commands(false), provenance);
+assert.deepEqual(checkLoadBuild(diagnostic, "1"), { image: { sha256: provenance.artifact.sha256 }, timing: true });
+assert.equal(checkLoadBuild(ordinary).timing, false);
+assert.throws(() => checkLoadBuild(diagnostic));
+assert.throws(() => checkLoadBuild(ordinary, "1"));
+assert.throws(() => checkLoadBuild(ordinary, "yes"));
+assert.throws(() => checkLoadBuild({ timing: false }));
+assert.throws(() => loadBuildReport([], provenance));
+assert.throws(() => loadBuildReport([commands(true)[0], commands(false)[1]], provenance));
+
+// Original failure. Keep the adjacent report interval distinct from the
+// interval clipped to the beginning of the hold.
+const gap = [{ at: 9644 }, { at: 17752 }];
+assert.equal(offerWindow(gap, 9644, 17753).maxOfferGapMs, 8108);
+assert.equal(offerWindow(gap, 9666, 17753).maxOfferGapMs, 8086);
+
+// Identical host gap, once with a stalled host and once with a slow publish.
+// The retry overlaps the load task. Its time must not be subtracted again.
+for (const hostStalled of [true, false]) {
+  const timing = loadTiming();
+  timing.onRead(1000, 1010);
+  timing.burst(1, "2000000 5 5 5 5 0 0 0 0 0 0 0 0 0", 1100);
+  if (!hostStalled) {
+    for (let us = 26010; us < 8108000; us += 25000) timing.onRead(us, us + 10);
+  }
+  timing.onRead(8109000, 8109010);
+  timing.retry("load:retry 1 2050000 35000");
+  const end = hostStalled ? 2108000 : 10108000;
+  const publish = hostStalled ? 1000 : 8001000;
+  timing.burst(5, [end, publish, 100, 100, 100, 2, 200, 200, 0, 0, 5000, 100, 200, 100000].join(" "), 8109100);
+  const { intervals, maximaUs, missingRetries } = timing.report(2);
+  assert.equal(maximaUs.hostGap, 8108000);
+  assert.equal(maximaUs.deviceGap, end - 2000000);
+  assert.equal(maximaUs.publish, publish);
+  assert.equal(maximaUs.readPause > 8000000, hostStalled);
+  assert.equal(maximaUs.readCall, 10);
+  assert.equal(maximaUs.readToLedger, 90);
+  assert.equal(maximaUs.retry, 35000);
+  assert.equal(missingRetries, 1);
+  assert.equal(intervals[1].hostMinusDevice, hostStalled ? 8000000 : 0);
+  assert.equal(intervals[1].remainder, 1000);
+  assert.deepEqual(intervals[1].poll, [200, 200]);
+  assert.throws(() => timing.retry("load:retry 1 2050000 35000"));
+  assert.throws(() => timing.burst(9, "10 20", 8200000));
+  assert.throws(() => timing.burst(9, "10 1 2 3 4 1 0 0 0 0 0 0 0 0", 8200000));
+}
 
 function fixture(scenario) {
   const { mode, seconds, loss, latencyMs } = scenario;
@@ -69,6 +125,15 @@ for (const scenario of scenarios) {
   const stale = evaluateLoad(scenario, buffered);
   assert.deepEqual(stale.problems, ["no sustained two-way recovery"]);
   assert.equal(stale.measurement.recoveryMs, 300);
+  for (const gapMs of [1000, 1001]) {
+    const boundary = structuredClone(trace);
+    for (const burst of boundary.bursts.slice(-3)) burst.at += gapMs - 100;
+    for (const reply of boundary.replies.slice(-3)) reply.at += gapMs - 100;
+    boundary.drain.at += gapMs - 100;
+    const verdict = evaluateLoad(scenario, boundary);
+    assert.equal(verdict.measurement.maxOfferGapMs, gapMs);
+    assert.deepEqual(verdict.problems, gapMs === 1000 ? [] : ["no sustained load through recovery"]);
+  }
   // A long pause just after the return must fail even within the 60 s
   // deadline. Check the gap before the first and before the third echo.
   for (const count of [3, 1]) {
