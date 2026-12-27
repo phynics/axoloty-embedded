@@ -157,6 +157,6 @@ private func runDiscover(_ capabilities: EmbeddedCapabilities) {
 enum SensorConformance {
     static func main() {
         precondition(CommandLine.arguments[1] == (sensorNodeWireProfile() == .axoloty1CBOR ? "zenoh" : "mqtt"))
-        withCarrier(runDiscover)
+        withCarrier(CommandLine.arguments[2] == "discover" ? runDiscover : runBoundaries)
     }
 }

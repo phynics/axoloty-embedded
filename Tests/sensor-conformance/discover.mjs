@@ -81,8 +81,11 @@ export function discoverFixtures(transport) {
       const correlation = "32400000-0000-4000-8000-" + (0x1000 + fixtures.length).toString(16).padStart(12, "0");
       const topic = `${prefix}/axoloty-embedded/DSC/${peer}/${correlation}`;
       const reply = { topic: `${prefix}/axoloty-embedded/RSV/${sensor}/${correlation}`, object };
+      // Preserve the locked raw dispatch separately from the narrow typed offer.
+      const admitted = payload.length <= 512;
+      const malformed = ["P3.scalar", "P3.invalidText", "P3.truncated"].includes(name);
       fixtures.push({ transport, phase, name, topic, payload: payload.toString("base64"),
-        expected: { admitted: payload.length <= 512, replies: Array(replies).fill(reply) } });
+        expected: { admitted, deliveries: Number(admitted && !malformed), replies: Array(replies).fill(reply) } });
     }
   }
   return fixtures;
