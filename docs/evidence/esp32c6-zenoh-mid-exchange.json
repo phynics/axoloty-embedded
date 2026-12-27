@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "profile": "esp32c6-zenoh",
+  "tier": "device",
+  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
+  "firmwareSHA256": "b223d0691444904b54739aa1a5be872bd212ab3ba5812bb80452ff106431ffb3",
+  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
+  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+  "check": "mid-exchange",
+  "recordedAt": "2026-12-27",
+  "protocol": "Zenoh carrier, four numbered requests per burst, one host echo per burst, one boot",
+  "impairment": {
+    "check": "mid-exchange",
+    "mode": "down",
+    "seconds": 2
+  },
+  "measurement": {
+    "elapsedMs": 2123,
+    "recoveryMs": 2670,
+    "maxOfferGapMs": 127,
+    "retries": 0,
+    "ipAcquisitions": 0,
+    "accounting": {
+      "offered": 232,
+      "during": 84,
+      "delivered": 56,
+      "dropped": 0,
+      "failed": 172,
+      "unaccounted": 4
+    },
+    "discardedBatches": 0,
+    "delayedBatches": 0,
+    "seed": 107,
+    "newConnections": 1,
+    "routerVersion": "1.10.2",
+    "leaseExpiries": 0
+  },
+  "status": "passed",
+  "result": "three fresh round trips, first in 2670 ms"
+}

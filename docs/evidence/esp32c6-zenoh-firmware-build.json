@@ -1,9 +1,16 @@
 {
   "schemaVersion": 1,
   "profile": "esp32c6-zenoh",
-  "check": "firmware-build",
   "tier": "build",
-  "status": "unexecuted",
-  "recordedAt": "2026-12-26",
-  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
+  "status": "passed",
+  "recordedAt": "2026-12-27",
+  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
+  "firmwareSHA256": "0d448f63941b703b8c69f480505eb92451a5778ddbcb5a975e02e8e7b2753503",
+  "firmwareSizeBytes": 534176,
+  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
+  "coreContractSHA256": "8c94b7edf5dede29592121decc5aba2f2e66e68cd540195c327e78165bcd9014",
+  "toolchain": "Swift version 6.4.4 (swift-6.4.4-RELEASE), ESP-IDF v5.4, esp32c6",
+  "provenanceRunId": "manual",
+  "check": "firmware-build",
+  "result": "The strict build linked the ESP32-C6 Zenoh image from clean firmware and Core sources. The image digest matches the build provenance."
 }
