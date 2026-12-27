@@ -53,6 +53,17 @@ if (!routerLog) {
 }
 fs.accessSync(routerLog, fs.constants.R_OK);
 const provenance = flashFirmware(esptool, device, root);
+// Flashing leaves the board in its bootloader. A previous boot's TCP stream
+// can still be waiting for router lease expiry, even after a successful flash.
+// Keep it out of this run's relay counters and lease-expiry window.
+const idleDeadline = now() + 20000;
+for (;;) {
+  const idle = await control("status");
+  if (!idle.zenoh || idle.mode !== "up") throw new Error("relay changed during flash");
+  if (idle.active === 0) break;
+  if (now() >= idleDeadline) throw new Error("prior relay connection did not close before boot");
+  await sleep(250);
+}
 const base = {
   schemaVersion: 1, profile: "esp32c6-zenoh", tier: "device",
   device: `${unit.chipDescription}, MAC ${unit.mac}`,

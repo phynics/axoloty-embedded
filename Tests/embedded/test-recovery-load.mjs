@@ -111,6 +111,8 @@ for (const scenario of scenarios) {
       assert.deepEqual(evaluateLoad(scenario, disrupted).problems, ["Wi-Fi changed during a relay-only check"]);
     }
   }
+  // A previous boot can leave a live TCP stream behind until lease expiry.
+  refuses(t => { t.baseline.active = 2; });
   if (scenario.mode === "blackhole") refuses(t => { t.after.droppedRequests = []; });
   if (scenario.mode === "impair") refuses(t => { t.before.loss = 0; });
   if (scenario.mode === "down") refuses(t => { t.cut = 1; });

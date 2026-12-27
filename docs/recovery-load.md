@@ -6,6 +6,42 @@ bounded facade, Wi-Fi bootstrap and pinned client as the smoke firmware.
 It does not run the Swift exchange or the production sensor application.
 The separate forced-drop and router-restart checks still apply.
 
+## Observed recovery on ESP32-C6
+
+[Integration run](https://github.com/phynics/axoloty-embedded/issues/107#issuecomment-8105892378)
+on board A (base MAC `40:4C:CA:4D:8C:E8`), firmware `38748c17`, Core
+`5af91d0b`, Zenoh 1.10.2. All ten checks used the same private carrier
+image, SHA-256 `bdc942d4956e2259ef077d010889552c3b2e67ad0664477f1878ab18b5ead881`.
+The [two-second repeat](https://github.com/phynics/axoloty-embedded/issues/107#issuecomment-8105933025)
+used a fresh relay after the first run detected a second connection left
+over from the previous boot. The table reports one passing window per
+condition, including its baseline and recovery traffic.
+
+| Condition | Offered | Delivered | Relay drops | Publish errors | Unaccounted | First fresh echo (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `wifi-unforced` | 3972 | 44 | 0 | 3928 | 0 | 7282 |
+| `blackhole-2s` | 124 | 40 | 84 | 0 | 0 | 303 |
+| `blackhole-8s` | 356 | 44 | 312 | 0 | 0 | 238 |
+| `blackhole-15s` | 764 | 44 | 584 | 133 | 3 | 3707 |
+| `blackhole-30s` | 1352 | 52 | 1164 | 135 | 1 | 3881 |
+| `blackhole-90s` | 3664 | 48 | 3480 | 132 | 4 | 3652 |
+| `loss-1pct` | 824 | 816 | 8 | 0 | 0 | 188 |
+| `loss-5pct` | 824 | 787 | 37 | 0 | 0 | 314 |
+| `loss-10pct` | 820 | 740 | 80 | 0 | 0 | 278 |
+| `mid-exchange` | 232 | 56 | 0 | 174 | 2 | 2878 |
+
+With the AP off for 90 seconds the station made 20 retries, reacquired
+an address and recovered in the same boot. The router recorded no lease
+expiry in the two shorter blackholes and one in each blackhole of 15 s or
+longer. The longest gap between burst reports during impairment and
+recovery was 128 ms.
+
+At 10% batch loss, all 80 confirmed drops had returned success locally.
+Up to four accepted requests per window remained unaccounted for after
+the drain. These observations cannot establish a worst-case latency or
+loss bound on other networks. The certificate requires a new run at its
+own firmware revision.
+
 ## Running the bench
 
 Use a dedicated access point and one board. Keep the router, relay, frame
@@ -54,7 +90,10 @@ Before the Wi-Fi run, export `AXOLOTY_AP_DOWN_COMMAND` and
 restore **only the dedicated AP** and return on completion. The runner
 attempts restoration on error. Do not substitute a relay cut for an AP
 outage. The runner never calls the firmware's forced reconnect operation.
-Use a separate relay per board. To use the relay with the sensor runner,
+Use a separate relay per board. After flashing, the runner leaves the board
+in its bootloader for up to 20 seconds while the previous connection closes.
+A run requires an idle relay before boot and exactly one connection at the
+start of each measurement. To use the relay with the sensor runner,
 omit `--zenoh` and use `python3 Tests/embedded/tcp-relay.py --control "$socket" down`
 and the corresponding `up` as the two outage commands. A down relay closes
 existing streams and immediately closes new connections. Put the host
@@ -132,9 +171,12 @@ bounds are unchanged. The harness does not retry a numbered request.
 ## Application limits
 
 The smoke exchange has a 90 s overall budget. Discover uses a 5 s request
-timeout. The smoke vectors accept multiple Resolve responses until the
-deadline and distinguish a duplicate terminal response from a mismatched
-or expired correlation. Role A repeats Advertise at 2 s intervals until
+timeout. The JSON smoke vectors accept repeated Resolve responses before
+the deadline, reject a mismatched correlation and check Discover expiry.
+Neither application initiates Update or Call. With Core 1.8.0, Complete
+and Return mark a request answered while leaving it open. Under pressure,
+a new request can reclaim an answered slot with no active scope.
+Role A repeats Advertise at 2 s intervals until
 discovery in the ordinary exchange. These rules do not guarantee exactly
 one response. This qualification promises no delivery or ordering across
 reconnect, durable buffering, crash detection, or recovery time on another
