@@ -48,11 +48,13 @@ export async function captureSerial(device, deadline, onLine, signal, options = 
     while (!stopped && !signal?.aborted && Date.now() - started < deadline * 1000) {
       const buffer = Buffer.alloc(4096);
       let count = 0;
+      const readStart = options.onRead && Math.floor(performance.now() * 1000);
       try {
         count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
       } catch (error) {
         if (error.code !== "EAGAIN" && error.code !== "EWOULDBLOCK") throw error;
       }
+      options.onRead?.(readStart, Math.floor(performance.now() * 1000));
       if (!count) {
         await new Promise(resolve => setTimeout(resolve, 25));
         continue;

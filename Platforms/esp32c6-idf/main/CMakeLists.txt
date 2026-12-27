@@ -405,6 +405,11 @@ endif()
 # for every build so the source compiles to nothing when the qualification
 # entry point is not selected.
 if(AXOLOTY_QUALIFICATION_CARRIER_SCENARIO)
+    file(STRINGS "${AXOLOTY_NETWORK_CONFIG_HEADER}" AXOLOTY_TIMING_MARKER
+        REGEX "^#define AXOLOTY_LOAD_TIMING_BUILD 1$")
+    if(AXOLOTY_TIMING_MARKER)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE AXOLOTY_LOAD_TIMING=1)
+    endif()
     target_compile_definitions(${COMPONENT_LIB} PRIVATE
         AXOLOTY_QUALIFICATION_CARRIER_SCENARIO=1
     )

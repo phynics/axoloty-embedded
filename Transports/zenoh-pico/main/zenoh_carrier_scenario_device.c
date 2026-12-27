@@ -118,6 +118,18 @@ static uint32_t device_flash_image_bytes(void) {
 #define LOAD_SCENARIO 3U
 #define LOAD_BUDGET_MS 900000U
 
+// The private run lasts at most 900 s, well within the unsigned microsecond
+// clock range. No additional clock reads or serial fields in a normal run.
+#ifdef AXOLOTY_LOAD_TIMING
+#define LOAD_MEASURE(total, operation) do { \
+    unsigned started_us = (unsigned)esp_timer_get_time(); \
+    operation; \
+    (total) += (unsigned)esp_timer_get_time() - started_us; \
+} while (0)
+#else
+#define LOAD_MEASURE(total, operation) do { operation; } while (0)
+#endif
+
 static void run_recovery_load(const uint8_t *endpoint, uint32_t length) {
     static const uint8_t request[] = "bench/ax107/request";
     static const uint8_t reply[] = "bench/ax107/reply";
@@ -136,28 +148,62 @@ static void run_recovery_load(const uint8_t *endpoint, uint32_t length) {
     const uint32_t nonce = esp_random();
     uint8_t bytes[13] = { 'A', 'X', '1', '0', '7' };
     for (unsigned i = 0; i < 4; ++i) bytes[5+i] = (uint8_t)(nonce >> (24 - 8*i));
+#ifdef AXOLOTY_LOAD_TIMING
+    unsigned polls[4] = {0}, poll_count = 0, tx_us = 0, output_us = 0, flush_us = 0, sleep_us = 0;
+    unsigned reported_retries = 0;
+    printf("load:boot %08x timing\n", (unsigned)nonce);
+#else
     printf("load:boot %08x\n", (unsigned)nonce);
+#endif
     for (unsigned first = 1; axoloty_network_deadline_remaining_ms(); first += 4) {
         unsigned failures = 0;
+#ifdef AXOLOTY_LOAD_TIMING
+        unsigned publish[4] = {0};
+#endif
         for (unsigned index = 0; index < 4; ++index) {
             for (unsigned i = 0; i < 4; ++i) bytes[9+i] = (uint8_t)((first+index) >> (24 - 8*i));
-            if (axoloty_zenoh_publish(session, request, sizeof(request) - 1, bytes, sizeof(bytes)) != AXOLOTY_ZENOH_OK)
-                failures |= 1U << index;
+            axoloty_zenoh_result_t result;
+            LOAD_MEASURE(publish[index],
+                result = axoloty_zenoh_publish(session, request, sizeof(request) - 1, bytes, sizeof(bytes)));
+            if (result != AXOLOTY_ZENOH_OK) failures |= 1U << index;
         }
+#ifdef AXOLOTY_LOAD_TIMING
+        // Piggyback the previous burst's tail on this one. These intervals
+        // plus this burst's four publishes fall between consecutive stamps.
+        unsigned stamp = (unsigned)esp_timer_get_time();
+        printf("load:tx %u %u %u %u time %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
+               first, failures, axoloty_network_ip_acquisitions(), axoloty_network_unforced_retries(),
+               stamp, publish[0], publish[1], publish[2], publish[3], poll_count,
+               polls[0], polls[1], polls[2], polls[3], tx_us, output_us, flush_us, sleep_us);
+        tx_us = (unsigned)esp_timer_get_time() - stamp;
+        memset(polls, 0, sizeof(polls));
+        poll_count = output_us = flush_us = sleep_us = 0;
+        AxolotyRetryTiming retry;
+        while (axoloty_network_retry_timing(reported_retries, &retry)) {
+            ++reported_retries;
+            LOAD_MEASURE(output_us, printf("load:retry %u %u %u\n", reported_retries, retry.start_us, retry.duration_us));
+        }
+#else
         printf("load:tx %u %u %u %u\n", first, failures, axoloty_network_ip_acquisitions(),
                axoloty_network_unforced_retries());
+#endif
         for (unsigned index = 0; index < 4; ++index) {
             uint8_t key[sizeof(reply)], payload[sizeof(bytes)];
             uint32_t key_length, payload_length;
-            if (axoloty_zenoh_poll(session, sub, key, sizeof(key), &key_length,
-                                   payload, sizeof(payload), &payload_length) != AXOLOTY_ZENOH_OK) break;
+            axoloty_zenoh_result_t result;
+            LOAD_MEASURE(polls[index], result = axoloty_zenoh_poll(session, sub, key, sizeof(key), &key_length,
+                                                                   payload, sizeof(payload), &payload_length));
+#ifdef AXOLOTY_LOAD_TIMING
+            ++poll_count;
+#endif
+            if (result != AXOLOTY_ZENOH_OK) break;
             if (payload_length != sizeof(bytes) || memcmp(bytes, payload, 9) != 0) continue;
             unsigned id = 0;
             for (unsigned i = 9; i < sizeof(bytes); ++i) id = (id << 8) | payload[i];
-            printf("load:rx %u\n", id);
+            LOAD_MEASURE(output_us, printf("load:rx %u\n", id));
         }
-        fflush(stdout);
-        vTaskDelay(pdMS_TO_TICKS(100));
+        LOAD_MEASURE(flush_us, fflush(stdout));
+        LOAD_MEASURE(sleep_us, vTaskDelay(pdMS_TO_TICKS(100)));
     }
     (void)axoloty_zenoh_close(session);
 }

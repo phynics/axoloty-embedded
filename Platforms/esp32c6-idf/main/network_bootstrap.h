@@ -7,6 +7,12 @@ unsigned int axoloty_network_prepare(unsigned int overall_deadline_ms);
 unsigned int axoloty_network_reconnect_wait(unsigned int deadline_ms);
 unsigned int axoloty_network_ip_acquisitions(void);
 unsigned int axoloty_network_unforced_retries(void);
+#ifdef AXOLOTY_LOAD_TIMING
+// Completed unforced driver calls, in order, for the private outage diagnostic.
+#define AXOLOTY_RETRY_TIMING_LIMIT 32U
+typedef struct { unsigned start_us, duration_us; } AxolotyRetryTiming;
+int axoloty_network_retry_timing(unsigned index, AxolotyRetryTiming *timing);
+#endif
 int axoloty_network_is_active(void);
 unsigned int axoloty_network_deadline_remaining_ms(void);
 unsigned int axoloty_network_cleanup(void);

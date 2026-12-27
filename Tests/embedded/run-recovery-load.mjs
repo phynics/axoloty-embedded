@@ -11,6 +11,7 @@ import { flashFirmware, runFirmware } from "./esptool-tools.mjs";
 import { drainSerial, captureSerial } from "./serial-tools.mjs";
 import { writeEvidenceRecord } from "./evidence-record.mjs";
 import { evaluateLoad, freshReplies, offerWindow, parseBurst, scenarios } from "./recovery-load-validator.mjs";
+import { checkLoadBuild, loadTiming } from "./recovery-load-timing.mjs";
 import { parseRouterLog } from "./router-session-analyzer.mjs";
 
 const [device, root, frameIO, esptool, socket, endpoint, selection] = process.argv.slice(2);
@@ -24,7 +25,12 @@ if (selection === "wifi-unforced" && (!apUp || !apDown)) {
   console.error("wifi-unforced requires AXOLOTY_AP_DOWN_COMMAND and AXOLOTY_AP_UP_COMMAND");
   process.exit(69);
 }
+// Export AXOLOTY_LOAD_TIMING=1 for both the private build and this run.
+// Timing logs stay in the unique run directory, including failed attempts.
 const evidence = path.join(root, "working-evidence");
+const build = checkLoadBuild(JSON.parse(fs.readFileSync(path.join(evidence, "recovery-load-build.json"), "utf8")),
+  process.env.AXOLOTY_LOAD_TIMING);
+const timing = build.timing ? loadTiming() : null;
 const unit = JSON.parse(fs.readFileSync(path.join(evidence, "device-manifest.json"), "utf8"));
 if (!unit.queried || !unit.mac || unit.device !== device || unit.chip !== "esp32c6") throw new Error("query this unit first");
 const logs = fs.mkdtempSync(path.join(evidence, "recovery-load-"));
@@ -52,7 +58,9 @@ if (!routerLog) {
   process.exit(69);
 }
 fs.accessSync(routerLog, fs.constants.R_OK);
-const provenance = flashFirmware(esptool, device, root);
+// flashFirmware compares the staged image digest to build.image.sha256
+// before invoking esptool, even if USB never delivers a boot marker.
+const provenance = flashFirmware(esptool, device, root, build);
 // Flashing leaves the board in its bootloader. A previous boot's TCP stream
 // can still be waiting for router lease expiry, even after a successful flash.
 // Keep it out of this run's relay counters and lease-expiry window.
@@ -90,10 +98,16 @@ async function waitFor(condition, timeout, label) {
 function serial(line) {
   fs.appendFileSync(path.join(logs, "serial.log"), `${now()} ${line}\n`);
   if (line.startsWith("load:boot ")) {
-    if (nonce || !/^load:boot [0-9a-f]{8}$/.test(line)) fail("bad boot marker or reboot");
-    nonce = line.slice(10);
+    const boot = /^load:boot ([0-9a-f]{8})( timing)?$/.exec(line);
+    if (nonce || !boot) fail("bad boot marker or reboot");
+    else if (Boolean(boot[2]) !== build.timing) fail("AXOLOTY_LOAD_TIMING differs from firmware");
+    else nonce = boot[1];
+  } else if (timing && line.startsWith("load:retry ")) {
+    timing.retry(line);
   } else if (line.startsWith("load:tx ")) {
-    const burst = parseBurst(line, now());
+    const split = timing ? line.indexOf(" time ") : -1;
+    const burst = parseBurst(split < 0 ? line : line.slice(0, split), now());
+    if (timing) timing.burst(burst.first, split < 0 ? undefined : line.slice(split + 6), Math.floor(performance.now() * 1000));
     if (!nonce || burst.first !== 1 + bursts.length * 4) fail("serial gap or reboot");
     bursts.push(burst);
   } else if (/^load:rx \d+$/.test(line)) {
@@ -206,7 +220,8 @@ async function measure(scenario, trace) {
 let capture;
 try {
   await drainSerial(device);
-  capture = captureSerial(device, 900, serial, controller.signal).then(() => fail("monitor ended"), e => fail(e.message));
+  capture = captureSerial(device, 900, serial, controller.signal,
+    timing ? { onRead: timing.onRead, maxBytes: 4 * 1024 * 1024 } : {}).then(() => fail("monitor ended"), e => fail(e.message));
   await waitFor(() => ready, 20000, "receiver readiness deadline");
   runFirmware(esptool, device);
   for (const scenario of selected) {
@@ -230,7 +245,11 @@ try {
       result: result.passed ? `three fresh round trips, first in ${result.measurement.recoveryMs} ms` : result.problems.join(", ") };
     if (!result.passed) { record.reason = record.result; process.exitCode = 1; }
     fs.writeFileSync(path.join(logs, `${check}.json`), JSON.stringify({ trace, result }));
-    writeEvidenceRecord(record, path.join(target, `${base.profile}-${check}.json`));
+    if (build.timing) {
+      fs.writeFileSync(path.join(logs, "diagnostic-" + check + ".json"), JSON.stringify(record));
+    } else {
+      writeEvidenceRecord(record, path.join(target, `${base.profile}-${check}.json`));
+    }
     console.log(`${check}: ${JSON.stringify(result)}`);
     if (failure) break;
   }
@@ -246,6 +265,11 @@ try {
       await control("up");
     } finally {
       fs.writeFileSync(path.join(logs, "ledgers.json"), JSON.stringify({ bursts, received, replies }));
+      if (timing) {
+        const report = timing.report(bursts.at(-1)?.retries ?? 0);
+        fs.writeFileSync(path.join(logs, "timing.json"), JSON.stringify(report));
+        console.log("recovery-load timing maxima (us)", report.maximaUs);
+      }
       console.log(`recovery-load logs: ${logs}`);
     }
   }
