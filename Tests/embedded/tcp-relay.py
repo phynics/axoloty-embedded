@@ -16,6 +16,7 @@ import time
 class Relay:
     def __init__(self, args):
         self.args = args
+        self.cut = None
         self.connections = set()
         self.isolated = set()
         self.discards = []
@@ -26,7 +27,7 @@ class Relay:
                           opened=0, refused=0, closed=0, isolated=0, forwarded=0, discarded=0, delayed=0)
 
     def snapshot(self, event):
-        result = dict(self.state, event=event, active=len(self.connections),
+        result = dict(self.state, event=event, active=len(self.connections), cutArmed=self.cut is not None,
                       monotonicMs=time.monotonic_ns() // 1000000)
         if self.log:
             print(json.dumps(result), file=self.log, flush=True)
@@ -36,6 +37,20 @@ class Relay:
         try:
             request = json.loads(await asyncio.wait_for(reader.readline(), 3))
             mode = request["mode"]
+            if mode == "cut-refresh":
+                if not self.args.zenoh or self.state["mode"] != "up" or len(self.connections) != 1 or self.cut:
+                    raise ValueError("a refresh cut requires one active Zenoh stream in up mode")
+                self.cut = asyncio.get_running_loop().create_future()
+                self.snapshot("armed")
+                try:
+                    await asyncio.wait_for(self.cut, 12)
+                except asyncio.TimeoutError:
+                    raise ValueError("no leased refresh observed") from None
+                finally:
+                    self.cut = None
+                mode = "down"
+            elif self.cut and mode != "status":
+                raise ValueError("refresh cut pending")
             if mode not in ("up", "down", "blackhole", "impair", "status"):
                 raise ValueError("invalid control")
             previous = self.state["mode"]
@@ -98,6 +113,18 @@ class Relay:
                     self.discard(data, from_device)
                     continue
             if writer is None:  # upstream refused the connection during a blackhole
+                return
+            # The two-board fixture publishes one unfragmented leased IoSource.
+            # Cut inside its envelope, after forwarding the original length.
+            if (from_device and self.cut and not self.cut.done()
+                    and b"leaseMs" in data and b"ownerEpoch" in data):
+                sent = data.index(b"ownerEpoch") + 1
+                writer.write(data[:sent])
+                await writer.drain()
+                self.state.update(cutBatchBytes=len(data), cutPrefixBytes=sent)
+                self.discard(data, from_device)
+                self.snapshot("cut-refresh")
+                self.cut.set_result(None)
                 return
             writer.write(data)
             await writer.drain()
@@ -184,11 +211,11 @@ def main():
     parser.add_argument("--zenoh", action="store_true", help="frame and impair whole Zenoh batches")
     parser.add_argument("--loss", type=float, default=0, help="percent of batches to discard")
     parser.add_argument("--latency-ms", type=int, default=0)
-    parser.add_argument("mode", nargs="?", choices=["status", "up", "down", "blackhole", "impair"])
+    parser.add_argument("mode", nargs="?", choices=["cut-refresh", "status", "up", "down", "blackhole", "impair"])
     args = parser.parse_args()
     if args.mode:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(5)
+            client.settimeout(15 if args.mode == "cut-refresh" else 5)
             client.connect(args.control)
             request = dict(mode=args.mode, loss=args.loss, latencyMs=args.latency_ms)
             client.sendall(json.dumps(request).encode() + b"\n")

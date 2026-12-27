@@ -21,6 +21,14 @@ func touchInstalledCapabilities() {
 /// - Returns: The bounded outcome the generated C entry reports.
 public func startDeviceSmoke(_ capabilities: EmbeddedCapabilities) -> EmbeddedApplicationResult {
     installedCapabilities = capabilities
+    #if AXOLOTY_PRESENCE_CHECK
+    let seam = capabilityDeviceSmokeSeam()
+    if seam.networkScenario() == 4 {
+        runPresenceCheck(seam, queueGaps: { carrier_diagnostics_get().frames_dropped })
+        installedCapabilities = nil
+        return .failed(.failed)
+    }
+    #endif
     let status = startDeviceSmoke(capabilityDeviceSmokeSeam())
     installedCapabilities = nil
     return status == 0 ? .completed : .failed(.failed)

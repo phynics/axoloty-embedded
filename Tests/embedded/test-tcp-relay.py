@@ -21,10 +21,19 @@ async def echo(reader, writer):
 
 async def test(directory):
     upstream = asyncio.Queue()
+    received = bytearray()
 
     async def connected(reader, writer):
         upstream.put_nowait(writer)
-        await echo(reader, writer)
+        try:
+            while data := await reader.read(4096):
+                received.extend(data)
+                writer.write(data)
+                await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
 
     server = await asyncio.start_server(connected, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
@@ -103,6 +112,28 @@ async def test(directory):
         result = await command("up")
         assert result["droppedRequests"] == ["0001020304050607"]
         assert await reader.read() == b""
+        writer.close()
+
+        reader, writer = await connect()
+        await upstream.get()
+        cut = asyncio.create_task(command("cut-refresh"))
+        for _ in range(20):
+            if (await command("status"))["cutArmed"]:
+                break
+        else:
+            raise AssertionError("cut never armed")
+        writer.write(packet)
+        assert await reader.readexactly(len(packet)) == packet
+        body = b"leaseMs-ownerEpoch-123"
+        frame = len(body).to_bytes(2, "little") + body
+        writer.write(frame)
+        await writer.drain()
+        result = await cut
+        assert result["mode"] == "down" and result["active"] == 0
+        assert result["cutBatchBytes"] == len(frame)
+        assert result["cutPrefixBytes"] == frame.index(b"ownerEpoch") + 1
+        assert await reader.read() == b""
+        assert received.endswith(packet + frame[:result["cutPrefixBytes"]])
         writer.close()
     finally:
         if relay.returncode is None:

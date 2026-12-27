@@ -391,6 +391,16 @@ if(EXISTS "${AXOLOTY_TRANSPORT_MAIN_DIR}/carrier_diagnostics.h")
     )
 endif()
 
+# Compile the long-running presence check only in its private network image.
+# Derive it from the staged header so cached configuration cannot select it.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AXOLOTY_NETWORK_CONFIG_HEADER}")
+file(STRINGS "${AXOLOTY_NETWORK_CONFIG_HEADER}" AXOLOTY_PRESENCE_MARKER
+    REGEX "^#define AXOLOTY_PRESENCE_CHECK 1$")
+if(AXOLOTY_PRESENCE_MARKER AND AXOLOTY_SELECTED_TRANSPORT_NAME STREQUAL "zenoh-pico")
+    target_compile_options(${COMPONENT_LIB} PRIVATE
+        "$<$<COMPILE_LANGUAGE:Swift>:-DAXOLOTY_PRESENCE_CHECK>")
+endif()
+
 # The carrier-scenario device source is guarded by this macro. It is defined
 # for every build so the source compiles to nothing when the qualification
 # entry point is not selected.

@@ -239,6 +239,12 @@ if wanted build; then
     check_script sample-encoding \
         'node is not available for the sample encoding check' \
         node Tests/embedded/test-sample-encoding.mjs
+    check_script presence-validator \
+        'node is not available for the presence validator check' \
+        node Tests/embedded/test-presence-validator.mjs
+    check_script presence-host \
+        'swiftc or node is not available for the presence loop check' \
+        Tests/embedded/run-presence-host-test.sh
     check_script sensor-node-validator \
         'node is not available for the sensor node validator check' \
         node Tests/embedded/test-sensor-node-validator.mjs
