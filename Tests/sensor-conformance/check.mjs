@@ -11,6 +11,7 @@ const lines = text => text.trim().split("\n").map(line => JSON.parse(line));
 const saved = mode === "--compare" ? lines(readFileSync(path, "utf8")) : [];
 const core = report && JSON.parse(readFileSync(report, "utf8")).core.sha;
 let total = 0, failures = 0;
+let traceCore;
 for (const transport of ["zenoh", "mqtt"]) {
   for (const [suite, fixtures] of [["discover", discoverFixtures(transport)], ["boundaries", boundaryFixtures(transport)]]) {
     if (mode === "--oracle") {
@@ -32,9 +33,10 @@ for (const transport of ["zenoh", "mqtt"]) {
       const { actual, expected, core: revision, ...input } = row;
       assert.deepEqual({ ...input, expected }, fixture);
       assert.match(revision, /^[0-9a-f]{40}$/);
+      traceCore ??= revision;
+      assert.equal(revision, traceCore, "mixed Core revisions in one trace");
       if (observations) console.log(JSON.stringify(row));
-      const { outcome, ...decision } = actual;
-      const mismatch = !isDeepStrictEqual(decision, expected);
+      const mismatch = !isDeepStrictEqual(actual, expected);
       total++;
       if (mismatch) {
         failures++;

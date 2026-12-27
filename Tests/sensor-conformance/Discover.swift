@@ -130,7 +130,8 @@ private func runDiscover(_ capabilities: EmbeddedCapabilities) {
         let admitted = frame.admitted
         if admitted {
             frame.withSlices { route, data in
-                outcome = String(describing: observer.receive(topic: route, payload: data, nowMS: tick))
+                let result = observer.receive(topic: route, payload: data, nowMS: tick)
+                outcome = result == .rejected(.malformedPayload) ? "malformedPayload" : String(describing: result)
                 observer.drain { action in
                     if case .deliver(let delivery) = action {
                         precondition(delivery.routingKey.capability == .discover)

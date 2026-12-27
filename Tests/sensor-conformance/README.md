@@ -15,9 +15,16 @@ The middle command uses the same environment as
 [Core preparation](../../docs/container-builds.md), plus Node, Python, Clang
 and Swift. It prepares both profiles in strict mode. Use a separate scratch
 directory and set `AXOLOTY_PREVIEW_CORE_REVISION` for a clean candidate.
-Each observation carries the selected SHA. Both comparison commands return
+Each observation carries the selected SHA. Replay requires a single Core
+revision throughout the trace and compares the complete decision, including
+raw rejection reasons. Both comparison commands return
 nonzero for mismatches, including the known false replies on Core 1.8.0.
 Diagnostics go to stderr. Save stdout even on failure.
+
+Run `node Tests/sensor-conformance/test-replay.mjs` for a host-only check of
+the comparator. It substitutes expected decisions to exercise the success
+path, then mutates the rejection reason and revision separately. This
+checks the comparison code only. It cannot establish Core conformance.
 
 ## Discover
 

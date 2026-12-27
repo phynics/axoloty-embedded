@@ -84,8 +84,9 @@ export function discoverFixtures(transport) {
       // Preserve the locked raw dispatch separately from the narrow typed offer.
       const admitted = payload.length <= 512;
       const malformed = ["P3.scalar", "P3.invalidText", "P3.truncated"].includes(name);
+      const outcome = !admitted ? "carrierRefused" : malformed ? "malformedPayload" : "accepted";
       fixtures.push({ transport, phase, name, topic, payload: payload.toString("base64"),
-        expected: { admitted, deliveries: Number(admitted && !malformed), replies: Array(replies).fill(reply) } });
+        expected: { admitted, outcome, deliveries: Number(admitted && !malformed), replies: Array(replies).fill(reply) } });
     }
   }
   return fixtures;
