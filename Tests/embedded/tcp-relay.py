@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
+
+"""Private bench TCP relay. Control it via a Unix socket in a private directory."""
+
+import argparse
+import asyncio
+import json
+import os
+import random
+import re
+import socket
+import time
+
+
+class Relay:
+    def __init__(self, args):
+        self.args = args
+        self.connections = set()
+        self.isolated = set()
+        self.discards = []
+        self.peers = set()
+        self.rng = random.Random(args.seed)
+        self.log = open(args.log, "a", encoding="utf8") if args.log else None
+        self.state = dict(mode="up", loss=0, latencyMs=0, seed=args.seed, zenoh=args.zenoh,
+                          opened=0, refused=0, closed=0, isolated=0, forwarded=0, discarded=0, delayed=0)
+
+    def snapshot(self, event):
+        result = dict(self.state, event=event, active=len(self.connections),
+                      monotonicMs=time.monotonic_ns() // 1000000)
+        if self.log:
+            print(json.dumps(result), file=self.log, flush=True)
+        return result
+
+    async def control(self, reader, writer):
+        try:
+            request = json.loads(await asyncio.wait_for(reader.readline(), 3))
+            mode = request["mode"]
+            if mode not in ("up", "down", "blackhole", "impair", "status"):
+                raise ValueError("invalid control")
+            previous = self.state["mode"]
+            if mode != "status":
+                loss = request["loss"] if mode == "impair" else 0
+                delay = request["latencyMs"] if mode == "impair" else 0
+                if not (0 <= loss <= 100 and 0 <= delay <= 60000):
+                    raise ValueError("invalid impairment")
+                if loss and not self.args.zenoh:
+                    raise ValueError("random loss needs --zenoh batch framing")
+                if mode in ("impair", "blackhole"):
+                    self.discards.clear()
+                    self.rng.seed(self.args.seed)
+                self.state.update(mode=mode, loss=loss, latencyMs=delay)
+                if mode != "blackhole":
+                    # Release any half-open connections before acknowledging
+                    # restoration. A healthy pair stays connected across "up".
+                    closing = list(self.connections if mode == "down" else self.isolated)
+                    for task in closing:
+                        task.cancel()
+                    await asyncio.gather(*closing, return_exceptions=True)
+            response = self.snapshot(mode)
+            response.update(previous=previous, peers=sorted(self.peers))
+            if mode == "up":
+                response["droppedRequests"] = self.discards
+                self.discards = []
+        except (KeyError, ValueError, TypeError, asyncio.TimeoutError) as error:
+            response = {"error": str(error)}
+        writer.write(json.dumps(response).encode() + b"\n")
+        writer.close()
+
+    def discard(self, data, from_device):
+        self.state["discarded"] += 1
+        if from_device and self.args.zenoh:
+            # Only the sweep's nonce and sequence are retained. A full window
+            # holds fewer than 4,000 requests at the device's maximum rate.
+            for match in re.finditer(rb"AX107(.{8})", data, re.DOTALL):
+                if len(self.discards) < 8192:
+                    self.discards.append(match[1].hex())
+                else:
+                    self.state["overflow"] = True
+
+    async def forward(self, reader, writer, from_device):
+        while True:
+            if self.args.zenoh:
+                # Zenoh's TCP transport prefixes each batch with a little-endian u16.
+                prefix = await reader.readexactly(2)
+                data = prefix + await reader.readexactly(int.from_bytes(prefix, "little"))
+            else:
+                data = await reader.read(16384)
+                if not data:
+                    return
+            if self.state["mode"] == "blackhole" or self.rng.random() * 100 < self.state["loss"]:
+                self.discard(data, from_device)
+                continue
+            if self.state["latencyMs"]:
+                await asyncio.sleep(self.state["latencyMs"] / 1000)
+                self.state["delayed"] += 1
+                if self.state["mode"] == "blackhole":
+                    self.discard(data, from_device)
+                    continue
+            if writer is None:  # upstream refused the connection during a blackhole
+                return
+            writer.write(data)
+            await writer.drain()
+            self.state["forwarded"] += 1
+
+    async def isolate(self, pending):
+        # EOF on one side (e.g. a router lease expiry) must not signal
+        # disconnect on the other. Its pump keeps draining and discarding
+        # until that side also closes or a control command releases it.
+        self.isolated.add(asyncio.current_task())
+        self.state["isolated"] += 1
+        await asyncio.wait(pending)
+
+    async def connect(self, client, downstream):
+        if self.state["mode"] == "down" or len(self.connections) >= 32:
+            downstream.close()
+            self.state["refused"] += 1
+            return
+        self.connections.add(asyncio.current_task())
+        upstream = None
+        tasks = []
+        try:
+            server, upstream = await asyncio.wait_for(asyncio.open_connection(*self.args.target), 5)
+            self.state["opened"] += 1
+            host, port = upstream.get_extra_info("sockname")[:2]
+            if len(self.peers) < 1024:
+                self.peers.add(f"{host}:{port}")
+            self.snapshot("connected")
+            tasks = [asyncio.create_task(self.forward(client, upstream, True)),
+                     asyncio.create_task(self.forward(server, downstream, False))]
+            _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if pending and self.state["mode"] == "blackhole":
+                await self.isolate(pending)
+        except (OSError, asyncio.TimeoutError):
+            self.snapshot("connect-failed")
+            if self.state["mode"] == "blackhole":
+                tasks = [asyncio.create_task(self.forward(client, None, True))]
+                await self.isolate(tasks)
+        finally:
+            self.isolated.discard(asyncio.current_task())
+            downstream.close()
+            if upstream:
+                upstream.close()
+                self.state["closed"] += 1
+            for task in tasks:
+                task.cancel()
+            self.connections.discard(asyncio.current_task())
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self.snapshot("closed")
+
+
+async def serve(args):
+    if os.path.lexists(args.control):
+        raise SystemExit("control path exists, choose a fresh path")
+    relay = Relay(args)
+    server = await asyncio.start_server(relay.connect, *args.listen)
+    # Bind ourselves. start_unix_server(path=...) can unlink a live socket.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(args.control)
+        os.chmod(args.control, 0o600)
+        try:
+            control = await asyncio.start_unix_server(relay.control, sock=sock)
+            async with server, control:
+                print(json.dumps(relay.snapshot("ready")), flush=True)
+                await server.serve_forever()
+        finally:
+            os.unlink(args.control)
+
+
+def address(value):
+    host, port = value.rsplit(":", 1)
+    if host in ("", "0.0.0.0", "::") or not 1 <= int(port) <= 65535:
+        raise ValueError("name a specific interface address and port")
+    return host, int(port)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--listen", type=address)
+    parser.add_argument("--target", type=address)
+    parser.add_argument("--control", required=True)
+    parser.add_argument("--log")
+    parser.add_argument("--seed", type=int, default=107)
+    parser.add_argument("--zenoh", action="store_true", help="frame and impair whole Zenoh batches")
+    parser.add_argument("--loss", type=float, default=0, help="percent of batches to discard")
+    parser.add_argument("--latency-ms", type=int, default=0)
+    parser.add_argument("mode", nargs="?", choices=["status", "up", "down", "blackhole", "impair"])
+    args = parser.parse_args()
+    if args.mode:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(args.control)
+            request = dict(mode=args.mode, loss=args.loss, latencyMs=args.latency_ms)
+            client.sendall(json.dumps(request).encode() + b"\n")
+            reply = json.loads(client.makefile().readline())
+            print(json.dumps(reply))
+            if "error" in reply:
+                raise SystemExit(1)
+    elif args.listen and args.target:
+        os.umask(0o077)
+        asyncio.run(serve(args))
+    else:
+        parser.error("specify --listen and --target, or a control command")
+
+
+if __name__ == "__main__":
+    main()

@@ -33,7 +33,7 @@ static int storage_opens = 1, settings_ready = 1;
 static int silent_disconnect, silent_stop, ip_never_arrives;
 static int64_t now_ms;
 static TickType_t waited_ticks;
-static char order[512];
+static char order[1024];
 static char warning[160];
 
 static void note(const char *step) {
@@ -45,6 +45,40 @@ static void post(esp_event_base_t base, int32_t id) {
     if (queued == 16) abort();
     queue[queued++] = (QueuedEvent){ base, id };
 }
+static void (*retry_callback)(void *);
+static uint64_t period_us;
+static unsigned refuse_posts;
+esp_err_t esp_event_post(esp_event_base_t base, int32_t id, const void *data, size_t size, TickType_t wait) {
+    (void)data; (void)size;
+    if (wait != 0) abort();
+    if (refuse_posts) {
+        --refuse_posts;
+        return ESP_FAIL;
+    }
+    post(base, id);
+    return ESP_OK;
+}
+esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *handle) {
+    retry_callback = args->callback;
+    *handle = &period_us;
+    return ESP_OK;
+}
+esp_err_t esp_timer_start_periodic(esp_timer_handle_t handle, uint64_t delay) {
+    if (period_us || handle != &period_us) abort();
+    period_us = delay;
+    return ESP_OK;
+}
+esp_err_t esp_timer_stop(esp_timer_handle_t handle) {
+    (void)handle;
+    period_us = 0;
+    return ESP_OK;
+}
+esp_err_t esp_timer_delete(esp_timer_handle_t handle) {
+    (void)handle;
+    retry_callback = NULL;
+    return ESP_OK;
+}
+
 static void pump(void) {
     while (queued > 0) {
         QueuedEvent event = queue[0];
@@ -218,6 +252,73 @@ int main(void) {
     pump();
     if (connect_calls != 1) fail("a lost association was not retried");
     axoloty_network_cleanup();
+
+#if AXOLOTY_EXTENDED_WIFI_RETRY
+    // Stay offline well past the five immediate attempts. A session can use
+    // its remaining budget without blocking either the event or timer task.
+    reset();
+    if (!axoloty_network_prepare(150000)) fail("prepare failed");
+    ip_never_arrives = 1;
+    associated = 0;
+    for (int i = 0; i < 30; ++i) {
+        post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED);
+        pump();
+        if (i < 5) {
+            if (period_us) fail("delayed an immediate retry");
+        } else {
+            unsigned delay_ms = i < 8 ? 500U << (i - 5) : 4000U;
+            if (period_us != 100000U) fail("missing periodic timer");
+            if (i == 29) ip_never_arrives = 0;
+            for (unsigned elapsed = 100; elapsed <= delay_ms; elapsed += 100) {
+                now_ms += 100;
+                retry_callback(NULL);
+                pump();
+                if (elapsed < delay_ms && !period_us) fail("retry before backoff elapsed");
+            }
+            if (period_us) fail("retry did not consume its timer");
+        }
+    }
+    if (axoloty_network_ip_acquisitions() != 2 || axoloty_network_unforced_retries() != 30)
+        fail("no recovery after a long outage");
+    if (axoloty_network_cleanup() != 1 || retry_callback) fail("retry timer outlived teardown");
+
+    bring_up();
+    ip_never_arrives = 1;
+    for (int i = 0; i < 6; ++i) post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED);
+    pump();
+    if (!period_us) fail("no timer armed");
+    now_ms += 500;
+    refuse_posts = 1;
+    retry_callback(NULL);
+    pump();
+    if (!period_us || connect_calls != 5 || refuse_posts) fail("lost retry when event queue was full");
+    now_ms += 100;
+    retry_callback(NULL);
+    retry_callback(NULL); // only one tick can queue for a delayed event loop
+    if (queued != 1) fail("queued duplicate retry ticks");
+    pump();
+    if (period_us || connect_calls != 6) fail("retry not issued exactly once after queue drained");
+    post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED);
+    pump();
+    if (!period_us) fail("no retry after next disconnect");
+    now_ms += 1000;
+    refuse_posts = 1;
+    retry_callback(NULL);
+    now_ms += 10000;
+    retry_callback(NULL);
+    pump();
+    if (connect_calls != 6 || period_us) fail("timer retried after deadline");
+    axoloty_network_cleanup();
+    if (period_us || retry_callback) fail("pending retry survived cleanup");
+
+#else
+    bring_up();
+    ip_never_arrives = 1;
+    for (int i = 0; i < 8; ++i) post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED);
+    pump();
+    if (connect_calls != 5 || retry_callback || period_us) fail("default policy exceeded five retries");
+    axoloty_network_cleanup();
+#endif
 
     // Unreadable storage and missing settings end the bring-up before the driver
     // starts. Nothing here defines an NVS erase, so a call to one does not link.

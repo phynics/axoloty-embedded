@@ -5,6 +5,8 @@
 
 unsigned int axoloty_network_prepare(unsigned int overall_deadline_ms);
 unsigned int axoloty_network_reconnect_wait(unsigned int deadline_ms);
+unsigned int axoloty_network_ip_acquisitions(void);
+unsigned int axoloty_network_unforced_retries(void);
 int axoloty_network_is_active(void);
 unsigned int axoloty_network_deadline_remaining_ms(void);
 unsigned int axoloty_network_cleanup(void);

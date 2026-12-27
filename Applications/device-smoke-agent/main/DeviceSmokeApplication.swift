@@ -175,7 +175,7 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
         topic: "coaty/3/axoloty-embedded/RSV/32400000-0000-4000-8000-000000000003/32400000-0000-4000-8000-000000000004",
         payload: "{\"object\":{\"objectId\":\"32400000-0000-4000-8000-000000000003\"}}",
         // Discover requests deliberately accept multiple Resolve responses
-        // until their deadline; only terminal responses become duplicates.
+        // until their deadline, including an identical reply.
         expected: .resolve
     )
     record("agent:beginTimedDiscover", staticAgent.beginDiscover(correlationId: UUID16.zero, nowMS: 100))
