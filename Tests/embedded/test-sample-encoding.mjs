@@ -8,7 +8,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { judgeSampleEncodings, openZenohBus } from "./frame-probe.mjs";
+import { judgeSampleEncodings, judgeZenohFrameDrops, openZenohBus } from "./frame-probe.mjs";
+
+// A timeout alone cannot prove that either oversized sample reached the node.
+const before = { framesOversized: 7, framesDropped: 3 };
+const after = { framesOversized: 9, framesDropped: 3 };
+assert.deepEqual(judgeZenohFrameDrops(before, after), []);
+for (const framesOversized of [0, 7, 8, 10, "9", null, undefined, 0xffffffff]) {
+  assert.match(judgeZenohFrameDrops(before, { ...after, framesOversized })[0], /framesOversized/);
+}
+assert.match(judgeZenohFrameDrops(before, { ...after, framesDropped: 4 })[0], /framesDropped/);
+assert.match(judgeZenohFrameDrops({ framesOversized: 7 }, after)[0], /framesDropped/);
+assert.equal(judgeZenohFrameDrops(undefined, after).length, 2);
+assert.equal(judgeZenohFrameDrops(before, undefined).length, 2);
 
 // The judgment.
 const good = [{ encoding: "application/cbor" }, { encoding: "application/cbor" }];

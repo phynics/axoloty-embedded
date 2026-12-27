@@ -161,13 +161,14 @@ compile() {
         "$@" -o "$backend/$output"
 }
 compile facade.o -Daxoloty_zenoh_open=axoloty_zenoh_backend_open -c "$transport_main/zenoh_pico_facade.c"
+compile diagnostics.o -c "$transport_main/carrier_diagnostics.c"
 compile queue.o -c "$transport_main/zenoh_pico_queue.c"
 compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
 compile contract.o -c "$harness/backend/contract_backend.c"
 clang -shared -Wl,--version-script="$work/exports.map" -Wl,--no-undefined \
     -o "$backend/libaxoloty_zenoh_pico.so" \
-    "$backend/facade.o" "$backend/queue.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
+    "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
     "$pico_library" -lpthread -lrt -lm
 
 # --- Build and run ----------------------------------------------------------
@@ -194,6 +195,12 @@ for _ in range(100):
         time.sleep(0.1)
 sys.exit("Zenoh contract suite: the router did not start")
 PY
+
+# Link separately so only this test injects an undeclare failure.
+compile failed-undeclare "$harness/failed-undeclare.c" -Wl,--wrap=z_undeclare_subscriber \
+    "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" \
+    "$backend/checksum.o" "$backend/contract.o" "$pico_library" -lpthread -lrt -lm
+"$backend/failed-undeclare"
 
 rm -f "$work"/results*.xml
 suite_status=0

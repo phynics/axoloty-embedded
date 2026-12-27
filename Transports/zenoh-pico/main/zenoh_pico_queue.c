@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 #include "zenoh_pico_queue.h"
+#include "carrier_diagnostics.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -237,6 +238,9 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
         if (queued_between(read, position_of(state)) >= ZENOH_PICO_QUEUE_CAPACITY) {
             if (!replace_write_state(queue, &state, state | ZENOH_PICO_GAP_BIT)) continue;
             // The report first: whoever sees the count then also finds the report.
+            // Count each refusal here. Several can share one gap, and the
+            // subscription can disappear before the gap is polled.
+            (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, 1u);
             add_u32(&queue->dropped, 1u);
             return 0;
         }
@@ -258,6 +262,7 @@ void zenoh_pico_queue_note_oversized(ZenohPicoQueue *queue) {
     if (!queue) return;
     // The report first: whoever sees the count then also finds the report.
     add_u32(&queue->report_oversized, 1u);
+    (void)carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, 1u);
     add_u32(&queue->oversized, 1u);
 }
 

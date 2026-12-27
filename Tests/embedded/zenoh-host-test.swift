@@ -488,7 +488,11 @@ private struct EmbeddedZenohHostTest {
         // out: it is retained, reported, and blocks until the session ends.
         if EmbeddedCarrierBounds.maxPayloadSize < Int(AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES) {
             let tooLarge = [UInt8](repeating: 0x71, count: EmbeddedCarrierBounds.maxPayloadSize + 1)
-            deliver(key: boundKey, payload: tooLarge)
+            boundKey.withUnsafeBufferPointer { key in
+                tooLarge.withUnsafeBufferPointer { payload in
+                    host_zenoh_set_facade_frame(key.baseAddress, UInt32(key.count), payload.baseAddress, UInt32(payload.count))
+                }
+            }
             check(poll() == -1, "a frame beyond the caller's buffers is reported")
             check(poll() == -1, "and stays pending: a retry cannot take it either")
             check(ZenohCarrier.diagnostics.frames_received == 1, "a pending frame is not counted as received")
@@ -784,6 +788,23 @@ private struct EmbeddedZenohHostTest {
     private static let sessionFailures = UInt32(CARRIER_METRIC_SESSION_FAILURES.rawValue)
     private static let reconnectsObserved = UInt32(CARRIER_METRIC_RECONNECTS_OBSERVED.rawValue)
 
+    // Use the production formatter, including its actual buffer limit.
+    private static func sensorMetrics() -> String {
+        let counters = SensorNodeCounters(
+            sessions: .max, readings: .max, resolves: .max, rejected: .max, publishFailures: .max,
+            readingLastUs: .max, readingMaxUs: .max, frameLastUs: .max, frameMaxUs: .max)
+        var metrics = axoloty_platform_metrics_v1()
+        metrics.free_internal_heap = .max
+        metrics.minimum_free_internal_heap = .max
+        metrics.main_stack_high_water = .max
+        metrics.main_stack_size = .max
+        var bytes = [UInt8](repeating: 0, count: sensorNodeMetricsLineCapacity)
+        let count = bytes.withUnsafeMutableBufferPointer {
+            writeSensorNodeMetrics(into: $0, counters: counters, metrics: metrics)
+        }
+        return String(decoding: bytes.prefix(count), as: UTF8.self)
+    }
+
     static func carrierDiagnostics() {
         let key = Array("sample/key".utf8)
         let payload = Array("sample/payload".utf8)
@@ -877,24 +898,17 @@ private struct EmbeddedZenohHostTest {
         check(poll(&carrier) == 1, "queued frame reports one")
         check(metric(framesReceived) == 1, "one frame received")
 
-        // A drop is counted because Core's own poll result said the queue was
-        // full, and it is not double-counted as a receive error.
-        host_zenoh_set_failures(UInt32(HOST_ZENOH_REPORT_QUEUE_FULL))
-        check(poll(&carrier) == 0, "a drop is counted and polling goes on (no error to the caller)")
-        host_zenoh_set_failures(0)
-        check(metric(framesDropped) == 1, "one drop")
-        check(poll(&carrier) == 0, "the drop notification is not reported twice")
-        check(metric(framesDropped) == 1, "the drop notification is counted once")
-        check(metric(pollErrors) == 0, "a drop is not a poll error")
-        check(metric(framesReceived) == 1, "a drop is not a received frame")
-
         // An over-bound frame is counted separately from a drop: they are
         // different faults and a reader must be able to tell them apart.
-        host_zenoh_set_failures(UInt32(HOST_ZENOH_REPORT_FRAME_TOO_LARGE))
-        check(poll(&carrier) == 0, "an oversize frame is counted and polling goes on (no error to the caller)")
-        host_zenoh_set_failures(0)
+        key.withUnsafeBufferPointer { topic in
+            oversizedPayload.withUnsafeBufferPointer { payload in
+                host_zenoh_set_sample(topic.baseAddress, Int32(topic.count), payload.baseAddress, Int32(payload.count))
+            }
+        }
+        check(metric(framesOversized) == 1, "the oversize rejection is visible before polling")
+        check(poll(&carrier) == 0, "an oversize frame is not an error to the caller")
         check(metric(framesOversized) == 1, "one oversized frame")
-        check(metric(framesDropped) == 1, "an oversize frame is not a drop")
+        check(metric(framesDropped) == 0, "an oversize frame is not a full queue")
         check(metric(pollErrors) == 0, "an oversize frame is not a poll error")
         check(metric(framesReceived) == 1, "an oversize frame is not a received frame")
         // The session survives it: the notification is reported once and the next
@@ -913,7 +927,7 @@ private struct EmbeddedZenohHostTest {
         host_zenoh_set_failures(0)
         check(poll(&carrier) == 0, "the damage is not reported twice")
         check(metric(framesDamaged) == 1, "one damaged frame")
-        check(metric(framesDropped) == 1 && metric(framesOversized) == 1, "damage is neither a drop nor an oversize")
+        check(metric(framesDropped) == 0 && metric(framesOversized) == 1, "damage is neither a drop nor an oversize")
         check(metric(pollErrors) == 0, "a damaged frame is not a poll error")
         check(metric(sessionFailures) == sessionFailuresBeforeDamage, "a damaged frame is not a session failure")
         check(metric(framesReceived) == 2, "a damaged frame is not a received frame")
@@ -940,27 +954,32 @@ private struct EmbeddedZenohHostTest {
         // A burst beyond the queue loses only the excess. The queued frames are
         // delivered, the loss is counted, and the session keeps receiving.
         let failuresBeforeBurst = metric(sessionFailures)
+        let errorsBeforeBurst = metric(pollErrors)
         let receivedBeforeBurst = metric(framesReceived)
         let capacity32 = host_zenoh_queue_capacity()
         for _ in 0..<(capacity32 + 2) { queueSample() }
+        check(metric(framesDropped) == 2, "both losses count before the first poll")
+        check(sensorMetrics().hasSuffix(",\"framesDropped\":2,\"framesOversized\":1}\n"),
+              "the sensor log distinguishes two dropped frames from one oversized frame")
         for _ in 0..<capacity32 { check(poll(&carrier) == 1, "a queued burst frame is delivered") }
         check(poll(&carrier) == 0, "the excess of a burst is not an error")
         check(metric(framesReceived) == receivedBeforeBurst + capacity32, "a burst delivers one full queue")
-        check(metric(framesDropped) == 2, "a burst adds one drop notification")
+        check(metric(framesDropped) == 2, "the coalesced notification adds no extra drop")
         queueSample()
         check(poll(&carrier) == 1, "a frame after a burst is delivered without a reconnect")
+        check(metric(pollErrors) == errorsBeforeBurst, "a drop is not a poll error")
         check(metric(sessionFailures) == failuresBeforeBurst, "a burst is not a session failure")
         check(metric(sessionOpens) == 1, "a burst does not reopen the session")
 
-        // With steady traffic the queue is never empty. The loss is counted at the
-        // gap, and the poll that finds it still delivers the frame behind it.
+        // With steady traffic the queue is never empty. The poll that finds
+        // the gap still delivers the frame behind it.
         for _ in 0..<(capacity32 + 1) { queueSample() }
         check(poll(&carrier) == 1, "the first frame of a full queue is delivered")
         queueSample()
         for _ in 1..<capacity32 { check(poll(&carrier) == 1, "a frame before the gap is delivered") }
-        check(metric(framesDropped) == 2, "the gap is not reported before its place")
+        check(metric(framesDropped) == 3, "the loss is visible while the gap is still pending")
         check(poll(&carrier) == 1, "the poll that reports the gap delivers the next frame")
-        check(metric(framesDropped) == 3, "the gap is reported before a later frame")
+        check(metric(framesDropped) == 3, "polling the gap does not count the loss twice")
         check(poll(&carrier) == 0, "nothing is left after the gap")
 
         // Reconnect is counted only for a loss this carrier actually observed.
@@ -990,6 +1009,9 @@ private struct EmbeddedZenohHostTest {
 
         // A closed carrier reports the closed state without inventing a frame.
         check(poll(&carrier) == -2, "poll after close reports closed")
+
+        check(sensorMetrics().hasSuffix(",\"framesDropped\":3,\"framesOversized\":1}\n"),
+              "the sensor log retains exact totals after teardown")
 
         // The device gate reads these numbers as JSON. The report must be one
         // bounded object that names every counter the C gate relies on.
@@ -1044,16 +1066,28 @@ private struct EmbeddedZenohHostTest {
         check(!withSpan(key, count: key.count) { restored.unsubscribe(topic: $0, deadlineMS: 1_000) },
               "failed unsubscribe retains the slot")
         check(ZenohCarrier.activeSubscriptions == 1 && metric(sessionFailures) == 2,
-              "failed unsubscribe is counted without losing its declaration")
-        host_zenoh_set_failures(UInt32(HOST_ZENOH_FAIL_UNSUBSCRIBE | HOST_ZENOH_FAIL_CLOSE))
+              "failed unsubscribe keeps the occupied slot in the gauge")
+        let unsubscribeCalls = host_zenoh_call_count(4)
+        let pollCalls = host_zenoh_call_count(3)
+        check(poll(&restored) == 0 && host_zenoh_call_count(3) == pollCalls,
+              "no poll reaches a consumed handle")
+        check(!withSpan(key, count: key.count) { restored.subscribe(topic: $0, deadlineMS: 1_000) },
+              "a failed removal cannot masquerade as a live subscription")
+        host_zenoh_set_failures(UInt32(HOST_ZENOH_FAIL_CLOSE))
         check(!restored.disconnect(), "failed close still performs terminal cleanup")
+        check(host_zenoh_call_count(4) == unsubscribeCalls, "teardown does not retry a consumed handle")
         check(metric(sessionCloses) == 0 && metric(sessionFailures) == 4,
-              "teardown unsubscribe and close failures are counted separately")
+              "the refused subscription and close failure are counted separately")
         check(ZenohCarrier.activeSubscriptions == 0 && ZenohCarrier.activeSubscriptionsPeak == 1,
               "failed teardown clears the live gauge but retains the peak")
         check(!restored.disconnect() && metric(sessionFailures) == 4,
               "terminal repeated teardown produces no facade result")
 
+        _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_DROPPED, .max)
+        _ = carrier_diagnostics_add(CARRIER_METRIC_FRAMES_OVERSIZED, .max)
+        let longest = sensorMetrics()
+        check(longest.utf8.count == 409 && longest.hasSuffix(",\"framesDropped\":4294967295,\"framesOversized\":4294967295}\n"),
+              "the longest sensor metrics line is complete")
         ZenohCarrier.resetDiagnostics()
         host_zenoh_reset()
     }

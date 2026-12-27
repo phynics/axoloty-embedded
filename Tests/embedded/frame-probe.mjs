@@ -139,6 +139,21 @@ export function judgeSampleEncodings(messages, expected = "application/cbor") {
   return problems;
 }
 
+/** Two one-byte-over frames must reach the guard. A full queue is a different loss. */
+export function judgeZenohFrameDrops(before, after) {
+  const problems = [];
+  for (const [name, expected] of [["framesOversized", 2], ["framesDropped", 0]]) {
+    const start = before?.[name];
+    const end = after?.[name];
+    if (![start, end].every(value => Number.isInteger(value) && value >= 0 && value < 0xffffffff)) {
+      problems.push(`missing, invalid or saturated ${name} counter`);
+    } else if (end - start !== expected) {
+      problems.push(`${name} changed by ${end - start}, expected ${expected}`);
+    }
+  }
+  return problems;
+}
+
 /** A Zenoh client through the zenoh-c helper `zenoh-frame-io`. */
 export async function openZenohBus({ helper, endpoint, filter, onMessage }) {
   const child = spawn(helper, [endpoint, filter], { stdio: ["pipe", "pipe", "inherit"] });

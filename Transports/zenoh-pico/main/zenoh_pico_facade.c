@@ -229,19 +229,25 @@ static ZenohPicoHeldPrefix *hold_prefix(int session_index, const char *key, size
     return slot;
 }
 
-static void remove_subscription(const axoloty_zenoh_session_t *session, int subscriber_index) {
+static axoloty_zenoh_result_t remove_subscription(const axoloty_zenoh_session_t *session, int subscriber_index) {
     struct axoloty_zenoh_subscription *record = zenoh_pico_session_subscriber(session, subscriber_index);
-    if (!record) return;
+    if (!record) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     int session_index = zenoh_pico_session_index(session);
     // A callback that starts after this point copies nothing, and the ones
     // already copying are waited for before the queue is released.
     zenoh_pico_subscription_deactivate(record);
-    (void)z_undeclare_subscriber(z_move(zenoh_pico_declared_subscribers[session_index][subscriber_index]));
+    if (z_undeclare_subscriber(z_move(zenoh_pico_declared_subscribers[session_index][subscriber_index])) != 0) {
+        // zenoh-pico consumes the handle even on failure. We cannot retry it
+        // or assume it drained the callback. Keep the inactive queue (the
+        // callback context) and prefix reserved until the session is dropped.
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
     ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
     ZenohPicoHeldPrefix *prefix = held->used_by[subscriber_index];
     held->used_by[subscriber_index] = NULL;
     if (prefix && --prefix->users == 0u) prefix->idle_since = ++held->releases;
     zenoh_pico_subscription_release(record);
+    return AXOLOTY_ZENOH_OK;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
@@ -329,8 +335,12 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
     if (session_index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (session->state != AXOLOTY_ZENOH_SESSION_OPEN) return AXOLOTY_ZENOH_NOT_OPEN;
 
+    bool removed = true;
     for (int index = 0; index < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; ++index) {
-        if (session->subscribers[index].queue) remove_subscription(session, index);
+        // An inactive slot still holding a queue already consumed its handle.
+        if (session->subscribers[index].active && remove_subscription(session, index) != AXOLOTY_ZENOH_OK) {
+            removed = false;
+        }
     }
     int closed = z_close(session_loan_mutable(session_index), NULL);
     // The session is closed, so this only frees memory and sends nothing.
@@ -344,7 +354,7 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
     // leaves the slot closed.
     z_drop(z_move(zenoh_pico_open_sessions[session_index]));
     zenoh_pico_session_release(session);
-    return closed == 0 ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    return removed && closed == 0 ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_state(const axoloty_zenoh_session_t *session,
@@ -508,8 +518,7 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
     struct axoloty_zenoh_subscription *record = NULL;
     axoloty_zenoh_result_t resolved = zenoh_pico_subscription_resolve(session, subscription, &record);
     if (resolved != AXOLOTY_ZENOH_OK) return resolved;
-    remove_subscription(session, (int)record->subscriber_index);
-    return AXOLOTY_ZENOH_OK;
+    return remove_subscription(session, (int)record->subscriber_index);
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session,

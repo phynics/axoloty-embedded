@@ -324,7 +324,7 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
 # operations, so it is a program of its own.
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$out" -I "$transport_main" -I "$facade_include" \
-    "$script_dir/zenoh-queue-interleaving-test.c" -o "$out/queue-interleaving-test"
+    "$script_dir/zenoh-queue-interleaving-test.c" "$out/diagnostics.o" -o "$out/queue-interleaving-test"
 "$out/queue-interleaving-test"
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$script_dir/fixtures/executor-task" \
@@ -341,16 +341,21 @@ EOF
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$transport_main" -I "$tmp" -I "$repo_root/Platforms/esp32c6-idf/main" \
     -c "$transport_main/zenoh_endpoint.c" -o "$out/endpoint.o"
+cat >"$out/host-bridge.h" <<'EOF'
+#include "axoloty_carrier_v1.h"
+#include "axoloty_platform_v1.h"
+#include "zenoh_host_test.h"
+EOF
 # The real carrier and probe sources the firmware image compiles. The host
 # test flag exposes the host-only test module for the platform clock the
 # carrier waits on; the device links the SDK originals through its bridging
 # header instead. No test overlay: the host test exercises the production path.
-swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST \
+swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST -D AXOLOTY_CARRIER_DIAGNOSTICS \
     -I "$tmp" \
     -I "$transport_main" \
     -I "$script_dir" \
     -I "$repo_root/Interop" \
-    -import-objc-header "$repo_root/Interop/axoloty_carrier_v1.h" \
+    -import-objc-header "$out/host-bridge.h" \
     -Xcc -I"$transport_main" \
     -Xcc -fmodule-map-file="$facade_modulemap" \
     -Xcc -fmodule-map-file="$script_dir/zenoh_host_test.modulemap" \
@@ -358,6 +363,7 @@ swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST \
     "$transport_main/ZenohNetworkProbe.swift" \
     "$out/CarrierBounds.swift" \
     "$repo_root/Applications/device-smoke-agent/main/ProfileInterest.swift" \
+    "$repo_root/Applications/sensor-node/main/SensorNodeMetrics.swift" \
     "$script_dir/zenoh-host-test.swift" \
     "$out/hal.o" "$out/carrier-table.o" "$out/queue.o" "$out/queue-test.o" "$out/validation.o" "$out/endpoint.o" \
     "$out/checksum.o" "$out/checksum-test.o" \

@@ -118,9 +118,11 @@ jobs:
           --require build:mqtt-host-seam
           --require build:profile-isolation
           --require build:unsupported-validator
+          --require build:sample-encoding
           --require build:sensor-node-validator
           --require build:manifest-generator
           --require build:zenoh-host-seam
+          --require build:zenoh-c-only-scenario
           --require build:zenoh-report-contract
           --require build:zenoh-contract-suite
           --require build:cmake-escape
