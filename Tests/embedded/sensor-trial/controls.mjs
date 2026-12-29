@@ -159,9 +159,11 @@ function lateAnswer(w, delay) {
 
 export function controls() {
   const cases = [];
-  const pass = (name, change, drops = 0) => cases.push({ name, change, expected: { passed: true, drops } });
-  const fail = (name, observer, reason, change, cycle = affected) =>
-    cases.push({ name, change, expected: { passed: false, cycle, observer, reason } });
+  const pass = (name, change, accounting = {}) => cases.push({ name, change,
+    expected: { passed: true, drops: 0, outsideCycleDrops: 0, observedQueueReports: 0,
+      heapLoss: 0, conversionFailures: null, ...accounting } });
+  const fail = (name, observer, reason, change, cycle = affected, completed = Math.max(0, cycle - 1)) =>
+    cases.push({ name, change, expected: { passed: false, cycle, observer, reason, completed } });
   pass("baseline", () => {});
   pass("metrics-119999", w => { w.serial.at(-1).at = w.t0 + 119999; });
   fail("metrics-120000", null, "serial milestones", w => { w.serial.at(-1).at = w.t0 + 120000; });
@@ -249,6 +251,14 @@ export function controls() {
     replaceId(w, "A", w.captures[0].id, t.cycles[0].captures[0].id));
   fail("unlogged-request", "B", "reused or invalid correlation", (w, t) =>
     w.captures.push({ ...w.captures[1], id: t.cycles[0].captures[1].id }));
+  fail("orphan-request", "B", "unmatched request capture", w =>
+    w.captures.push({ source: hosts.B, id: id(1000), at: w.B.through - 1 }));
+  fail("sent-after-close", "B", "request capture", w => {
+    const start = { ...w.B.events[0], id: id(1000), ordinal: w.B.events.at(-1).ordinal + 1 };
+    time(start, w.B.through - 1);
+    w.B.events.push(start);
+    w.captures.push({ source: hosts.B, id: start.id, at: w.B.through + 1 });
+  });
   fail("wrong-answer", "B", "unmatched Resolve", w => { first(w.B, "resolve").id = w.captures[0].id; });
   fail("wrong-source", "A", "invalid reading", w => { reading(w.A).source = hosts.A; });
   fail("wrong-type", "B", "unmatched Resolve", w => { first(w.B, "resolve").coreType = "other"; });
@@ -262,6 +272,7 @@ export function controls() {
     fail("reuse-B-" + key, "B", "reused " + key, (w, t) => { w.B[key] = t.cycles[0].B[key]; });
   }
   fail("extra-boot", null, "unexpected boot", w => w.serial.splice(1, 0, { kind: "boot", at: w.stop, boot }));
+  fail("double-end", null, "session end", w => w.serial.splice(2, 0, { ...w.serial[1] }));
   fail("buffered", "A", "publication time", w => { w.publications[0].deviceAt = w.stop - 100; });
   fail("ambiguous-time", "A", "publication time", w => { w.publications[0].deviceAt = w.release - clock.offset; });
   fail("unknown-clock", null, "clock alignment", w => { delete w.clock.uncertainty; });
@@ -275,6 +286,11 @@ export function controls() {
   });
   pass("answer-89999", w => lateAnswer(w, 89999));
   fail("late-answer-good-serial", "A", "observation deadline", w => lateAnswer(w, 90000));
+  fail("early-close", "B", "early close", w => {
+    lateAnswer(w, 89999);
+    w.B.through = w.t0 + 89998;
+    w.B.events.pop();
+  });
   fail("six-second-gap", "A", "reading gap", w => {
     w.A.events = w.A.events.filter(e => e.kind !== "reading" || ![3999, 5999].includes(e.received - w.t0));
   });
@@ -293,13 +309,53 @@ export function controls() {
   fail("image", null, "image size", (_, t) => { t.sizes.image = 814081; }, 0);
   fail("residual", null, "resource settlement", w => { w.residual = 1; });
   const loss = bytes => (_, t) => { for (const c of t.cycles.slice(-10)) c.serial.at(-1).freeHeap -= bytes; };
-  pass("heap-1024", loss(1024));
-  fail("heap-1025", null, "median heap loss", loss(1025), 100);
+  pass("heap-1024", loss(1024), { heapLoss: 1024 });
+  fail("heap-1025", null, "median heap loss", loss(1025), 100, 100);
+  function queueReport(w) {
+    w.serial.splice(3, 0, { kind: "queue-full", at: w.t0 + 200, boot });
+  }
+  fail("report-without-drop", null, "queue report without drop", queueReport);
+  fail("prior-drop-only", null, "queue report without drop", (w, t) => {
+    queueReport(w);
+    for (const c of t.cycles.slice(w.index - 1)) {
+      for (const s of c.serial) if (s.kind === "metrics") s.framesDropped = 1;
+    }
+  });
+  pass("report-before-counter", (w, t) => {
+    queueReport(w);
+    for (const c of t.cycles.slice(w.index - 1)) {
+      for (const s of c.serial) if (s.kind === "metrics" && s.at > w.t0 + 3000) s.framesDropped = 1;
+    }
+  }, { drops: 1, observedQueueReports: 1 });
+  pass("report-after-final-sample", (_, t) => {
+    const last = t.cycles.at(-1);
+    last.serial.push({ kind: "queue-full", at: last.t0 + 119999, boot });
+  }, { observedQueueReports: 1 });
   pass("two-drops", (w, t) => {
+    queueReport(w);
     for (const c of t.cycles.slice(w.index - 1)) {
       for (const s of c.serial) if (s.kind === "metrics" && s.at > w.t0) s.framesDropped = 2;
     }
-  }, 2);
+  }, { drops: 2, observedQueueReports: 1 });
+  pass("drops-outside-cycles", (w, t) => {
+    // One before the pre-cut sample, one exactly at the exclusive end.
+    w.serial.push(metrics(w.t0 + 120000));
+    for (const c of t.cycles.slice(w.index - 1)) {
+      for (const s of c.serial) if (s.kind === "metrics") s.framesDropped = s.at < w.t0 + 120000 ? 1 : 2;
+    }
+  }, { drops: 2, outsideCycleDrops: 2 });
+  function conversions(w, t) {
+    for (const c of [t.initial, ...t.cycles]) {
+      for (const s of c.serial) if (s.kind === "metrics") s.conversionFailures = s.at > w.t0 ? 1 : 0;
+    }
+  }
+  pass("conversion-failure", conversions, { conversionFailures: 1 });
+  for (const [name, value] of [["missing", undefined], ["decreasing", 2], ["saturated", 0xffffffff]]) {
+    pass(name + "-conversions", (w, t) => {
+      conversions(w, t);
+      w.serial[0].conversionFailures = value;
+    });
+  }
   fail("oversize", null, "oversize", w => { w.serial.at(-1).framesOversized = 1; });
   fail("decreasing", null, "framesDropped unknown", w => { w.serial[0].framesDropped = 1; });
   for (const key of ["framesDropped", "framesOversized"]) {
