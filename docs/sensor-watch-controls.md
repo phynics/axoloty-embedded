@@ -48,7 +48,41 @@ ingress, dispatch and stream capacities of eight and four available streams.
   reader as input and also tests a two-change batch across the slot limit.
   This comparison cannot give the original scope a missing commit boundary.
 
-A successful command verifies the scripted observations and the separate
-consumer checks. It does not establish a general watch API. The full
-persistent peer, remaining conformance cases, shared retention accounting,
-timer and recovery policy, host comparison and physical runs remain open.
+## Silent loss and cancellation
+
+[RecoveryControl](../Tests/sensor-watch/Sources/WatchControls/RecoveryControl.swift)
+keeps the clock and retry policy in the application. The fixture supplies
+the order and extended monotonic milliseconds. The public scopes cannot
+establish a common commit order across streams. These checks use the
+[trial policy](https://github.com/phynics/axoloty/blob/2dc631d18bae5c4fafbf42051071d93b7950faee/docs/proposals/v2-sensor-trial.md)
+and the following two kinds of evidence.
+
+- **W5 and W7 with a live scope.** Keep one Channel observation on the
+  same runtime. Inject readings at 0 and 7,000 ms with no host link
+  change. Service the clock once per simulated second. Three actual
+  Discover publications at 0, 6,000 and 11,000 ms must receive matching
+  replies. At 6,000 the answer establishes provisional knowledge while
+  the reading remains stale. The return at 7,000 requires a later round.
+  The scripted peer answers immediately. These times come from the
+  fixture clock. The sender, object, type, sequence and value checks also
+  run on negative inputs outside the stream.
+- **Policy controls with no transport.** Compare first readings at 5,999
+  and 6,000 ms. Apply an old reading after eight seconds and again after
+  one clock wrap. Expire provisional knowledge at 45 seconds. Skip
+  unsendable work, coalesce triggers, exhaust three or twenty attempts,
+  and return just before or just after a round ends. A reset invalidates
+  an outstanding request. Only the first fresh reading after a stale
+  interval requests another round.
+
+**L3** cancels a live collection after the transport sees a Discover. The
+fixture withholds its reply, checks one cancellation outcome and verifies
+that pending requests return to zero before any further traffic. That
+counter cannot establish release of every cached payload or timer.
+
+The fixture prints the fixed policy stride separately. There is one
+application timer driver and at most one open collection. The transport's
+test history, input vectors and runtime allocations are outside that
+stride. This fixture still needs caller-side coordination. A successful
+run does not establish a general watch API, complete retention accounting
+or a physical recovery result. Keep the remaining W and L cases and the
+comparison with an opt-in reader open.

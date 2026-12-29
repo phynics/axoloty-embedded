@@ -19,12 +19,12 @@ private func text(_ string: String) -> [UInt8] {
 
 private let discover = [0xa1] + text("objectTypes") + [0x81] + text("axoloty.sensor.Node")
 
-private func object(reading: UInt8? = nil) -> [UInt8] {
+private func object(reading: UInt8? = nil, id: UInt8 = 2, type: String = "axoloty.sensor.Node") -> [UInt8] {
     var bytes = [0xa1] + text("object") + [reading == nil ? 0xa4 : 0xa6]
     bytes += text("objectId") + [0xd8, 37, 0x50]
-    bytes += [0x32, 0x40, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 1, 2]
+    bytes += [0x32, 0x40, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 1, id]
     bytes += text("coreType") + text("CoatyObject")
-    bytes += text("objectType") + text("axoloty.sensor.Node")
+    bytes += text("objectType") + text(type)
     bytes += text("name") + text("sensor")
     if let reading {
         precondition(reading < 24)
@@ -59,6 +59,15 @@ private actor Loopback: AxolotyRuntimeTransport {
         fail = nil
     }
 
+    private var held: AsyncStream<Void>.Continuation?
+
+    func holdNextReply(_ signal: AsyncStream<Void>.Continuation) {
+        precondition(held == nil)
+        held = signal
+    }
+
+    var sendCount: Int { correlations.count }
+
     func interrupt() {
         precondition(fail != nil)
         fail?(.init(code: .brokerUnavailable, detail: "W3"))
@@ -81,6 +90,12 @@ private actor Loopback: AxolotyRuntimeTransport {
         precondition(message.route.hasPrefix(prefix) && message.route.utf8.count <= 128 && message.payload == discover)
         let id = String(message.route.dropFirst(prefix.count))
         precondition(UUID16(parsing: id) != nil && correlations.insert(id).inserted)
+        if let signal = held {
+            held = nil
+            signal.yield(())
+            signal.finish()
+            return
+        }
         if correlations.count == 1 {
             inject("ADV:CoatyObject/" + source, object())
         }
@@ -174,6 +189,96 @@ private func l1(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(C
     }
 }
 
+/// Decode the one provisioned sensor on the Channel scope. The sequence is
+/// used to identify the test frame, never to infer its age.
+private func sequence(_ payload: [UInt8], from sender: UUID16?) -> UInt32? {
+    guard sender == UUID16(parsing: source), !payload.isEmpty, payload.count <= 512 else { return nil }
+    let codec = WireCodec(profile: .axoloty1CBOR)
+    return payload.withUnsafeBufferPointer { buffer in
+        let reader = codec.reader(bytes: buffer.baseAddress!, length: buffer.count)
+        guard let body = (try? ChannelWireData(from: reader))?.object else { return nil }
+        return body.withBytes { bytes, count in
+            let fields = codec.reader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: count)
+            guard fields.readUUID("objectId") == UUID16(parsing: "32400000-0000-4000-8000-000000000102"),
+                  let type = fields.readString("objectType"),
+                  type.equals("axoloty.sensor.Node"),
+                  fields.readInt("value") != nil, let number = fields.readInt("sequence") else { return nil }
+            return UInt32(exactly: number)
+        }
+    }
+}
+
+private func silentLoss(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
+    let sender = UUID16(parsing: source)!
+    precondition(sequence(object(reading: 1), from: UUID16(parsing: host)) == nil)
+    precondition(sequence(object(reading: 1, id: 3), from: sender) == nil)
+    precondition(sequence(object(reading: 1, type: "other"), from: sender) == nil)
+    precondition(sequence(object(), from: sender) == nil)
+    precondition(sequence(Array(object(reading: 1).dropLast()), from: sender) == nil)
+    do {
+        let before = await transport.sendCount
+        try await runtime.observe(channel, from: .peers, overflow: .lossSensitive(capacity: 8)) { readings in
+            var stream = readings.makeAsyncIterator()
+            var policy = RecoveryControl()
+            for tick in 0...11 {
+                let now = UInt64(tick) * 1_000
+                if tick == 0 || tick == 7 {
+                    await transport.reading(UInt8(tick))
+                    guard let sample = await stream.next() else { fatalError("reader ended") }
+                    precondition(sequence(sample.value, from: sample.context.sourceID) == UInt32(tick))
+                    policy.reading(received: now, applied: now)
+                }
+                let round = policy.service(now)
+                precondition((round != nil) == [0, 6, 11].contains(tick))
+                if tick == 6 { precondition(policy.stale && !policy.fresh) }
+                if let round {
+                    let result = try await runtime.collect(
+                        .discover(payload: discover), limit: 1, deadline: .now + .seconds(5)
+                    )
+                    precondition(result.completion == .limitReached && result.droppedReplies == 0)
+                    let value = try result.replies[0].get()
+                    precondition(result.replies[0].context.sourceID == sender && value == object())
+                    precondition(policy.answer(round, at: now))
+                    precondition(policy.fresh == (tick != 6))
+                }
+            }
+            precondition(policy.fresh && policy.known && policy.active == nil)
+        }
+        let sent = await transport.sendCount
+        precondition(sent - before == 3)
+        print("W5/W7 one live Channel scope, no link event, three Discover sends at fixture times 0/6000/11000 ms.")
+        print("Recovery fixed policy stride in bytes: \(MemoryLayout<RecoveryControl>.stride).")
+    } catch {
+        throw ControlFailure(detail: "silent loss: \(error)")
+    }
+}
+
+/// Cancel only once the transport has seen the request. No reply, repeat
+/// or follow-up request can be responsible for releasing the correlation.
+private func cancelOpenRequest(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
+    let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    await transport.holdNextReply(signal.continuation)
+    let task = Task {
+        try await runtime.collect(
+            .discover(payload: discover), limit: 1, deadline: .now + .seconds(5)
+        )
+    }
+    var sent = signal.stream.makeAsyncIterator()
+    guard await sent.next() != nil else { fatalError("missing Discover") }
+    let open = await runtime.diagnosticsSnapshot()
+    precondition(open.pendingRequests == 1)
+    task.cancel()
+    do {
+        let result = try await task.value
+        precondition(result.completion == .cancelled && result.replies.isEmpty && result.droppedReplies == 0)
+    } catch {
+        throw ControlFailure(detail: "cancelled collection: \(error)")
+    }
+    let closed = await runtime.diagnosticsSnapshot()
+    precondition(closed.pendingRequests == 0)
+    print("L3 cancelled after send. Pending requests returned to zero without a reply. Retained bytes unavailable.")
+}
+
 private struct ControlFailure: Error {
     let detail: String
 }
@@ -201,6 +306,9 @@ enum WatchControls {
             try await w3(runtime, transport)
             try await l1(runtime, transport)
             PausedReader.checkBoundaries()
+            RecoveryControl.checkTimers()
+            try await silentLoss(runtime, transport)
+            try await cancelOpenRequest(runtime, transport)
             let stats = await runtime.diagnosticsSnapshot()
             precondition(stats.pendingRequests == 0 && stats.transportFailures == 1 && stats.dispatchSaturation == 1)
             await runtime.close()
