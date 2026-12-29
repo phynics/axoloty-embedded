@@ -74,6 +74,47 @@ At firmware `11869a8` with Core 1.8.0, the 129-byte Discover leaves a
 pending request despite ABI refusal. A 129-byte secondary Advertise yields
 two actions but only one publication and displaces the peer. Both profiles
 show these failures. The locked API cannot preflight roles at startup.
-A future Core candidate still needs the hosted runtime comparison, startup
-checks, transport queue counters and device resource measurements. The
-host ABI spy does not run either transport queue or replace the device probe.
+The host ABI spy does not run either transport queue or replace the device probe.
+
+## Hosted comparison
+
+Use the static driver's saved **observations** as input. Keep the same Core
+checkout, revision and scratch settings used to generate the trace.
+
+```sh
+Tests/sensor-conformance/run-hosted.sh /tmp/sensor-actual.jsonl > /tmp/sensor-comparison.jsonl
+node Tests/sensor-conformance/test-hosted.mjs
+```
+
+The runner prepares both profiles strictly, stages a Swift package in scratch
+and uses the existing host peer's dependency pins. For a candidate with
+the experimental publication limits and peer snapshot APIs, also set
+`AXOLOTY_HOSTED_PUBLICATION_LIMITS=1`. Leave it unset on 1.8.0. The locked
+firmware driver cannot generate a trace for an incompatible preview API.
+In that case use a trace captured by the corresponding firmware port.
+
+The comparator checks all 125 inputs, expectations and revisions against
+the local fixtures and preparation report. Only stimuli go to the hosted
+executable. Each output row preserves the static observation. `firmwareOK`
+checks the full static decision, `hostOK` checks the supported hosted
+observations, and `agree` compares their shared fields. Any mismatch exits
+nonzero. The Node test exercises the comparator in isolation.
+
+* A typed responder receives 102 Discover requests across both profiles,
+  before and after a two-publication Advertise. A separate event stream
+  counts raw deliveries. The loopback applies the 512-byte carrier limit.
+* For the synthetic B1 and B2 controls, inject oversized frames directly
+  into Core. Keep the same receiver through the short Discover retry and
+  through the Channel recovery respectively. The latter receiver supports
+  only Channel. The 128-byte Discover has its own namespace and receiver.
+  Check pending requests, generated routes and the receiver's object count,
+  pending count and generation on refusal.
+* With publication limits enabled, B2.over must reject the Discover role
+  at startup before transport callbacks or start. B3 checks the tracked
+  peer identity and tests the outstanding correlation with a real Resolve.
+  Without these APIs the affected rows list unsupported checks. The
+  one-action B3 sink is static-only on both profiles. Both rows still
+  count toward static failures.
+* P6 checks duplicate and refresh behavior. P7 checks replies across
+  cancellation and reuse of a single pending slot. Delivery counts use
+  the input timestamp on each buffered event after the runtime closes.
