@@ -36,7 +36,7 @@ plain JSON. A rejected replay exits 1.
 
 ## Fixture coverage for [#204](https://github.com/phynics/axoloty-embedded/issues/204)
 
-All 92 scripted outcomes matched, with 20 accepted and 72 rejected.
+The 96 scripted controls include 22 expected passes and 74 expected failures.
 The 83 original #203 cases cover startup and 100 outages, observer identity,
 admitted and unanswered requests, stale and interruption boundaries, ordinal
 ties, publication provenance, shared deadlines, continued service, metrics
@@ -50,8 +50,12 @@ and resource limits. Additional cases check the following.
   the first slowest cycle per observer in a successful series.
 - In `two-drops` the scripted poll emits one `queue-full` report before
   A retries. The admission counter records two drops. `observedQueueReports`
-  counts reports present in the trace. Zero reports cannot establish zero
-  losses. `outsideCycleDrops` accounts for differences between the boot
+  counts reports present in the trace. Each report requires at least one
+  refusal by the last sample in the window. An earlier sample can lag the
+  report. Drops recorded before the current session cannot explain a new
+  report. A report after the final sample lies outside the measured total.
+  Zero reports cannot establish zero losses.
+  `outsideCycleDrops` accounts for differences between the boot
   total and the sum of the cycle deltas, including drops before the pre-cut
   sample and at the exclusive end boundary.
 - A separate `conversionFailures` counter on metrics is available only

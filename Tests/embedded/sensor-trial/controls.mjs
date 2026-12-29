@@ -311,9 +311,28 @@ export function controls() {
   const loss = bytes => (_, t) => { for (const c of t.cycles.slice(-10)) c.serial.at(-1).freeHeap -= bytes; };
   pass("heap-1024", loss(1024), { heapLoss: 1024 });
   fail("heap-1025", null, "median heap loss", loss(1025), 100, 100);
-  pass("two-drops", (w, t) => {
-    // One poll report between the unanswered request and A's retry.
+  function queueReport(w) {
     w.serial.splice(3, 0, { kind: "queue-full", at: w.t0 + 200, boot });
+  }
+  fail("report-without-drop", null, "queue report without drop", queueReport);
+  fail("prior-drop-only", null, "queue report without drop", (w, t) => {
+    queueReport(w);
+    for (const c of t.cycles.slice(w.index - 1)) {
+      for (const s of c.serial) if (s.kind === "metrics") s.framesDropped = 1;
+    }
+  });
+  pass("report-before-counter", (w, t) => {
+    queueReport(w);
+    for (const c of t.cycles.slice(w.index - 1)) {
+      for (const s of c.serial) if (s.kind === "metrics" && s.at > w.t0 + 3000) s.framesDropped = 1;
+    }
+  }, { drops: 1, observedQueueReports: 1 });
+  pass("report-after-final-sample", (_, t) => {
+    const last = t.cycles.at(-1);
+    last.serial.push({ kind: "queue-full", at: last.t0 + 119999, boot });
+  }, { observedQueueReports: 1 });
+  pass("two-drops", (w, t) => {
+    queueReport(w);
     for (const c of t.cycles.slice(w.index - 1)) {
       for (const s of c.serial) if (s.kind === "metrics" && s.at > w.t0) s.framesDropped = 2;
     }

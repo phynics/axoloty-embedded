@@ -41,6 +41,7 @@ function boundary(w, previousEnd) {
 
 function serial(w, state, end) {
   let pre, ended, announced;
+  let sampledFloor = 0;
   const post = [];
   requireFact(Array.isArray(w.serial), "missing serial");
   for (const s of w.serial) {
@@ -57,6 +58,8 @@ function serial(w, state, end) {
     case "boot": break;
     case "ended":
       requireFact(w.index && s.at >= w.stop && !ended && !announced && s.session === state.session, "session end");
+      // Earlier sessions' unreported losses cannot pay for a new session's gaps.
+      state.dropFloor = Math.max(state.dropFloor, state.framesDropped);
       ended = s;
       break;
     case "announced":
@@ -67,15 +70,16 @@ function serial(w, state, end) {
       announced = s;
       break;
     case "queue-full":
-      // One poll report can cover several refusals. Only the admission
-      // counter contributes to the number of lost frames.
+      // Multiple refusals may share one report, never the reverse.
       state.observedQueueReports++;
+      state.dropFloor++;
       break;
     case "metrics":
       for (const key of ["framesDropped", "framesOversized"]) {
         requireFact(natural(s[key]) && s[key] < uint32Max && s[key] >= state[key], key + " unknown");
         state[key] = s[key];
       }
+      sampledFloor = state.dropFloor;
       // Stock sensor metrics omit this dedicated carrier diagnostic. A
       // later sample cannot repair an unknown interval in this boot.
       const conversions = s.conversionFailures;
@@ -94,6 +98,9 @@ function serial(w, state, end) {
     }
   }
   requireFact(announced && (!w.index || pre && ended && post.length >= 2), "serial milestones");
+  // The producer publishes a gap before incrementing the counter. Allow
+  // intermediate samples to lag and exclude reports after the last sample.
+  requireFact(state.framesDropped >= sampledFloor, "queue report without drop");
   if (w.index) {
     state.heaps.push(post.at(-1).freeHeap);
     return post.at(-1).framesDropped - pre.framesDropped;
@@ -297,7 +304,7 @@ export function judgeTrial(trace) {
   const state = {
     end: -1, serialAt: -1, sessions: new Set(), published: new Set(), ids: new Set(), heaps: [],
     used: { process: new Set(), runtime: new Set(), watch: new Set() },
-    framesDropped: 0, framesOversized: 0, conversionFailures: 0, observedQueueReports: 0, A: trace?.initial?.A,
+    framesDropped: 0, framesOversized: 0, conversionFailures: 0, observedQueueReports: 0, dropFloor: 0, A: trace?.initial?.A,
   };
   const cycles = [];
   let cycle = 0, observer = null;
