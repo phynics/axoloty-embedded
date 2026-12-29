@@ -6,24 +6,27 @@ import Dispatch
 import Foundation
 
 private let host = "32400000-0000-4000-8000-000000000003"
-private let source = "32400000-0000-4000-8000-000000000101"
-private let sibling = "32400000-0000-4000-8000-000000000103"
+let source = "32400000-0000-4000-8000-000000000101"
+let sibling = "32400000-0000-4000-8000-000000000103"
 private let root = "axoloty/1/axoloty-embedded/"
 private let channel = RuntimeEventSelector.channel(identifier: "sensor-readings")
 
 // Small definite-length CBOR test vectors. All map keys and strings are
 // shorter than 24 bytes. The object ID is tag 37 followed by 16 bytes.
-private func text(_ string: String) -> [UInt8] {
+func text(_ string: String) -> [UInt8] {
     precondition(string.utf8.count < 24)
     return [0x60 + UInt8(string.utf8.count)] + string.utf8
 }
 
-private let discover = [0xa1] + text("objectTypes") + [0x81] + text("axoloty.sensor.Node")
+let discover = [0xa1] + text("objectTypes") + [0x81] + text("axoloty.sensor.Node")
 
-private func object(reading: UInt8? = nil, id: UInt8 = 2, type: String = "axoloty.sensor.Node") -> [UInt8] {
+func identifier(_ id: UInt8) -> [UInt8] {
+    [0xd8, 37, 0x50, 0x32, 0x40, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 1, id]
+}
+
+func object(reading: UInt8? = nil, id: UInt8 = 2, type: String = "axoloty.sensor.Node") -> [UInt8] {
     var bytes = [0xa1] + text("object") + [reading == nil ? 0xa4 : 0xa6]
-    bytes += text("objectId") + [0xd8, 37, 0x50]
-    bytes += [0x32, 0x40, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 1, id]
+    bytes += text("objectId") + identifier(id)
     bytes += text("coreType") + text("CoatyObject")
     bytes += text("objectType") + text(type)
     bytes += text("name") + text("sensor")
@@ -34,7 +37,7 @@ private func object(reading: UInt8? = nil, id: UInt8 = 2, type: String = "axolot
     return bytes
 }
 
-private func versioned(_ version: UInt8, extra: UInt8) -> [UInt8] {
+func versioned(_ version: UInt8, extra: UInt8) -> [UInt8] {
     // Two additional integer fields on the four-field object.
     var bytes = object()
     precondition(version < 24 && extra < 24)
@@ -46,9 +49,18 @@ private func versioned(_ version: UInt8, extra: UInt8) -> [UInt8] {
     return bytes
 }
 
+func requestID(_ effect: RuntimeTransportEffect) -> String {
+    guard case .publish(let message) = effect else { fatalError("unexpected route effect") }
+    let prefix = root + "DSC/" + host + "/"
+    precondition(message.route.hasPrefix(prefix) && message.route.utf8.count <= 128 && message.payload == discover)
+    let id = String(message.route.dropFirst(prefix.count))
+    precondition(UUID16(parsing: id) != nil)
+    return id
+}
+
 /// The runtime owns the scopes, matching, correlations, ingress and reset.
 /// Only the carrier, announcements and replies are scripted.
-private actor Loopback: AxolotyRuntimeTransport {
+actor Loopback: AxolotyRuntimeTransport {
     nonisolated let capabilities: RuntimeTransportCapabilities = []
     nonisolated let wireProfile = WireProfile.axoloty1CBOR
     nonisolated let maximumPayloadBytes = 512
@@ -72,9 +84,9 @@ private actor Loopback: AxolotyRuntimeTransport {
         fail = nil
     }
 
-    private var held: AsyncStream<Void>.Continuation?
+    private var held: AsyncStream<String>.Continuation?
 
-    func holdNextReply(_ signal: AsyncStream<Void>.Continuation) {
+    func holdNextReply(_ signal: AsyncStream<String>.Continuation) {
         precondition(held == nil)
         held = signal
     }
@@ -93,11 +105,11 @@ private actor Loopback: AxolotyRuntimeTransport {
         fail?(.init(code: .brokerUnavailable, detail: "W3"))
     }
 
-    private func inject(_ suffix: String, _ payload: [UInt8]) {
+    func inject(_ suffix: String, _ payload: [UInt8], receipt: UInt32? = nil) {
         let route = root + suffix
         precondition(receive != nil && route.utf8.count <= 128 && payload.count <= maximumPayloadBytes)
         let now = UInt32(truncatingIfNeeded: DispatchTime.now().uptimeNanoseconds / 1_000_000)
-        receive?(.profile(route: route, payload: payload, nowMS: now))
+        receive?(.profile(route: route, payload: payload, nowMS: receipt ?? now))
     }
 
     func reading(_ sequence: UInt8, channel: String = "sensor-readings") {
@@ -105,14 +117,11 @@ private actor Loopback: AxolotyRuntimeTransport {
     }
 
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
-        guard case .publish(let message) = effect else { fatalError("unexpected route effect") }
-        let prefix = root + "DSC/" + host + "/"
-        precondition(message.route.hasPrefix(prefix) && message.route.utf8.count <= 128 && message.payload == discover)
-        let id = String(message.route.dropFirst(prefix.count))
-        precondition(UUID16(parsing: id) != nil && correlations.insert(id).inserted)
+        let id = requestID(effect)
+        precondition(correlations.insert(id).inserted)
         if let signal = held {
             held = nil
-            signal.yield(())
+            signal.yield(id)
             signal.finish()
             return
         }
@@ -144,10 +153,15 @@ private func immediateReplies(_ runtime: AxolotyRuntime, _ transport: Loopback,
             var stream = announcements.makeAsyncIterator()
             await transport.planConflict(announceFirst: announceFirst)
             var seen = [Int]()
+            var firstProjection: Duration?
             let start = ContinuousClock.now
             let result = try await runtime.collect(
                 .discover(payload: discover), limit: 2, by: { event in
                     let reply = SourceEvidence(event)
+                    if seen.isEmpty {
+                        precondition(reply.project() == reply.key && reply.key.source == UUID(uuidString: source))
+                        firstProjection = start.duration(to: .now)
+                    }
                     seen.append(reply.extensionValue)
                     return reply.key
                 },
@@ -167,6 +181,7 @@ private func immediateReplies(_ runtime: AxolotyRuntime, _ transport: Loopback,
             let bytes = first.payload.count + other.payload.count
             precondition(bytes <= 8192)
             let elapsed = start.duration(to: .now)
+            print("Scope W1 first=\(announceFirst) firstUsable=\(firstProjection!)")
             if announceFirst { MembershipControl.check(primary: first.key, sibling: other.key) }
             let announcement = await stream.next()
             precondition(announcement?.context.sourceID == UUID16(parsing: source))
@@ -269,7 +284,7 @@ private func l1(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(C
 
 /// Decode the one provisioned sensor on the Channel scope. The sequence is
 /// used to identify the test frame, never to infer its age.
-private func sequence(_ payload: [UInt8], from sender: UUID16?) -> UInt32? {
+func sequence(_ payload: [UInt8], from sender: UUID16?) -> UInt32? {
     guard sender == UUID16(parsing: source), !payload.isEmpty, payload.count <= 512 else { return nil }
     let codec = WireCodec(profile: .axoloty1CBOR)
     return payload.withUnsafeBufferPointer { buffer in
@@ -280,7 +295,7 @@ private func sequence(_ payload: [UInt8], from sender: UUID16?) -> UInt32? {
             guard fields.readUUID("objectId") == UUID16(parsing: "32400000-0000-4000-8000-000000000102"),
                   let type = fields.readString("objectType"),
                   type.equals("axoloty.sensor.Node"),
-                  fields.readInt("value") != nil, let number = fields.readInt("sequence") else { return nil }
+                  let number = fields.readInt("sequence"), fields.readInt("value") == number % 100 else { return nil }
             return UInt32(exactly: number)
         }
     }
@@ -292,6 +307,7 @@ private func silentLoss(_ runtime: AxolotyRuntime, _ transport: Loopback) async 
     precondition(sequence(object(reading: 1, id: 3), from: sender) == nil)
     precondition(sequence(object(reading: 1, type: "other"), from: sender) == nil)
     precondition(sequence(object(), from: sender) == nil)
+    precondition(sequence(object(reading: 1).dropLast() + [2], from: sender) == nil)
     precondition(sequence(Array(object(reading: 1).dropLast()), from: sender) == nil)
     do {
         let before = await transport.sendCount
@@ -390,7 +406,7 @@ private func sharedOverflow(_ runtime: AxolotyRuntime, _ transport: Loopback) as
 /// Cancel only once the transport has seen the request. No reply, repeat
 /// or follow-up request can be responsible for releasing the correlation.
 private func cancelOpenRequest(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
-    let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let signal = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
     await transport.holdNextReply(signal.continuation)
     let task = Task {
         try await runtime.collect(
@@ -413,7 +429,7 @@ private func cancelOpenRequest(_ runtime: AxolotyRuntime, _ transport: Loopback)
     print("L3 cancelled after send. Pending requests returned to zero without a reply. Retained bytes unavailable.")
 }
 
-private struct ControlFailure: Error {
+struct ControlFailure: Error {
     let detail: String
 }
 
@@ -469,6 +485,9 @@ enum WatchControls {
             let stats = await runtime.diagnosticsSnapshot()
             precondition(stats.pendingRequests == 0 && stats.transportFailures == 1 && stats.dispatchSaturation == 1)
             await runtime.close()
+            #if ORDERED_READER
+            try await OrderedTrial.run(builder: builder, shared: shared)
+            #endif
         } catch {
             fatalError("watch controls failed: \(error)")
         }

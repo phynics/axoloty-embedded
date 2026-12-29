@@ -141,3 +141,6 @@ reports the local capacity. The fixture knows the shared pool was full
 from the input counts. Public diagnostics alone cannot distinguish the
 cause or count physical allocations. Collector and ingress overload need
 separate checks.
+
+The [ordered reader experiment](sensor-watch-ordered-reader.md) runs these
+controls alongside a pinned, host-only Core preview.

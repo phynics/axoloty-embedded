@@ -18,7 +18,10 @@ struct SourceEvidence {
     let extensionValue: Int
 
     init(_ event: RuntimeTypedEvent<[UInt8]>) {
-        let bytes = try! event.get()
+        self.init(try! event.get(), sourceID: event.context.sourceID)
+    }
+
+    init(_ bytes: [UInt8], sourceID: UUID16) {
         precondition(!bytes.isEmpty && bytes.count <= 512)
         let codec = WireCodec(profile: .axoloty1CBOR)
         let fields = bytes.withUnsafeBufferPointer { buffer in
@@ -31,7 +34,7 @@ struct SourceEvidence {
                         object.readInt("schemaVersion")!, object.readInt("extra")!)
             }
         }
-        key = Key(source: UUID(uuid: event.context.sourceID.bytes), object: fields.0)
+        key = Key(source: UUID(uuid: sourceID.bytes), object: fields.0)
         payload = bytes
         version = fields.1
         extensionValue = fields.2
