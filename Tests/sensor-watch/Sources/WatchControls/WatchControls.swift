@@ -7,6 +7,7 @@ import Foundation
 
 private let host = "32400000-0000-4000-8000-000000000003"
 private let source = "32400000-0000-4000-8000-000000000101"
+private let sibling = "32400000-0000-4000-8000-000000000103"
 private let root = "axoloty/1/axoloty-embedded/"
 private let channel = RuntimeEventSelector.channel(identifier: "sensor-readings")
 
@@ -33,8 +34,20 @@ private func object(reading: UInt8? = nil, id: UInt8 = 2, type: String = "axolot
     return bytes
 }
 
+private func versioned(_ version: UInt8, extra: UInt8) -> [UInt8] {
+    // Two additional integer fields on the four-field object.
+    var bytes = object()
+    precondition(version < 24 && extra < 24)
+    let map = 1 + text("object").count
+    precondition(bytes[map] == 0xa4)
+    bytes[map] = 0xa6
+    bytes += text("schemaVersion") + [version]
+    bytes += text("extra") + [extra]
+    return bytes
+}
+
 /// The runtime owns the scopes, matching, correlations, ingress and reset.
-/// Only the carrier and the two replies are scripted.
+/// Only the carrier, announcements and replies are scripted.
 private actor Loopback: AxolotyRuntimeTransport {
     nonisolated let capabilities: RuntimeTransportCapabilities = []
     nonisolated let wireProfile = WireProfile.axoloty1CBOR
@@ -66,6 +79,13 @@ private actor Loopback: AxolotyRuntimeTransport {
         held = signal
     }
 
+    private var conflict: Bool?
+
+    func planConflict(announceFirst: Bool) {
+        precondition(conflict == nil && correlations.isEmpty)
+        conflict = announceFirst
+    }
+
     var sendCount: Int { correlations.count }
 
     func interrupt() {
@@ -80,8 +100,8 @@ private actor Loopback: AxolotyRuntimeTransport {
         receive?(.profile(route: route, payload: payload, nowMS: now))
     }
 
-    func reading(_ sequence: UInt8) {
-        inject("CHN:sensor-readings/" + source, object(reading: sequence))
+    func reading(_ sequence: UInt8, channel: String = "sensor-readings") {
+        inject("CHN:" + channel + "/" + source, object(reading: sequence))
     }
 
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
@@ -96,10 +116,68 @@ private actor Loopback: AxolotyRuntimeTransport {
             signal.finish()
             return
         }
+        if let announceFirst = conflict {
+            conflict = nil
+            if announceFirst { inject("ADV:CoatyObject/" + source, object()) }
+            inject("RSV/" + source + "/" + id, versioned(1, extra: 1))
+            inject("RSV/" + source + "/" + id, versioned(1, extra: 2))
+            inject("RSV/" + sibling + "/" + id, versioned(9, extra: 3))
+            if !announceFirst { inject("ADV:CoatyObject/" + source, object()) }
+            return
+        }
         if correlations.count == 1 {
             inject("ADV:CoatyObject/" + source, object())
         }
         inject("RSV/" + source + "/" + id, object())
+    }
+}
+
+/// Replay both carrier orders with a fresh dashboard for each. The
+/// transport answers inside perform. Core owns the actual scope and the
+/// correlation. A separate key from another source must survive decoding.
+private func immediateReplies(_ runtime: AxolotyRuntime, _ transport: Loopback,
+                              announceFirst: Bool) async throws(ControlFailure) {
+    do {
+        try await runtime.observe(
+            .advertise(objectType: "axoloty.sensor.Node"), from: .peers, overflow: .lossSensitive(capacity: 8)
+        ) { announcements in
+            var stream = announcements.makeAsyncIterator()
+            await transport.planConflict(announceFirst: announceFirst)
+            var seen = [Int]()
+            let start = ContinuousClock.now
+            let result = try await runtime.collect(
+                .discover(payload: discover), limit: 2, by: { event in
+                    let reply = SourceEvidence(event)
+                    seen.append(reply.extensionValue)
+                    return reply.key
+                },
+                deadline: start + .seconds(5)
+            )
+            precondition(result.completion == .limitReached && result.droppedReplies == 0)
+            precondition(seen == [1, 2, 3])
+            let evidence = result.replies.map(SourceEvidence.init)
+            let first = evidence[0], other = evidence[1]
+            precondition(first.key.source == UUID(uuidString: source))
+            precondition(other.key.source == UUID(uuidString: sibling))
+            precondition(first.key.object == UUID(uuidString: "32400000-0000-4000-8000-000000000102"))
+            precondition(first.key.object == other.key.object)
+            precondition(first.payload == versioned(1, extra: 2) && first.project() == first.key)
+            precondition(other.payload == versioned(9, extra: 3) && other.project() == nil)
+            precondition(first.extensionValue == 2 && other.extensionValue == 3)
+            let bytes = first.payload.count + other.payload.count
+            precondition(bytes <= 8192)
+            let elapsed = start.duration(to: .now)
+            if announceFirst { MembershipControl.check(primary: first.key, sibling: other.key) }
+            let announcement = await stream.next()
+            precondition(announcement?.context.sourceID == UUID16(parsing: source))
+            precondition(announcement?.value == object())
+            print("W1/W8 announceFirst=\(announceFirst) keys=2 replyBytes=\(bytes) collectionToProjection=\(elapsed)")
+        }
+        let sends = await transport.sendCount
+        let stats = await runtime.diagnosticsSnapshot()
+        precondition(sends == 1 && stats.pendingRequests == 0 && stats.dispatchSaturation == 0)
+    } catch {
+        throw ControlFailure(detail: "immediate replies: \(error)")
     }
 }
 
@@ -253,6 +331,62 @@ private func silentLoss(_ runtime: AxolotyRuntime, _ transport: Loopback) async 
     }
 }
 
+/// Four paused scopes take 8 reservations each for the same eight frames.
+/// Draining one leaves 31. Both target scopes still have eight local slots.
+private func sharedOverflow(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
+    let filler = RuntimeEventSelector.channel(identifier: "fill")
+    let policy = RuntimeObservationOverflow.lossSensitive(capacity: 8)
+    do {
+        try await runtime.observe(filler, from: .peers, overflow: policy) { a in
+            try await runtime.observe(filler, from: .peers, overflow: policy) { b in
+                try await runtime.observe(filler, from: .peers, overflow: policy) { c in
+                    try await runtime.observe(filler, from: .peers, overflow: policy) { d in
+                        for n: UInt8 in 1...8 { await transport.reading(n, channel: "fill") }
+                        var first = a.makeAsyncIterator()
+                        let drained = await first.next()
+                        precondition(drained?.value == object(reading: 1))
+                        try await runtime.observe(channel, from: .peers, overflow: policy) { older in
+                            var gaps = 0
+                            do {
+                                try await runtime.observe(channel, from: .peers, overflow: policy) { newer in
+                                    await transport.reading(9)
+                                    for await _ in newer { fatalError("newer scope acquired the last reservation") }
+                                }
+                            } catch RuntimeObservationError.overflowed(capacity: 8) {
+                                gaps += 1
+                            }
+                            precondition(gaps == 1)
+                            var receiver = older.makeAsyncIterator()
+                            let value = await receiver.next()
+                            precondition(value?.value == object(reading: 9))
+                            await transport.reading(10)
+                            let next = await receiver.next()
+                            precondition(next?.value == object(reading: 10))
+                        }
+                        // A shared drop cannot silently evict the filler scopes.
+                        for n: UInt8 in 2...8 {
+                            let value = await first.next()
+                            precondition(value?.value == object(reading: n))
+                        }
+                        for stream in [b, c, d] {
+                            var reader = stream.makeAsyncIterator()
+                            for n: UInt8 in 1...8 {
+                                let value = await reader.next()
+                                precondition(value?.value == object(reading: n))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let stats = await runtime.diagnosticsSnapshot()
+        precondition(stats.dispatchSaturation == 1 && stats.pendingRequests == 0)
+        print("L2 last shared reservation went to the older reader. Newer overflowed once with local room.")
+    } catch {
+        throw ControlFailure(detail: "shared overflow: \(error)")
+    }
+}
+
 /// Cancel only once the transport has seen the request. No reply, repeat
 /// or follow-up request can be responsible for releasing the correlation.
 private func cancelOpenRequest(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
@@ -300,6 +434,29 @@ enum WatchControls {
             let builder = try RuntimeBuilder(
                 sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded", capacities: limits
             )
+            for first in [false, true] {
+                let peer = Loopback()
+                let dashboard = AxolotyRuntime(definition: try builder.finish(), transport: peer)
+                try await dashboard.start()
+                try await immediateReplies(dashboard, peer, announceFirst: first)
+                await dashboard.close()
+            }
+            // Six observers let us fill the public 32-value shared pool
+            // without increasing the per-observer limit of eight.
+            let pool = try RuntimeCapacities(
+                ingress: 8, dispatch: 8, stream: 8, eventStreams: 6,
+                protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
+                protocolMaximumObjects: 2, protocolMaximumPendingCorrelations: 2
+            )
+            let shared = try RuntimeBuilder(
+                sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded",
+                capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 512), base: pool)
+            )
+            let carrier = Loopback()
+            let overloaded = AxolotyRuntime(definition: try shared.finish(), transport: carrier)
+            try await overloaded.start()
+            try await sharedOverflow(overloaded, carrier)
+            await overloaded.close()
             let transport = Loopback()
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
             try await runtime.start()

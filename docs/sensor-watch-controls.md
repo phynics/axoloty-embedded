@@ -86,3 +86,58 @@ stride. This fixture still needs caller-side coordination. A successful
 run does not establish a general watch API, complete retention accounting
 or a physical recovery result. Keep the remaining W and L cases and the
 comparison with an opt-in reader open.
+
+## Immediate replies and source identity
+
+**W1 and W8** use two fresh runtimes. The scripted transport supplies an
+Advertise before the replies on one run and after them on the other. It
+answers inside the transport's publication callback. The exact submission
+instant inside `collect` is private. The test observes Advertise before
+starting the request, but the two registrations are separate operations.
+
+Each request gets three Resolve frames. The first source updates its own
+answer. A second source reports the same object ID with a conflicting
+schema. The keyed collection must see all three and retain two entries in
+first-arrival order. [SourceEvidence](../Tests/sensor-watch/Sources/WatchControls/SourceEvidence.swift)
+checks both payloads byte for byte, including an unknown field. Only
+version 1 projects successfully. The fixture makes no choice of authority
+and gives the second source no power to refresh the provisioned sensor.
+
+The timer starts just before collection and ends after checking both
+answers. It includes dispatch and decoding. The reported byte count sums
+the two encoded answers. Neither number measures physical recovery or
+total runtime storage.
+
+## Ordering boundaries
+
+- **W2 and W4** use one [membership control](../Tests/sensor-watch/Sources/WatchControls/MembershipControl.swift)
+  per source/object pair. Feed the same-tick expiry and return in both
+  orders, including across a 32-bit wrap. Ignore an obsolete timer and
+  delayed end. Honor a later withdrawal. Also try a boot-time end before
+  the first announcement. A replacement of another type or a withdrawal
+  invalidates an older round for that key alone. A later round may
+  provide provisional knowledge.
+- **W6** supplies receipt, commit and application times separately. For
+  receipt at 4,999 ms and application at 5,001 ms only a commit before
+  5,000 ms qualifies. A reset during decoding invalidates that reply even
+  if a new round is already open.
+
+These controls supply the local order and generation that a reliable
+reader would need. They cannot derive them from public stream delivery.
+
+## Shared saturation
+
+The **L2** variant uses the public hosted retention policy with 512-byte
+payloads. It raises only the test runtime's observation count from four to
+six to create contention without raising the eight-value limit per scope.
+Four paused filler scopes share eight Channel frames. After draining one
+value, 31 of the 32 logical reservations remain in use. Two empty sensor
+scopes compete for the final reservation. The older receives the value
+and the next one after draining. The newer ends with one overflow despite
+having local room. The test drains all remaining filler values in order.
+
+This checks shared admission and independent progress. The overflow
+reports the local capacity. The fixture knows the shared pool was full
+from the input counts. Public diagnostics alone cannot distinguish the
+cause or count physical allocations. Collector and ingress overload need
+separate checks.

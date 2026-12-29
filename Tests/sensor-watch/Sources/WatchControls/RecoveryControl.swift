@@ -68,12 +68,22 @@ struct RecoveryControl {
     }
 
     mutating func answer(_ round: Round, at now: UInt64) -> Bool {
+        answer(round, received: now, committed: now, applied: now)
+    }
+
+    /// Qualify by commit. Decoding can run past the deadline, but a reset
+    /// invalidates an old round and delayed decoding cannot extend its age.
+    private mutating func answer(
+        _ round: Round, received: UInt64, committed: UInt64, applied now: UInt64
+    ) -> Bool {
+        precondition(received <= committed && committed <= now)
         expire(at: now)
-        guard round == active, now >= round.start, now < round.start + 5_000 else { return false }
+        guard round == active, received >= round.start, committed < round.start + 5_000,
+              now < received + 45_000 else { return false }
         active = nil
         attempts = 0
         guard !returned else { return false }
-        answerDeadline = now + 45_000
+        answerDeadline = received + 45_000
         requested = false
         return true
     }
@@ -121,6 +131,21 @@ struct RecoveryControl {
         delayed.reading(received: 0, applied: 1 << 32)
         precondition(!delayed.fresh)
         print("W5 first data at 5999/6000 ms, delayed application, 45 s expiry and clock wrap passed.")
+
+        for commit: UInt64 in [4_999, 5_000, 5_001] {
+            var watch = Self()
+            let submitted = watch.service(0)!
+            let accepted = watch.answer(submitted, received: 4_999, committed: commit, applied: 5_001)
+            precondition(accepted == (commit == 4_999) && watch.known == accepted)
+        }
+        var interrupted = Self()
+        let submitted = interrupted.service(0)!
+        interrupted.reset()
+        let replacement = interrupted.service(5_000)!
+        precondition(!interrupted.answer(submitted, received: 4_999, committed: 4_999, applied: 5_001))
+        precondition(!interrupted.known && interrupted.active == replacement)
+        precondition(interrupted.answer(replacement, at: 5_002))
+        print("W6 commit before, at and after deadline, late decode and reset passed with supplied times.")
 
         for arrival: UInt64 in [14_999, 15_001] {
             var reader = Self(limit: 3)
