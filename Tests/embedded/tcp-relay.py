@@ -18,6 +18,7 @@ class Relay:
         self.args = args
         self.cut = None
         self.connections = set()
+        self.pressure_stream = None
         self.isolated = set()
         self.discards = []
         self.peers = set()
@@ -25,6 +26,39 @@ class Relay:
         self.log = open(args.log, "a", encoding="utf8") if args.log else None
         self.state = dict(mode="up", loss=0, latencyMs=0, seed=args.seed, zenoh=args.zenoh,
                           opened=0, refused=0, closed=0, isolated=0, forwarded=0, discarded=0, delayed=0)
+        if args.backpressure:
+            self.state["backpressure"] = True
+
+    def pressure(self, mode):
+        # Stop the asyncio transport itself. Stopping just forward() lets
+        # StreamReader keep draining the kernel socket into its own buffer.
+        if mode == "pressure":
+            if not self.args.backpressure or self.state["mode"] != "up" or len(self.connections) != 1:
+                raise ValueError("pressure requires one live --backpressure connection in up mode")
+            stream = self.pressure_stream
+            if stream is None or not stream.transport.is_reading():
+                raise ValueError("device stream not ready")
+            sock = stream.get_extra_info("socket")
+            self.state.update(receiveBuffer=sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF), queued=None)
+            stream.transport.pause_reading()
+        elif self.state["mode"] == "pressure":
+            if mode != "up":
+                raise ValueError("restore the paused stream first")
+            stream = self.pressure_stream
+            if stream is not None:
+                import array
+                import fcntl
+                import termios
+
+                try:
+                    queued = array.array("i", [0])
+                    fcntl.ioctl(stream.get_extra_info("socket"), termios.FIONREAD, queued)
+                    self.state["queued"] = queued[0]
+                except OSError:
+                    # Keep queued unknown. The validator will fail the observation.
+                    self.state["queued"] = None
+                finally:
+                    stream.transport.resume_reading()
 
     def snapshot(self, event):
         result = dict(self.state, event=event, active=len(self.connections), cutArmed=self.cut is not None,
@@ -51,7 +85,7 @@ class Relay:
                 mode = "down"
             elif self.cut and mode != "status":
                 raise ValueError("refresh cut pending")
-            if mode not in ("up", "down", "blackhole", "impair", "status"):
+            if mode not in ("up", "down", "blackhole", "impair", "status", "pressure"):
                 raise ValueError("invalid control")
             previous = self.state["mode"]
             if mode != "status":
@@ -64,6 +98,7 @@ class Relay:
                 if mode in ("impair", "blackhole"):
                     self.discards.clear()
                     self.rng.seed(self.args.seed)
+                self.pressure(mode)
                 self.state.update(mode=mode, loss=loss, latencyMs=delay)
                 if mode != "blackhole":
                     # Release any half-open connections before acknowledging
@@ -139,7 +174,8 @@ class Relay:
         await asyncio.wait(pending)
 
     async def connect(self, client, downstream):
-        if self.state["mode"] == "down" or len(self.connections) >= 32:
+        if (self.state["mode"] in ("down", "pressure") or len(self.connections) >= 32
+                or (self.args.backpressure and self.connections)):
             downstream.close()
             self.state["refused"] += 1
             return
@@ -148,6 +184,8 @@ class Relay:
         tasks = []
         try:
             server, upstream = await asyncio.wait_for(asyncio.open_connection(*self.args.target), 5)
+            if self.args.backpressure:
+                self.pressure_stream = downstream
             self.state["opened"] += 1
             host, port = upstream.get_extra_info("sockname")[:2]
             if len(self.peers) < 1024:
@@ -165,6 +203,8 @@ class Relay:
                 await self.isolate(tasks)
         finally:
             self.isolated.discard(asyncio.current_task())
+            if self.pressure_stream is downstream:
+                self.pressure_stream = None
             downstream.close()
             if upstream:
                 upstream.close()
@@ -180,7 +220,13 @@ async def serve(args):
     if os.path.lexists(args.control):
         raise SystemExit("control path exists, choose a fresh path")
     relay = Relay(args)
-    server = await asyncio.start_server(relay.connect, *args.listen)
+    server = await asyncio.start_server(relay.connect, *args.listen, start_serving=False)
+    if args.backpressure:
+        # Set this before the handshake so accepted sockets inherit the
+        # small window. Linux reports the actual buffer (often 2304 B).
+        for listener in server.sockets:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+    await server.start_serving()
     # Bind ourselves. start_unix_server(path=...) can unlink a live socket.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.bind(args.control)
@@ -209,10 +255,13 @@ def main():
     parser.add_argument("--log")
     parser.add_argument("--seed", type=int, default=107)
     parser.add_argument("--zenoh", action="store_true", help="frame and impair whole Zenoh batches")
+    parser.add_argument("--backpressure", action="store_true", help="single-device Linux TCP pressure diagnostic")
     parser.add_argument("--loss", type=float, default=0, help="percent of batches to discard")
     parser.add_argument("--latency-ms", type=int, default=0)
-    parser.add_argument("mode", nargs="?", choices=["cut-refresh", "status", "up", "down", "blackhole", "impair"])
+    parser.add_argument("mode", nargs="?", choices=["cut-refresh", "status", "up", "down", "blackhole", "impair", "pressure"])
     args = parser.parse_args()
+    if args.backpressure and (not args.zenoh or os.uname().sysname != "Linux"):
+        parser.error("--backpressure requires --zenoh on Linux")
     if args.mode:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(15 if args.mode == "cut-refresh" else 5)

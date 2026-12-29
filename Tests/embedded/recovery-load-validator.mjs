@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+// Engineering comparison only. Never include this in the qualification sweep.
+export const pressure = { check: "pressure-9s", mode: "pressure", seconds: 9 };
 export const scenarios = [
   { check: "wifi-unforced", mode: "ap", seconds: 90 },
   ...[2, 8, 15, 30, 90].map(seconds => ({ check: `blackhole-${seconds}s`, mode: "blackhole", seconds })),
@@ -56,6 +58,18 @@ export function evaluateLoad(scenario, trace) {
   require(elapsedMs >= scenario.seconds * 1000 && elapsedMs <= scenario.seconds * 1000 + 5000, "wrong duration");
   const discardedBatches = after.discarded - before.discarded;
   const delayedBatches = after.delayed - before.delayed;
+  if (mode === "pressure") {
+    // A queued FIN can become visible only after resume. A new session
+    // must not supply the fresh echoes for this single-stream control.
+    const snapshots = [trace.baseline, before, after, final];
+    require(snapshots.every(s => s.backpressure === true && s.active === 1) &&
+      ["opened", "closed", "refused", "discarded", "delayed"].every(key =>
+        Number.isSafeInteger(before[key]) && snapshots.every(s => s[key] === before[key])) &&
+      after.droppedRequests.length === 0, "device stream changed during pressure or recovery");
+    require(Number.isSafeInteger(before.receiveBuffer) && before.receiveBuffer > 0 &&
+      before.receiveBuffer === after.receiveBuffer && before.queued === null &&
+      Number.isSafeInteger(after.queued) && after.queued > 0, "no queued device data at resume");
+  }
   if (mode === "impair") {
     require(before.loss === scenario.loss && before.latencyMs === scenario.latencyMs && delayedBatches > 0,
       "loss or latency was not applied");

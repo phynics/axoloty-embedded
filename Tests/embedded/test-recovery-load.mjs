@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { checkLoadBuild, loadBuildReport, loadTiming } from "./recovery-load-timing.mjs";
-import { evaluateLoad, offerWindow, parseBurst, scenarios } from "./recovery-load-validator.mjs";
+import { evaluateLoad, offerWindow, parseBurst, pressure, scenarios } from "./recovery-load-validator.mjs";
 
 const profile = JSON.parse(fs.readFileSync(new URL("../../Profiles/esp32c6-zenoh/profile.json", import.meta.url)));
 for (const scenario of scenarios) {
@@ -181,5 +181,22 @@ for (const scenario of scenarios) {
   if (scenario.mode === "blackhole") refuses(t => { t.after.droppedRequests = []; });
   if (scenario.mode === "impair") refuses(t => { t.before.loss = 0; });
   if (scenario.mode === "down") refuses(t => { t.cut = 1; });
+}
+assert.ok(!scenarios.some(s => s.check === pressure.check));
+const paused = fixture(pressure);
+Object.assign(paused.baseline, { backpressure: true, refused: 0 });
+Object.assign(paused.before, { backpressure: true, receiveBuffer: 2304, queued: null, refused: 0 });
+Object.assign(paused.after, { backpressure: true, receiveBuffer: 2304, queued: 1152, refused: 0, closed: 0 });
+paused.final = { ...paused.after };
+assert.ok(evaluateLoad(pressure, paused).passed);
+for (const change of [{ active: 0 }, { opened: 2, closed: 1 }, { refused: 1 }]) {
+  const late = { ...paused, final: { ...paused.final, ...change } };
+  assert.ok(!evaluateLoad(pressure, late).passed);
+}
+for (const change of [{ queued: 0 }, { queued: null }, { closed: 1 }, { active: 0 }, { opened: 2 },
+                      { backpressure: false }, { receiveBuffer: 0 }, { refused: 1 }, { discarded: 1 }]) {
+  const bad = structuredClone(paused);
+  Object.assign(bad.after, change);
+  assert.ok(!evaluateLoad(pressure, bad).passed);
 }
 console.log("recovery-load validator tests passed");
