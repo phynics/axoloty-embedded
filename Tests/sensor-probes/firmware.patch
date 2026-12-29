@@ -1,0 +1,224 @@
+diff --git a/Applications/sensor-node/main/SensorNodeSession.swift b/Applications/sensor-node/main/SensorNodeSession.swift
+index fa2d48c..6e0ed4d 100644
+--- a/Applications/sensor-node/main/SensorNodeSession.swift
++++ b/Applications/sensor-node/main/SensorNodeSession.swift
+@@ -79,4 +79,8 @@ private func logSensorNodeMetrics(_ platform: EmbeddedPlatformCapabilities, coun
+     var metrics = axoloty_platform_metrics_v1()
+     guard (try? platform.readMetrics(into: &metrics)) != nil else { return }
++    #if AXOLOTY_SENSOR_PROBES
++    sensor_probe_sample(counters.readings, metrics.free_internal_heap, metrics.minimum_free_internal_heap,
++                        metrics.largest_internal_block, metrics.main_stack_high_water)
++    #endif
+     withUnsafeTemporaryAllocation(of: UInt8.self, capacity: sensorNodeMetricsLineCapacity) { storage in
+         let count = writeSensorNodeMetrics(into: storage, counters: counters, metrics: metrics)
+@@ -174,7 +178,16 @@ func runSensorNodeSession(
+                 var reachedNetwork = false
+                 var stage = SensorNodeStage.network
++                #if AXOLOTY_SENSOR_PROBES
++                sensor_probe_begin(counters.sessions)
++                #endif
+                 defer {
++                    #if AXOLOTY_SENSOR_PROBES
++                    sensor_probe_exit()
++                    #endif
+                     if connected { _ = try? carrier.disconnect() }
+                     _ = try? platform.cleanupNetwork()
++                    #if AXOLOTY_SENSOR_PROBES
++                    sensor_probe_end(counters.readings)
++                    #endif
+                     sensorNodeLog(platform, stage.endedRecord)
+                 }
+@@ -222,4 +235,7 @@ func runSensorNodeSession(
+                 stage = .serving
+                 reachedNetwork = true
++                #if AXOLOTY_SENSOR_PROBES
++                sensor_probe_serving()
++                #endif
+                 sensorNodeLog(platform, "{\"event\":\"sensor-node-advertised\"}\n")
+
+@@ -259,4 +275,7 @@ func runSensorNodeSession(
+                     // carrier, so `insufficientCapacity` ends the session; the
+                     // reconnect discards it.
++                    #if AXOLOTY_SENSOR_PROBES
++                    sensor_probe_poll()
++                    #endif
+                     guard let polled = try? carrier.pollOneEvent(
+                         topic: topicBase, topicCapacity: UInt32(topic.count), topicLength: &topicLength,
+@@ -270,4 +289,7 @@ func runSensorNodeSession(
+                     case .noEvent:
+                         _ = try? platform.delay(ticks: SensorNodeTiming.idleTicks)
++                        #if AXOLOTY_SENSOR_PROBES
++                        sensor_probe_delay_return()
++                        #endif
+                     case .event:
+                         guard serveSensorFrame(
+diff --git a/Platforms/esp32c6-idf/CMakeLists.txt b/Platforms/esp32c6-idf/CMakeLists.txt
+index a6e331e..9d93db9 100644
+--- a/Platforms/esp32c6-idf/CMakeLists.txt
++++ b/Platforms/esp32c6-idf/CMakeLists.txt
+@@ -40,4 +40,12 @@ endif()
+ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+ project(axoloty-swift)
++if(NOT "$ENV{AXOLOTY_SENSOR_PROBES}" STREQUAL "1" OR
++   NOT AXOLOTY_APPLICATION_DIR MATCHES "/sensor-node$" OR
++   AXOLOTY_QUALIFICATION_CARRIER_SCENARIO OR AXOLOTY_HEAP_TRACE_CALIBRATION)
++    message(FATAL_ERROR "AXOLOTY_SENSOR_PROBES=1 requires a dedicated sensor-node engineering build")
++endif()
++idf_component_get_property(probe_kernel freertos COMPONENT_LIB)
++target_compile_options(${probe_kernel} PRIVATE
++    "$<$<COMPILE_LANGUAGE:C>:-include${AXOLOTY_REPOSITORY_ROOT}/Tests/sensor-probes/kernel_hooks.h>")
+
+ # ESP-IDF v5.4 discards .got/.got.plt in its generated sections.ld (the rule
+diff --git a/Platforms/esp32c6-idf/components/zenoh_pico/CMakeLists.txt b/Platforms/esp32c6-idf/components/zenoh_pico/CMakeLists.txt
+index b00103b..0941f6f 100644
+--- a/Platforms/esp32c6-idf/components/zenoh_pico/CMakeLists.txt
++++ b/Platforms/esp32c6-idf/components/zenoh_pico/CMakeLists.txt
+@@ -294,4 +294,5 @@ set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/executor.c"
+ set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/background_executor.c"
+     PROPERTIES COMPILE_DEFINITIONS
+-    "_z_task_init=axoloty_executor_task_init;_z_task_join=axoloty_executor_task_join"
++    "_z_task_init=axoloty_executor_task_init;_z_task_join=axoloty_executor_task_join;_z_executor_spin=axoloty_probe_spin"
+ )
++target_include_directories(${COMPONENT_LIB} PRIVATE "${AXOLOTY_REPOSITORY_ROOT}/Tests/sensor-probes")
+diff --git a/Platforms/esp32c6-idf/components/zenoh_pico/executor_task.c b/Platforms/esp32c6-idf/components/zenoh_pico/executor_task.c
+index 1dd604a..a4c171c 100644
+--- a/Platforms/esp32c6-idf/components/zenoh_pico/executor_task.c
++++ b/Platforms/esp32c6-idf/components/zenoh_pico/executor_task.c
+@@ -7,4 +7,11 @@
+ #include "zenoh-pico/system/platform.h"
+ #include "freertos/semphr.h"
++#include "zenoh-pico/runtime/executor.h"
++#include "sensor_probes.h"
++
++_z_executor_status_t axoloty_probe_spin(_z_executor_t *executor) {
++    sensor_probe_spin();
++    return _z_executor_spin(executor);
++}
+
+ typedef struct {
+@@ -17,4 +24,5 @@ static void run_executor(void *context) {
+     ExecutorStart start = *(ExecutorStart *)context;
+     z_free(context);
++    sensor_probe_worker();
+     start.run(start.argument);
+     xSemaphoreGive(start.done);
+diff --git a/Platforms/esp32c6-idf/main/BridgingHeader.h b/Platforms/esp32c6-idf/main/BridgingHeader.h
+index f4b3b0f..b5a2867 100644
+--- a/Platforms/esp32c6-idf/main/BridgingHeader.h
++++ b/Platforms/esp32c6-idf/main/BridgingHeader.h
+@@ -14,4 +14,5 @@
+ #include "freertos/task.h"
+ #include "sdkconfig.h"
++#include "sensor_probes.h"
+
+ // The neutral application ABI is the public Swift import surface for the
+diff --git a/Platforms/esp32c6-idf/main/CMakeLists.txt b/Platforms/esp32c6-idf/main/CMakeLists.txt
+index bad2b6c..ef44b66 100644
+--- a/Platforms/esp32c6-idf/main/CMakeLists.txt
++++ b/Platforms/esp32c6-idf/main/CMakeLists.txt
+@@ -242,4 +242,5 @@ set(AXOLOTY_SWIFT_SOURCES
+ # so the normal image keeps `Esp32c6AppMain.c`.
+ set(AXOLOTY_PLATFORM_C_SOURCES
++    "${AXOLOTY_REPOSITORY_ROOT}/Tests/sensor-probes/sensor_probes.c"
+     "${CMAKE_CURRENT_LIST_DIR}/axoloty_platform_v1.c"
+     "${CMAKE_CURRENT_LIST_DIR}/heap_trace_platform_adapter.c"
+@@ -297,4 +298,5 @@ idf_component_register(
+         ${AXOLOTY_TRANSPORT_C_SOURCES}
+     PRIV_INCLUDE_DIRS "." "${CMAKE_CURRENT_BINARY_DIR}" "${AXOLOTY_INTEROP_DIR}"
++        "${AXOLOTY_REPOSITORY_ROOT}/Tests/sensor-probes"
+         "${AXOLOTY_TRANSPORT_MAIN_DIR}"
+         ${AXOLOTY_TRANSPORT_INCLUDE_DIRS}
+@@ -381,4 +383,5 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
+
+ target_compile_options(${COMPONENT_LIB} PRIVATE
++    "$<$<COMPILE_LANGUAGE:Swift>:-DAXOLOTY_SENSOR_PROBES>"
+     "$<$<COMPILE_LANGUAGE:Swift>:-load-plugin-executable>"
+     "$<$<COMPILE_LANGUAGE:Swift>:${AXOLOTY_EMBEDDED_MACRO_PLUGIN}#EmbeddedApplicationMacroImplementation>"
+diff --git a/Platforms/esp32c6-idf/tools/build.sh b/Platforms/esp32c6-idf/tools/build.sh
+index 02df766..5a91634 100755
+--- a/Platforms/esp32c6-idf/tools/build.sh
++++ b/Platforms/esp32c6-idf/tools/build.sh
+@@ -24,4 +24,8 @@ platform_dir=$(CDPATH='' cd -- "$script_dir/.." && pwd)
+ repo_root=$(git -C "$script_dir" rev-parse --show-toplevel)
+ repo_root=$(realpath -e -- "$repo_root")
++if [ "${AXOLOTY_SENSOR_PROBES:-}" != 1 ] || [ "${AXOLOTY_APPLICATION_DIR##*/}" != sensor-node ]; then
++    echo "This patched checkout requires AXOLOTY_SENSOR_PROBES=1 and sensor-node" >&2
++    exit 64
++fi
+
+ if [ -z "${AXOLOTY_APPLICATION_DIR:-}" ] || [ ! -d "$AXOLOTY_APPLICATION_DIR" ]; then
+@@ -128,4 +132,5 @@ if [ -n "$build_configuration" ]; then
+     sdkconfig_defaults="$sdkconfig_defaults;$build_project_dir/sdkconfig.$build_configuration"
+ fi
++sdkconfig_defaults="$sdkconfig_defaults;$repo_root/Tests/sensor-probes/sdkconfig.probes"
+ export SDKCONFIG_DEFAULTS="$sdkconfig_defaults"
+
+@@ -325,9 +330,5 @@ node "$script_dir/write-provenance.mjs" \
+     "$repo_root" "$build_dir" "$clean_room"
+
+-# The release manifest is produced by the build, from the same report and
+-# provenance the build just wrote. The release path re-runs this after
+-# qualification so the manifest also carries the device evidence.
+-# AXOLOTY_PROFILE_DIR was required before the build started.
+-"$script_dir/write-release-manifest.sh" "$AXOLOTY_PROFILE_DIR"
++echo "AXOLOTY_SENSOR_PROBES=1 engineering image only, no release manifest"
+
+ echo "Firmware build passed"
+diff --git a/Transports/mqtt-espidf/main/mqtt_carrier_espidf.c b/Transports/mqtt-espidf/main/mqtt_carrier_espidf.c
+index 7f39cd6..ebe13e0 100644
+--- a/Transports/mqtt-espidf/main/mqtt_carrier_espidf.c
++++ b/Transports/mqtt-espidf/main/mqtt_carrier_espidf.c
+@@ -14,4 +14,5 @@
+ #include "mqtt_event_validation.h"
+ #include "mqtt_carrier.h"
++#include "sensor_probes.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/queue.h"
+@@ -116,4 +117,5 @@ static void network_mqtt_event(void *handler_args, esp_event_base_t base, int32_
+     esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
+     if (event_id == MQTT_EVENT_CONNECTED) {
++        sensor_probe_worker();
+         unsigned connect_count = axoloty_atomic_uint_fetch_add(
+             &network_connect_count, 1U) + 1U;
+@@ -176,4 +178,5 @@ static void network_mqtt_event(void *handler_args, esp_event_base_t base, int32_
+         if (!network_event_queue ||
+             xQueueSend(network_event_queue, &network_event_staging, 0) != pdTRUE) {
++            sensor_probe_drop();
+             network_mqtt_bits_set(NETWORK_EVENT_OVERFLOW_BIT);
+         }
+@@ -457,4 +460,5 @@ int axoloty_transport_network_prepare(void) {
+     }
+     if (!network_event_queue) return 0;
++    sensor_probe_watch_queue(network_event_queue);
+     __atomic_store_n(&network_subscription_count, 0U, __ATOMIC_RELEASE);
+     __atomic_store_n(&network_subscription_ack_count, 0U, __ATOMIC_RELEASE);
+diff --git a/Transports/zenoh-pico/main/zenoh_pico_queue.c b/Transports/zenoh-pico/main/zenoh_pico_queue.c
+index 87dcb79..1a11c72 100644
+--- a/Transports/zenoh-pico/main/zenoh_pico_queue.c
++++ b/Transports/zenoh-pico/main/zenoh_pico_queue.c
+@@ -3,4 +3,9 @@
+ #include "zenoh_pico_queue.h"
+ #include "carrier_diagnostics.h"
++#include "sensor_probes.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++
++static portMUX_TYPE admission_mux = portMUX_INITIALIZER_UNLOCKED;
+
+ #include <stddef.h>
+@@ -246,6 +251,14 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
+         }
+         // The next position, without the gap: this frame takes it.
+-        if (replace_write_state(queue, &state, (state | ZENOH_PICO_GAP_BIT) + 1u)) break;
++        // On the single-core target no drain can interleave this successful
++        // claim and the fresh read. Only the reservation is protected.
++        taskENTER_CRITICAL(&admission_mux);
++        int claimed = replace_write_state(queue, &state, (state | ZENOH_PICO_GAP_BIT) + 1u);
++        if (claimed) {
++            sensor_probe_admit(queued_between(load_u32(&queue->read_index), position_of(state)) + 1u);
++        }
++        taskEXIT_CRITICAL(&admission_mux);
++        if (claimed) break;
+     }
+
+     ZenohPicoFrame *frame = &queue->frames[position_of(state) % ZENOH_PICO_QUEUE_CAPACITY];
