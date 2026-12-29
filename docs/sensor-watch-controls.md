@@ -48,7 +48,96 @@ ingress, dispatch and stream capacities of eight and four available streams.
   reader as input and also tests a two-change batch across the slot limit.
   This comparison cannot give the original scope a missing commit boundary.
 
-A successful command verifies the scripted observations and the separate
-consumer checks. It does not establish a general watch API. The full
-persistent peer, remaining conformance cases, shared retention accounting,
-timer and recovery policy, host comparison and physical runs remain open.
+## Silent loss and cancellation
+
+[RecoveryControl](../Tests/sensor-watch/Sources/WatchControls/RecoveryControl.swift)
+keeps the clock and retry policy in the application. The fixture supplies
+the order and extended monotonic milliseconds. The public scopes cannot
+establish a common commit order across streams. These checks use the
+[trial policy](https://github.com/phynics/axoloty/blob/2dc631d18bae5c4fafbf42051071d93b7950faee/docs/proposals/v2-sensor-trial.md)
+and the following two kinds of evidence.
+
+- **W5 and W7 with a live scope.** Keep one Channel observation on the
+  same runtime. Inject readings at 0 and 7,000 ms with no host link
+  change. Service the clock once per simulated second. Three actual
+  Discover publications at 0, 6,000 and 11,000 ms must receive matching
+  replies. At 6,000 the answer establishes provisional knowledge while
+  the reading remains stale. The return at 7,000 requires a later round.
+  The scripted peer answers immediately. These times come from the
+  fixture clock. The sender, object, type, sequence and value checks also
+  run on negative inputs outside the stream.
+- **Policy controls with no transport.** Compare first readings at 5,999
+  and 6,000 ms. Apply an old reading after eight seconds and again after
+  one clock wrap. Expire provisional knowledge at 45 seconds. Skip
+  unsendable work, coalesce triggers, exhaust three or twenty attempts,
+  and return just before or just after a round ends. A reset invalidates
+  an outstanding request. Only the first fresh reading after a stale
+  interval requests another round.
+
+**L3** cancels a live collection after the transport sees a Discover. The
+fixture withholds its reply, checks one cancellation outcome and verifies
+that pending requests return to zero before any further traffic. That
+counter cannot establish release of every cached payload or timer.
+
+The fixture prints the fixed policy stride separately. There is one
+application timer driver and at most one open collection. The transport's
+test history, input vectors and runtime allocations are outside that
+stride. This fixture still needs caller-side coordination. A successful
+run does not establish a general watch API, complete retention accounting
+or a physical recovery result. Keep the remaining W and L cases and the
+comparison with an opt-in reader open.
+
+## Immediate replies and source identity
+
+**W1 and W8** use two fresh runtimes. The scripted transport supplies an
+Advertise before the replies on one run and after them on the other. It
+answers inside the transport's publication callback. The exact submission
+instant inside `collect` is private. The test observes Advertise before
+starting the request, but the two registrations are separate operations.
+
+Each request gets three Resolve frames. The first source updates its own
+answer. A second source reports the same object ID with a conflicting
+schema. The keyed collection must see all three and retain two entries in
+first-arrival order. [SourceEvidence](../Tests/sensor-watch/Sources/WatchControls/SourceEvidence.swift)
+checks both payloads byte for byte, including an unknown field. Only
+version 1 projects successfully. The fixture makes no choice of authority
+and gives the second source no power to refresh the provisioned sensor.
+
+The timer starts just before collection and ends after checking both
+answers. It includes dispatch and decoding. The reported byte count sums
+the two encoded answers. Neither number measures physical recovery or
+total runtime storage.
+
+## Ordering boundaries
+
+- **W2 and W4** use one [membership control](../Tests/sensor-watch/Sources/WatchControls/MembershipControl.swift)
+  per source/object pair. Feed the same-tick expiry and return in both
+  orders, including across a 32-bit wrap. Ignore an obsolete timer and
+  delayed end. Honor a later withdrawal. Also try a boot-time end before
+  the first announcement. A replacement of another type or a withdrawal
+  invalidates an older round for that key alone. A later round may
+  provide provisional knowledge.
+- **W6** supplies receipt, commit and application times separately. For
+  receipt at 4,999 ms and application at 5,001 ms only a commit before
+  5,000 ms qualifies. A reset during decoding invalidates that reply even
+  if a new round is already open.
+
+These controls supply the local order and generation that a reliable
+reader would need. They cannot derive them from public stream delivery.
+
+## Shared saturation
+
+The **L2** variant uses the public hosted retention policy with 512-byte
+payloads. It raises only the test runtime's observation count from four to
+six to create contention without raising the eight-value limit per scope.
+Four paused filler scopes share eight Channel frames. After draining one
+value, 31 of the 32 logical reservations remain in use. Two empty sensor
+scopes compete for the final reservation. The older receives the value
+and the next one after draining. The newer ends with one overflow despite
+having local room. The test drains all remaining filler values in order.
+
+This checks shared admission and independent progress. The overflow
+reports the local capacity. The fixture knows the shared pool was full
+from the input counts. Public diagnostics alone cannot distinguish the
+cause or count physical allocations. Collector and ingress overload need
+separate checks.

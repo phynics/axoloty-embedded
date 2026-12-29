@@ -7,6 +7,7 @@ import Foundation
 
 private let host = "32400000-0000-4000-8000-000000000003"
 private let source = "32400000-0000-4000-8000-000000000101"
+private let sibling = "32400000-0000-4000-8000-000000000103"
 private let root = "axoloty/1/axoloty-embedded/"
 private let channel = RuntimeEventSelector.channel(identifier: "sensor-readings")
 
@@ -19,12 +20,12 @@ private func text(_ string: String) -> [UInt8] {
 
 private let discover = [0xa1] + text("objectTypes") + [0x81] + text("axoloty.sensor.Node")
 
-private func object(reading: UInt8? = nil) -> [UInt8] {
+private func object(reading: UInt8? = nil, id: UInt8 = 2, type: String = "axoloty.sensor.Node") -> [UInt8] {
     var bytes = [0xa1] + text("object") + [reading == nil ? 0xa4 : 0xa6]
     bytes += text("objectId") + [0xd8, 37, 0x50]
-    bytes += [0x32, 0x40, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 1, 2]
+    bytes += [0x32, 0x40, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 1, id]
     bytes += text("coreType") + text("CoatyObject")
-    bytes += text("objectType") + text("axoloty.sensor.Node")
+    bytes += text("objectType") + text(type)
     bytes += text("name") + text("sensor")
     if let reading {
         precondition(reading < 24)
@@ -33,8 +34,20 @@ private func object(reading: UInt8? = nil) -> [UInt8] {
     return bytes
 }
 
+private func versioned(_ version: UInt8, extra: UInt8) -> [UInt8] {
+    // Two additional integer fields on the four-field object.
+    var bytes = object()
+    precondition(version < 24 && extra < 24)
+    let map = 1 + text("object").count
+    precondition(bytes[map] == 0xa4)
+    bytes[map] = 0xa6
+    bytes += text("schemaVersion") + [version]
+    bytes += text("extra") + [extra]
+    return bytes
+}
+
 /// The runtime owns the scopes, matching, correlations, ingress and reset.
-/// Only the carrier and the two replies are scripted.
+/// Only the carrier, announcements and replies are scripted.
 private actor Loopback: AxolotyRuntimeTransport {
     nonisolated let capabilities: RuntimeTransportCapabilities = []
     nonisolated let wireProfile = WireProfile.axoloty1CBOR
@@ -59,6 +72,22 @@ private actor Loopback: AxolotyRuntimeTransport {
         fail = nil
     }
 
+    private var held: AsyncStream<Void>.Continuation?
+
+    func holdNextReply(_ signal: AsyncStream<Void>.Continuation) {
+        precondition(held == nil)
+        held = signal
+    }
+
+    private var conflict: Bool?
+
+    func planConflict(announceFirst: Bool) {
+        precondition(conflict == nil && correlations.isEmpty)
+        conflict = announceFirst
+    }
+
+    var sendCount: Int { correlations.count }
+
     func interrupt() {
         precondition(fail != nil)
         fail?(.init(code: .brokerUnavailable, detail: "W3"))
@@ -71,8 +100,8 @@ private actor Loopback: AxolotyRuntimeTransport {
         receive?(.profile(route: route, payload: payload, nowMS: now))
     }
 
-    func reading(_ sequence: UInt8) {
-        inject("CHN:sensor-readings/" + source, object(reading: sequence))
+    func reading(_ sequence: UInt8, channel: String = "sensor-readings") {
+        inject("CHN:" + channel + "/" + source, object(reading: sequence))
     }
 
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
@@ -81,10 +110,74 @@ private actor Loopback: AxolotyRuntimeTransport {
         precondition(message.route.hasPrefix(prefix) && message.route.utf8.count <= 128 && message.payload == discover)
         let id = String(message.route.dropFirst(prefix.count))
         precondition(UUID16(parsing: id) != nil && correlations.insert(id).inserted)
+        if let signal = held {
+            held = nil
+            signal.yield(())
+            signal.finish()
+            return
+        }
+        if let announceFirst = conflict {
+            conflict = nil
+            if announceFirst { inject("ADV:CoatyObject/" + source, object()) }
+            inject("RSV/" + source + "/" + id, versioned(1, extra: 1))
+            inject("RSV/" + source + "/" + id, versioned(1, extra: 2))
+            inject("RSV/" + sibling + "/" + id, versioned(9, extra: 3))
+            if !announceFirst { inject("ADV:CoatyObject/" + source, object()) }
+            return
+        }
         if correlations.count == 1 {
             inject("ADV:CoatyObject/" + source, object())
         }
         inject("RSV/" + source + "/" + id, object())
+    }
+}
+
+/// Replay both carrier orders with a fresh dashboard for each. The
+/// transport answers inside perform. Core owns the actual scope and the
+/// correlation. A separate key from another source must survive decoding.
+private func immediateReplies(_ runtime: AxolotyRuntime, _ transport: Loopback,
+                              announceFirst: Bool) async throws(ControlFailure) {
+    do {
+        try await runtime.observe(
+            .advertise(objectType: "axoloty.sensor.Node"), from: .peers, overflow: .lossSensitive(capacity: 8)
+        ) { announcements in
+            var stream = announcements.makeAsyncIterator()
+            await transport.planConflict(announceFirst: announceFirst)
+            var seen = [Int]()
+            let start = ContinuousClock.now
+            let result = try await runtime.collect(
+                .discover(payload: discover), limit: 2, by: { event in
+                    let reply = SourceEvidence(event)
+                    seen.append(reply.extensionValue)
+                    return reply.key
+                },
+                deadline: start + .seconds(5)
+            )
+            precondition(result.completion == .limitReached && result.droppedReplies == 0)
+            precondition(seen == [1, 2, 3])
+            let evidence = result.replies.map(SourceEvidence.init)
+            let first = evidence[0], other = evidence[1]
+            precondition(first.key.source == UUID(uuidString: source))
+            precondition(other.key.source == UUID(uuidString: sibling))
+            precondition(first.key.object == UUID(uuidString: "32400000-0000-4000-8000-000000000102"))
+            precondition(first.key.object == other.key.object)
+            precondition(first.payload == versioned(1, extra: 2) && first.project() == first.key)
+            precondition(other.payload == versioned(9, extra: 3) && other.project() == nil)
+            precondition(first.extensionValue == 2 && other.extensionValue == 3)
+            let bytes = first.payload.count + other.payload.count
+            precondition(bytes <= 8192)
+            let elapsed = start.duration(to: .now)
+            if announceFirst { MembershipControl.check(primary: first.key, sibling: other.key) }
+            let announcement = await stream.next()
+            precondition(announcement?.context.sourceID == UUID16(parsing: source))
+            precondition(announcement?.value == object())
+            print("W1/W8 announceFirst=\(announceFirst) keys=2 replyBytes=\(bytes) collectionToProjection=\(elapsed)")
+        }
+        let sends = await transport.sendCount
+        let stats = await runtime.diagnosticsSnapshot()
+        precondition(sends == 1 && stats.pendingRequests == 0 && stats.dispatchSaturation == 0)
+    } catch {
+        throw ControlFailure(detail: "immediate replies: \(error)")
     }
 }
 
@@ -174,6 +267,152 @@ private func l1(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(C
     }
 }
 
+/// Decode the one provisioned sensor on the Channel scope. The sequence is
+/// used to identify the test frame, never to infer its age.
+private func sequence(_ payload: [UInt8], from sender: UUID16?) -> UInt32? {
+    guard sender == UUID16(parsing: source), !payload.isEmpty, payload.count <= 512 else { return nil }
+    let codec = WireCodec(profile: .axoloty1CBOR)
+    return payload.withUnsafeBufferPointer { buffer in
+        let reader = codec.reader(bytes: buffer.baseAddress!, length: buffer.count)
+        guard let body = (try? ChannelWireData(from: reader))?.object else { return nil }
+        return body.withBytes { bytes, count in
+            let fields = codec.reader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: count)
+            guard fields.readUUID("objectId") == UUID16(parsing: "32400000-0000-4000-8000-000000000102"),
+                  let type = fields.readString("objectType"),
+                  type.equals("axoloty.sensor.Node"),
+                  fields.readInt("value") != nil, let number = fields.readInt("sequence") else { return nil }
+            return UInt32(exactly: number)
+        }
+    }
+}
+
+private func silentLoss(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
+    let sender = UUID16(parsing: source)!
+    precondition(sequence(object(reading: 1), from: UUID16(parsing: host)) == nil)
+    precondition(sequence(object(reading: 1, id: 3), from: sender) == nil)
+    precondition(sequence(object(reading: 1, type: "other"), from: sender) == nil)
+    precondition(sequence(object(), from: sender) == nil)
+    precondition(sequence(Array(object(reading: 1).dropLast()), from: sender) == nil)
+    do {
+        let before = await transport.sendCount
+        try await runtime.observe(channel, from: .peers, overflow: .lossSensitive(capacity: 8)) { readings in
+            var stream = readings.makeAsyncIterator()
+            var policy = RecoveryControl()
+            for tick in 0...11 {
+                let now = UInt64(tick) * 1_000
+                if tick == 0 || tick == 7 {
+                    await transport.reading(UInt8(tick))
+                    guard let sample = await stream.next() else { fatalError("reader ended") }
+                    precondition(sequence(sample.value, from: sample.context.sourceID) == UInt32(tick))
+                    policy.reading(received: now, applied: now)
+                }
+                let round = policy.service(now)
+                precondition((round != nil) == [0, 6, 11].contains(tick))
+                if tick == 6 { precondition(policy.stale && !policy.fresh) }
+                if let round {
+                    let result = try await runtime.collect(
+                        .discover(payload: discover), limit: 1, deadline: .now + .seconds(5)
+                    )
+                    precondition(result.completion == .limitReached && result.droppedReplies == 0)
+                    let value = try result.replies[0].get()
+                    precondition(result.replies[0].context.sourceID == sender && value == object())
+                    precondition(policy.answer(round, at: now))
+                    precondition(policy.fresh == (tick != 6))
+                }
+            }
+            precondition(policy.fresh && policy.known && policy.active == nil)
+        }
+        let sent = await transport.sendCount
+        precondition(sent - before == 3)
+        print("W5/W7 one live Channel scope, no link event, three Discover sends at fixture times 0/6000/11000 ms.")
+        print("Recovery fixed policy stride in bytes: \(MemoryLayout<RecoveryControl>.stride).")
+    } catch {
+        throw ControlFailure(detail: "silent loss: \(error)")
+    }
+}
+
+/// Four paused scopes take 8 reservations each for the same eight frames.
+/// Draining one leaves 31. Both target scopes still have eight local slots.
+private func sharedOverflow(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
+    let filler = RuntimeEventSelector.channel(identifier: "fill")
+    let policy = RuntimeObservationOverflow.lossSensitive(capacity: 8)
+    do {
+        try await runtime.observe(filler, from: .peers, overflow: policy) { a in
+            try await runtime.observe(filler, from: .peers, overflow: policy) { b in
+                try await runtime.observe(filler, from: .peers, overflow: policy) { c in
+                    try await runtime.observe(filler, from: .peers, overflow: policy) { d in
+                        for n: UInt8 in 1...8 { await transport.reading(n, channel: "fill") }
+                        var first = a.makeAsyncIterator()
+                        let drained = await first.next()
+                        precondition(drained?.value == object(reading: 1))
+                        try await runtime.observe(channel, from: .peers, overflow: policy) { older in
+                            var gaps = 0
+                            do {
+                                try await runtime.observe(channel, from: .peers, overflow: policy) { newer in
+                                    await transport.reading(9)
+                                    for await _ in newer { fatalError("newer scope acquired the last reservation") }
+                                }
+                            } catch RuntimeObservationError.overflowed(capacity: 8) {
+                                gaps += 1
+                            }
+                            precondition(gaps == 1)
+                            var receiver = older.makeAsyncIterator()
+                            let value = await receiver.next()
+                            precondition(value?.value == object(reading: 9))
+                            await transport.reading(10)
+                            let next = await receiver.next()
+                            precondition(next?.value == object(reading: 10))
+                        }
+                        // A shared drop cannot silently evict the filler scopes.
+                        for n: UInt8 in 2...8 {
+                            let value = await first.next()
+                            precondition(value?.value == object(reading: n))
+                        }
+                        for stream in [b, c, d] {
+                            var reader = stream.makeAsyncIterator()
+                            for n: UInt8 in 1...8 {
+                                let value = await reader.next()
+                                precondition(value?.value == object(reading: n))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let stats = await runtime.diagnosticsSnapshot()
+        precondition(stats.dispatchSaturation == 1 && stats.pendingRequests == 0)
+        print("L2 last shared reservation went to the older reader. Newer overflowed once with local room.")
+    } catch {
+        throw ControlFailure(detail: "shared overflow: \(error)")
+    }
+}
+
+/// Cancel only once the transport has seen the request. No reply, repeat
+/// or follow-up request can be responsible for releasing the correlation.
+private func cancelOpenRequest(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
+    let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    await transport.holdNextReply(signal.continuation)
+    let task = Task {
+        try await runtime.collect(
+            .discover(payload: discover), limit: 1, deadline: .now + .seconds(5)
+        )
+    }
+    var sent = signal.stream.makeAsyncIterator()
+    guard await sent.next() != nil else { fatalError("missing Discover") }
+    let open = await runtime.diagnosticsSnapshot()
+    precondition(open.pendingRequests == 1)
+    task.cancel()
+    do {
+        let result = try await task.value
+        precondition(result.completion == .cancelled && result.replies.isEmpty && result.droppedReplies == 0)
+    } catch {
+        throw ControlFailure(detail: "cancelled collection: \(error)")
+    }
+    let closed = await runtime.diagnosticsSnapshot()
+    precondition(closed.pendingRequests == 0)
+    print("L3 cancelled after send. Pending requests returned to zero without a reply. Retained bytes unavailable.")
+}
+
 private struct ControlFailure: Error {
     let detail: String
 }
@@ -195,12 +434,38 @@ enum WatchControls {
             let builder = try RuntimeBuilder(
                 sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded", capacities: limits
             )
+            for first in [false, true] {
+                let peer = Loopback()
+                let dashboard = AxolotyRuntime(definition: try builder.finish(), transport: peer)
+                try await dashboard.start()
+                try await immediateReplies(dashboard, peer, announceFirst: first)
+                await dashboard.close()
+            }
+            // Six observers let us fill the public 32-value shared pool
+            // without increasing the per-observer limit of eight.
+            let pool = try RuntimeCapacities(
+                ingress: 8, dispatch: 8, stream: 8, eventStreams: 6,
+                protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
+                protocolMaximumObjects: 2, protocolMaximumPendingCorrelations: 2
+            )
+            let shared = try RuntimeBuilder(
+                sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded",
+                capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 512), base: pool)
+            )
+            let carrier = Loopback()
+            let overloaded = AxolotyRuntime(definition: try shared.finish(), transport: carrier)
+            try await overloaded.start()
+            try await sharedOverflow(overloaded, carrier)
+            await overloaded.close()
             let transport = Loopback()
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
             try await runtime.start()
             try await w3(runtime, transport)
             try await l1(runtime, transport)
             PausedReader.checkBoundaries()
+            RecoveryControl.checkTimers()
+            try await silentLoss(runtime, transport)
+            try await cancelOpenRequest(runtime, transport)
             let stats = await runtime.diagnosticsSnapshot()
             precondition(stats.pendingRequests == 0 && stats.transportFailures == 1 && stats.dispatchSaturation == 1)
             await runtime.close()
