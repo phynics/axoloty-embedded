@@ -96,10 +96,8 @@ extension OrderedTrial {
                 let announcement = try await reader.read()
                 guard case .announced(let key, _) = announcement.change else { fatalError("boot withdrawal") }
                 precondition(announcement.ordinal == 1 && announcement.event?.context.receiptTimeMS == .max)
-                let sent = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                await peer.holdNextReply(sent.continuation)
+                var publication = await peer.withholdReply().makeAsyncIterator()
                 let old = try await reader.startWindow()
-                var publication = sent.stream.makeAsyncIterator()
                 let id = await publication.next()!
                 if replaced {
                     await peer.inject(route, lease(2, type: "other"), receipt: .max)
@@ -237,6 +235,47 @@ extension OrderedTrial {
             print("Ordered W5/W7 no link event, fixture starts=0,6000,11000 stale after second Resolve.")
         } catch {
             throw ControlFailure(detail: "ordered recovery: \(error)")
+        }
+    }
+
+    // The executor must wake the reader on a completely silent window.
+    // Only executor markers use the real monotonic clock.
+    static func silentDeadline(_ runtime: AxolotyRuntime, _ peer: Loopback) async throws(ControlFailure) {
+        do {
+            let before = await runtime.diagnosticsSnapshot()
+            try await runtime.withOrderedReader(
+                objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
+            ) { reader in
+                var policy = RecoveryControl()
+                let first = policy.service(0)!
+                var sent = await peer.withholdReply().makeAsyncIterator()
+                let start = try await reader.startWindow()
+                guard let id = await sent.next() else { fatalError("missing silent Discover") }
+                for tick in 1...4 {
+                    precondition(policy.service(UInt64(tick) * 1_000) == nil)
+                }
+                let end = try await reader.read()
+                precondition(end.change == .ended(.deadline) && end.round == start.ordinal)
+                precondition(end.commitMS >= start.commitMS + 5_000 && end.generation == start.generation)
+                let expired = await runtime.diagnosticsSnapshot()
+                precondition(expired.pendingRequests == 0 && expired.expiredRequests == before.expiredRequests + 1)
+
+                let retry = policy.service(5_000)!
+                let next = try await reader.startWindow()
+                await reader.finish(round: start.ordinal)
+                let answer = try await reader.read()
+                guard case .answered = answer.change, let event = answer.event else { fatalError("missing retry answer") }
+                precondition(answer.round == next.ordinal && event.context.correlationID != nil)
+                precondition(event.context.correlationID != UUID16(parsing: id) && event.value == object())
+                precondition(!policy.answer(first, at: 5_000) && policy.answer(retry, at: 5_000))
+                try await reader.complete(next)
+                precondition(policy.service(6_000) == nil && policy.stale && policy.known && !policy.fresh)
+            }
+            let after = await runtime.diagnosticsSnapshot()
+            precondition(after.pendingRequests == 0 && after.acceptedRequests == before.acceptedRequests + 2)
+            print("Ordered W5/W7 silent deadline, fresh retry, missing first reading stale despite Resolve.")
+        } catch {
+            throw ControlFailure(detail: "ordered silent deadline: \(error)")
         }
     }
 }

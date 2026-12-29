@@ -49,6 +49,11 @@ specified below. None changes the device.
   and 3 are gone. Resume brings no evidence. Round 6 has a different wire
   ID and supplies the only answer drained. The old marker fails
   `isCurrent`. A simultaneous second Discover was refused as busy.
+  Both paths use `withRunning` for automatic reconnect. A diagnostic
+  witness holds the test at the reconnect boundary while the dashboard
+  stays paused. An additional, initially empty reader with one batch
+  slot and eight changes gets one batch-limit gap and end before the
+  second Discover. Interruption and resume each cost one batch.
 - **L1.** The one-slot reader's next two reads are a batch-limit gap and
   end. No follow-up frame is needed. The independent reader gets both
   inputs and a third after termination. The [pressure cases](../Tests/sensor-watch/Sources/WatchControls/OrderedPressure.swift)
@@ -80,6 +85,14 @@ specified below. None changes the device.
   at 6,000 leaves data stale. No transport link changed. The same pure
   policy tests cover the 45-second horizon, coalescing, offline skip,
   exhaustion and returns at 14,999 and 15,001 ms.
+- **W5/W7 in complete silence.** Withhold the first reply. Without
+  another frame or a call to `finish`, the reader returns a deadline
+  marker for that round. One expiry and zero pending requests precede
+  the retry. The retry uses a different wire ID and survives a stale
+  `finish` for its predecessor. Its answer establishes knowledge.
+  Missing first data still becomes stale at fixture time 6,000 ms.
+  Only the Discover deadline runs on the executor clock. The one-second
+  policy ticks are simulated.
 - **W6.** A separate 250 ms executor deadline expires in silence. A timely
   answer held past the deadline remains current. Resubmitting the same
   frame with the original receipt after expiry produces no answer before
@@ -96,13 +109,28 @@ specified below. None changes the device.
   of eight and still reports one lost reply. An unpaced burst on an
   unrelated Channel
   saturates running ingress and ends the reader with runtime failure.
+- **L2/L3 reuse.** Drain a separate Channel marker after the eight
+  filler frames to establish 31 held reservations. An unanswered
+  34-byte Discover takes the last one. A second reader cannot start
+  a round and a seventh reader cannot attach. Cancel only the task
+  calling `next()`. Before leaving the enclosing scope the handle has
+  ended, its start marker fails `isCurrent`, the request count is zero
+  and the borrowed runtime is running. Without another inbound frame
+  or draining a filler, the refused reader starts a round. The carrier
+  supplies its wire ID for a diagnostic `runtime.cancel`. The first
+  cancel succeeds, the second returns false and the reader gets
+  `.ended(.cancelled)`. Each cancellation increments the counter once.
+  The sixth registration and final reservation then serve the original
+  shared-limit test.
 - **L3.** [Teardown](../Tests/sensor-watch/Sources/WatchControls/OrderedTeardown.swift)
-  covers scope return, cancellation with a pending link repetition, a
+  covers scope return, cancellation after a link report, cancellation
+  while awaiting another injected tick after servicing the first, a
   reply racing cancellation, stop, close and ingress failure with one open
   request. After scope exit the handle reads end. Each runtime returns to
   zero pending requests without another cleanup frame. Cancellation
-  leaves the runtime running. No second publish appears through the 250 ms
-  observation after cancellation.
+  leaves the runtime running. The fixture samples sends at scope exit.
+  A racing link repetition must use the same ID. The earlier 250 ms
+  observation in #214 could not prove cache release.
 - **L4/L5.** Only the [link fixture](../Tests/sensor-watch/Sources/WatchControls/OrderedLinks.swift)
   reports links. A witness paces 256 other sources, then the provisioned
   key answers. Repeating that Discover yields two deliveries for one
@@ -113,7 +141,9 @@ specified below. None changes the device.
 
 ## Costs and missing observations
 
-Measured on x86_64 Linux in debug mode with Swift 6.4.4. The baseline was
+The timings below come from [#214](https://github.com/phynics/axoloty-embedded/pull/214)
+on x86_64 Linux in debug mode with Swift 6.4.4, before the automatic
+reconnect and silent-deadline controls. The baseline was
 Embedded `f3354af575ffdb46afa2915a571e30cfdb0e1bb6` with locked Core
 `5af91d0b15d71423c8db63ef00768813216399e1` (1.8.0). The preview used
 Core `4871f943c6ff524d28a89781b051729d473c7596`. These observations are
@@ -143,6 +173,9 @@ The scopes ran before the ordered cases and replies first always ran
 before Advertise first. Warm-up, scheduling and the extra work to finish
 a collection prevent a speedup claim.
 
+The coordination counts below include automatic reconnect. Round counts
+refer to the paired W3 and three-send silent-loss traces.
+
 | Per dashboard or exchange | Public scopes | Ordered reader |
 | --- | --- | --- |
 | Reader task in the scripted recovery loop | 1 | 1 |
@@ -150,7 +183,7 @@ a collection prevent a speedup claim.
 | Operations per round | 1 collection, manual ordering with Channel | 2 (Discover and finish), no stream merge |
 | Application-generated correlations | 0 | 0 |
 | Application retry and age clock drivers | 1 | 1 |
-| Application polling loops in W3 | 1 state wait | 1 state wait |
+| Application polling loops in W3 | 0 | 0 |
 | W3 rounds / silent-loss rounds | 2 / 3 | 2 / 3 |
 | W1 retained answers after replacement | 246 bytes | 246 bytes |
 
@@ -159,9 +192,12 @@ Both paths use three policy and decoding helpers.
 remain. The candidate uses executor order and gap handling where the
 controls had to supply order in `MembershipControl` (56 bytes per key)
 and model atomic admission in `PausedReader`. Both reference helpers
-remain as controls. No shipping code was removed. The fixture still
-initiates reconnect and services the recovery schedule. The target of
-zero application recovery timers and polling loops therefore fails.
+remain as controls. No shipping code was removed. Automatic reconnect
+removes the state wait from both paths. It provides no wakeup for a
+silent sensor on a healthy host connection. Racing a timer against
+`next()` and cancelling the losing read ends the attachment. The
+application still has to service reading age, provisional expiry and
+retry policy alongside the reader.
 
 The ordered reader handle, key and returned batch have strides of 16, 32
 and 216 bytes respectively. These are value layouts. The open request
@@ -186,17 +222,17 @@ They do not run on the device.
   or exact 4,999/5,000/5,001 ms commits. Those edges and a full wrap of
   delayed application remain supplied-order tests. A 32-bit receipt
   alone cannot disambiguate a full wrap.
-- **L2/L3 retention.** Cancel after one 34-byte request and a new link,
-  read end, observe zero pending requests and no repeated send. The same
-  observations would be possible with a retained cache. No SPI snapshot
+- **L2/L3 retention.** Reusing the last registration and logical
+  reservation proves there is capacity again. A retained repeat cache
+  could still produce the same observations. No SPI snapshot
   reports the remaining reader registrations, keys, charged bytes,
   physical allocations, deadline tasks or repeat-cache entries. Complete
   release and return to the pre-watch memory baseline remain unproved.
 - **L3 teardown races.** Cancellation races the final answer. Stop,
   close and ingress failure follow the send with a reply withheld. The
   runtime exposes no acknowledgment that a read has suspended. The
-  simulated retry clock advances synchronously from one tick to the next,
-  so cancellation of a sleeping retry driver remains unexecuted.
+  cancelled clock stream refuses the next tick. This tests an injected
+  retry wait. It cannot establish when a system timer actually slept.
 - **L4/L5 loss visibility.** After key 257 a duplicate arrives with no
   cache-truncation notice. After a wrong-type answer the matching repeat
   disappears with no suppression notice. Only this carrier knows what it

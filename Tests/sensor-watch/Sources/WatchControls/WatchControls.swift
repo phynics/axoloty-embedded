@@ -86,9 +86,11 @@ actor Loopback: AxolotyRuntimeTransport {
 
     private var held: AsyncStream<String>.Continuation?
 
-    func holdNextReply(_ signal: AsyncStream<String>.Continuation) {
+    func withholdReply() -> AsyncStream<String> {
         precondition(held == nil)
-        held = signal
+        let sent = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        held = sent.continuation
+        return sent.stream
     }
 
     private var conflict: Bool?
@@ -103,6 +105,15 @@ actor Loopback: AxolotyRuntimeTransport {
     func interrupt() {
         precondition(fail != nil)
         fail?(.init(code: .brokerUnavailable, detail: "W3"))
+    }
+
+    // Test barrier only. Keep the dashboard paused until withRunning
+    // restores the connection. No reader has to poll or drive reconnect.
+    func interruptAndWaitForRecovery(_ runtime: AxolotyRuntime) async {
+        let diagnostics = await runtime.diagnostics()
+        interrupt()
+        let resumed = await diagnostics.first { $0.kind == .reconnected }
+        precondition(resumed != nil)
     }
 
     func inject(_ suffix: String, _ payload: [UInt8], receipt: UInt32? = nil) {
@@ -211,10 +222,8 @@ private func w3(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(C
                 .discover(payload: discover), limit: 1, deadline: .now + .seconds(5)
             )
             precondition(first.completion == .limitReached && first.droppedReplies == 0)
-            await transport.interrupt()
-            while await runtime.state() != .reconnecting { try await Task.sleep(for: .milliseconds(1)) }
+            await transport.interruptAndWaitForRecovery(runtime)
             generation += 1
-            await runtime.reconnect()
             let state = await runtime.state()
             precondition(state == .running)
             let current = generation
@@ -406,14 +415,12 @@ private func sharedOverflow(_ runtime: AxolotyRuntime, _ transport: Loopback) as
 /// Cancel only once the transport has seen the request. No reply, repeat
 /// or follow-up request can be responsible for releasing the correlation.
 private func cancelOpenRequest(_ runtime: AxolotyRuntime, _ transport: Loopback) async throws(ControlFailure) {
-    let signal = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    await transport.holdNextReply(signal.continuation)
+    var sent = await transport.withholdReply().makeAsyncIterator()
     let task = Task {
         try await runtime.collect(
             .discover(payload: discover), limit: 1, deadline: .now + .seconds(5)
         )
     }
-    var sent = signal.stream.makeAsyncIterator()
     guard await sent.next() != nil else { fatalError("missing Discover") }
     let open = await runtime.diagnosticsSnapshot()
     precondition(open.pendingRequests == 1)
@@ -475,16 +482,16 @@ enum WatchControls {
             await overloaded.close()
             let transport = Loopback()
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
-            try await runtime.start()
-            try await w3(runtime, transport)
-            try await l1(runtime, transport)
-            PausedReader.checkBoundaries()
-            RecoveryControl.checkTimers()
-            try await silentLoss(runtime, transport)
-            try await cancelOpenRequest(runtime, transport)
-            let stats = await runtime.diagnosticsSnapshot()
-            precondition(stats.pendingRequests == 0 && stats.transportFailures == 1 && stats.dispatchSaturation == 1)
-            await runtime.close()
+            try await runtime.withRunning { runtime in
+                try await w3(runtime, transport)
+                try await l1(runtime, transport)
+                PausedReader.checkBoundaries()
+                RecoveryControl.checkTimers()
+                try await silentLoss(runtime, transport)
+                try await cancelOpenRequest(runtime, transport)
+                let stats = await runtime.diagnosticsSnapshot()
+                precondition(stats.pendingRequests == 0 && stats.transportFailures == 1 && stats.dispatchSaturation == 1)
+            }
             #if ORDERED_READER
             try await OrderedTrial.run(builder: builder, shared: shared)
             #endif
