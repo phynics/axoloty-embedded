@@ -56,7 +56,7 @@ function serial(w, state, end) {
     switch (s.kind) {
     case "boot": break;
     case "ended":
-      requireFact(w.index && s.at >= w.stop && !announced && s.session === state.session, "session end");
+      requireFact(w.index && s.at >= w.stop && !ended && !announced && s.session === state.session, "session end");
       ended = s;
       break;
     case "announced":
@@ -66,10 +66,22 @@ function serial(w, state, end) {
       state.session = s.session;
       announced = s;
       break;
+    case "queue-full":
+      // One poll report can cover several refusals. Only the admission
+      // counter contributes to the number of lost frames.
+      state.observedQueueReports++;
+      break;
     case "metrics":
       for (const key of ["framesDropped", "framesOversized"]) {
         requireFact(natural(s[key]) && s[key] < uint32Max && s[key] >= state[key], key + " unknown");
         state[key] = s[key];
+      }
+      // Stock sensor metrics omit this dedicated carrier diagnostic. A
+      // later sample cannot repair an unknown interval in this boot.
+      const conversions = s.conversionFailures;
+      if (state.conversionFailures !== null) {
+        state.conversionFailures = natural(conversions) && conversions < uint32Max &&
+          conversions >= state.conversionFailures ? conversions : null;
       }
       requireFact(!s.framesOversized, "oversize");
       requireFact(natural(s.freeHeap) && natural(s.minimumFreeHeap) &&
@@ -218,7 +230,7 @@ function judgeWatch(w, name, state, end, ledger, captures) {
       lastStart = e.committed;
       const sent = captures.get(id);
       requireFact(e.admitted ? sent && sent.source === watch.source && sent.at >= Math.max(release, e.committed)
-        && sent.at < e.committed + limits.round : !sent, "request capture");
+        && sent.at <= watch.through && sent.at < e.committed + limits.round : !sent, "request capture");
       captures.delete(id);
       request = e.admitted && e.committed >= w.t0 ? { ...e, sent: sent.at } : null;
       break;
@@ -278,14 +290,14 @@ function judgeWatch(w, name, state, end, ledger, captures) {
   requireFact(qualified, "missing qualifying round");
   requireFact(watch.through - last.received < limits.stale, "continued service");
   if (persistent) state.lastA = { last, epoch, generation, ordinal, applied, lastStart, commit };
-  return { ...qualified, duplicates, missing };
+  return { ...qualified, elapsed: qualified.at - w.t0, duplicates, missing };
 }
 
 export function judgeTrial(trace) {
   const state = {
     end: -1, serialAt: -1, sessions: new Set(), published: new Set(), ids: new Set(), heaps: [],
     used: { process: new Set(), runtime: new Set(), watch: new Set() },
-    framesDropped: 0, framesOversized: 0, A: trace?.initial?.A,
+    framesDropped: 0, framesOversized: 0, conversionFailures: 0, observedQueueReports: 0, A: trace?.initial?.A,
   };
   const cycles = [];
   let cycle = 0, observer = null;
@@ -317,11 +329,11 @@ export function judgeTrial(trace) {
       }
       observer = "A";
       const A = judgeWatch(w, observer, state, end, ledger, captures);
+      let B;
       if (cycle) {
         observer = "B";
-        const B = judgeWatch(w, observer, state, end, ledger, captures);
+        B = judgeWatch(w, observer, state, end, ledger, captures);
         requireFact(w.B.through >= Math.max(A.at, B.at), "early close");
-        cycles.push({ cycle, A, B, drops });
       }
       observer = null;
       if (captures.size) {
@@ -329,6 +341,7 @@ export function judgeTrial(trace) {
         observer = unused.source === hosts.A ? "A" : "B";
         throw new Miss("unmatched request capture");
       }
+      if (cycle) cycles.push({ cycle, A, B, drops });
       state.previousWindow = w;
       state.previousLedger = ledger;
       state.previousRelease = cycle ? w.release : state.bootAt;
@@ -339,9 +352,18 @@ export function judgeTrial(trace) {
     cycle = limits.cycles;
     const heapLoss = recoveryHeapLoss({ cycles: cycle, freeHeapAfterEachCycleBytes: state.heaps });
     requireFact(heapLoss !== null && heapLoss <= maximumHeapLossBytes, "median heap loss");
-    return { passed: true, cycles, heapLoss, framesDropped: state.framesDropped, framesOversized: state.framesOversized };
+    const cycleDrops = cycles.reduce((total, c) => total + c.drops, 0);
+    const worst = {};
+    for (const name of ["A", "B"]) {
+      const slowest = cycles.reduce((a, b) => a[name].elapsed >= b[name].elapsed ? a : b);
+      worst[name] = { cycle: slowest.cycle, elapsed: slowest[name].elapsed };
+    }
+    return { passed: true, cycles, worst, heapLoss, framesDropped: state.framesDropped, framesOversized: state.framesOversized,
+      outsideCycleDrops: state.framesDropped - cycleDrops, observedQueueReports: state.observedQueueReports,
+      conversionFailures: state.conversionFailures };
   } catch (error) {
     if (!(error instanceof Miss)) throw error;
-    return { passed: false, cycle, observer, reason: error.message, cycles, framesDropped: null, framesOversized: null };
+    return { passed: false, cycle, observer, reason: error.message, cycles,
+      framesDropped: null, framesOversized: null, outsideCycleDrops: null, conversionFailures: null };
   }
 }

@@ -8,34 +8,46 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { controls, generate } from "./controls.mjs";
+import { captureFixture } from "./fixture.mjs";
 import { judgeTrial, limits } from "./verdict.mjs";
+
+function replay(path) {
+  const bytes = readFileSync(path);
+  const trace = JSON.parse(path.endsWith(".gz") ? gunzipSync(bytes) : bytes);
+  return judgeTrial(trace);
+}
 
 const [mode, path] = process.argv.slice(2);
 if (mode === "replay" && path) {
-  const bytes = readFileSync(path);
-  const trace = JSON.parse(path.endsWith(".gz") ? gunzipSync(bytes) : bytes);
-  const outcome = judgeTrial(trace);
+  const outcome = replay(path);
   console.log(JSON.stringify(outcome));
   if (!outcome.passed) process.exitCode = 1;
 } else if (mode === "controls" && path) {
   mkdirSync(path, { mode: 0o700 });
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim();
   const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
-  const files = ["run.mjs", "controls.mjs", "verdict.mjs", "../../../Platforms/esp32c6-idf/tools/recovery-heap.mjs"];
+  const files = ["run.mjs", "controls.mjs", "fixture.mjs", "capture.mjs", "verdict.mjs",
+    "../../../Platforms/esp32c6-idf/tools/recovery-heap.mjs"];
   const runner = Object.fromEntries(files.map(file => [file, sha256(readFileSync(join(import.meta.dirname, file)))]));
   const report = { kind: "synthetic-router-controls", revision, runner, limits, outcomes: [] };
   let accepted = 0;
   for (const control of controls()) {
     const { name, expected } = control;
-    const bytes = gzipSync(JSON.stringify(generate(control)), { level: 1 });
+    const captured = await captureFixture(generate(control));
+    const bytes = gzipSync(JSON.stringify(captured), { level: 1 });
     const file = name + ".json.gz";
     writeFileSync(join(path, file), bytes);
-    const result = judgeTrial(JSON.parse(gunzipSync(bytes)));
+    const result = replay(join(path, file));
     const matches = expected.passed ?
-      result.passed && result.framesDropped === expected.drops && result.cycles.length === limits.cycles &&
-        result.cycles.reduce((total, c) => total + c.drops, 0) === expected.drops :
+      result.passed && result.cycles.length === limits.cycles && result.heapLoss === expected.heapLoss &&
+        result.framesDropped === expected.drops && result.framesOversized === 0 &&
+        result.observedQueueReports === expected.observedQueueReports &&
+        result.conversionFailures === expected.conversionFailures &&
+        result.outsideCycleDrops === expected.outsideCycleDrops &&
+        result.cycles.reduce((total, c) => total + c.drops, 0) === expected.drops - expected.outsideCycleDrops :
       !result.passed && result.cycle === expected.cycle && result.observer === expected.observer &&
-        result.reason === expected.reason && result.framesDropped === null;
+        result.reason === expected.reason && result.cycles.length === expected.completed &&
+        result.framesDropped === null && result.framesOversized === null && result.conversionFailures === null;
     if (result.passed) accepted++;
     if (!matches) {
       console.error(name, { expected, actual: { ...result, cycles: result.cycles.length } });
