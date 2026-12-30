@@ -10,12 +10,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { flashFirmware, runFirmware } from "./esptool-tools.mjs";
 import { drainSerial, captureSerial } from "./serial-tools.mjs";
 import { writeEvidenceRecord } from "./evidence-record.mjs";
-import { evaluateLoad, freshReplies, offerWindow, parseBurst, scenarios } from "./recovery-load-validator.mjs";
+import { evaluateLoad, freshReplies, offerWindow, parseBurst, pressure, scenarios } from "./recovery-load-validator.mjs";
 import { checkLoadBuild, loadTiming } from "./recovery-load-timing.mjs";
 import { parseRouterLog } from "./router-session-analyzer.mjs";
 
 const [device, root, frameIO, esptool, socket, endpoint, selection] = process.argv.slice(2);
-const selected = scenarios.filter(s => selection === "sweep" ? s.mode !== "ap" : selection === s.check);
+const diagnostic = selection === pressure.check;
+const selected = diagnostic ? [pressure] :
+  scenarios.filter(s => selection === "sweep" ? s.mode !== "ap" : selection === s.check);
 if (!device || !endpoint || !selected.length) {
   console.error("usage: run-recovery-load.mjs DEVICE ROOT FRAME_IO ESPTOOL CONTROL_SOCKET tcp/HOST:PORT sweep|CHECK");
   process.exit(64);
@@ -53,6 +55,9 @@ async function runAP(command) {
 }
 const state = await control("status");
 if (!state.zenoh || state.mode !== "up") throw new Error("start the isolated --zenoh relay in up mode");
+if (diagnostic !== Boolean(state.backpressure) || (diagnostic && !build.timing)) {
+  throw new Error("pressure-9s requires a dedicated --backpressure relay and a timing build");
+}
 if (!routerLog) {
   console.error("AXOLOTY_ROUTER_LOG must name the dedicated router debug log");
   process.exit(69);

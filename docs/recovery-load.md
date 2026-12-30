@@ -110,6 +110,26 @@ again on startup. A timing run writes private
 `diagnostic-<check>.json` and `timing.json` files in the run directory.
 It cannot qualify the release or clear a previous failed check.
 
+### Isolate TCP backpressure
+
+On Linux, keep the AP up and repeat the timing recipe with a fresh relay.
+Add `--backpressure` alongside `--zenoh` in the relay command. Run only
+`run_load_case pressure-9s` on that relay. The runner checks the relay
+and timing flags before flashing. This case stays outside the sweep.
+
+The relay requests a 1,024-byte TCP receive buffer before accepting the
+board. It stops reading the device stream for nine seconds while leaving
+the router side running. A blackhole keeps reading and discards batches,
+so the sender can continue to receive TCP acknowledgements. The pressure
+case requires the same connection through recovery, no Wi-Fi retry,
+and unread bytes in the socket at resume. Inspect `trace.before.receiveBuffer`
+and `trace.after.queued` in `pressure-9s.json` for the actual Linux values.
+Queued bytes alone cannot prove the device blocked. Match the longest
+report gap to individual publish durations and check the fresh replies.
+This control cannot establish what happened during a past AP outage.
+
+### Read the timings
+
 Find the two reports around a gap in `serial.log`. Match their first request
 numbers to `intervals` in `timing.json`. Compare elapsed microseconds on each
 clock. The clock origins differ.
@@ -125,12 +145,13 @@ clock. The clock origins differ.
   The qualification check clips its measured gap to the observation window.
 
 Retain failed attempts. Record the private image size and extra serial bytes.
-Repeat with the variable unset, a new bench directory and an ordinary build
-to measure the effect of instrumentation. The 1,000 ms criterion still applies.
+For qualification scenarios, repeat with the variable unset, a new bench
+directory and an ordinary build to measure the effect of instrumentation.
+Keep timing enabled for `pressure-9s`. The 1,000 ms criterion still applies.
 
 ## What a pass measures
 
-Each check is a required variant record, tied to the queried unit, staged
+Each qualification check is a required variant record, tied to the queried unit, staged
 image hash, firmware revision and prepared Core revision. A failed rerun
 leaves a blocking sidecar. No record means no certificate. An individual
 check name can replace `sweep` to rerun one impairment. The evidence

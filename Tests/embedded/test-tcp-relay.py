@@ -19,7 +19,7 @@ async def echo(reader, writer):
     writer.close()
 
 
-async def test(directory):
+async def test(directory, pressure=False):
     upstream = asyncio.Queue()
     received = bytearray()
 
@@ -44,7 +44,8 @@ async def test(directory):
     await reservation.wait_closed()
     cli = (sys.executable, SCRIPT, "--control", f"{directory}/control")
     relay = await asyncio.create_subprocess_exec(
-        *cli, "--zenoh", "--listen", f"127.0.0.1:{listen}", "--target", f"127.0.0.1:{port}",
+        *cli, "--zenoh", *(["--backpressure"] if pressure else []),
+        "--listen", f"127.0.0.1:{listen}", "--target", f"127.0.0.1:{port}",
         stdout=asyncio.subprocess.PIPE)
 
     async def command(*args):
@@ -66,6 +67,18 @@ async def test(directory):
         await asyncio.sleep(.02)
         writer.write(packet[1:] + packet)
         assert await reader.readexactly(2 * len(packet)) == packet * 2
+        if pressure:
+            before = await command("pressure")
+            assert before["queued"] is None and before["receiveBuffer"] > 0
+            writer.write(packet * 4)
+            await writer.drain()
+            assert (await command("status"))["mode"] == "pressure"
+            after = await command("up")
+            assert after["queued"] > 0 and after["forwarded"] == before["forwarded"]
+            assert await reader.readexactly(4 * len(packet)) == packet * 4
+            writer.close()
+            await writer.wait_closed()
+            return
         await command("blackhole")
         writer.write(packet)
         await writer.drain()
@@ -145,4 +158,7 @@ async def test(directory):
 
 with tempfile.TemporaryDirectory() as scratch:
     asyncio.run(asyncio.wait_for(test(scratch), 20))
+if sys.platform.startswith("linux"):
+    with tempfile.TemporaryDirectory() as scratch:
+        asyncio.run(asyncio.wait_for(test(scratch, pressure=True), 20))
 print("TCP relay loopback tests passed")
