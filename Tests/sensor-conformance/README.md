@@ -106,7 +106,11 @@ nonzero. The Node test exercises the comparator in isolation.
 * For the synthetic B1 and B2 controls, inject oversized frames directly
   into Core. Keep the same receiver through the short Discover retry and
   through the Channel recovery respectively. The latter receiver supports
-  only Channel. The 128-byte Discover has its own namespace and receiver.
+  only Channel. It must produce zero Channel events for B2.over.
+  Registering a Discover observer requires the disabled Discover role,
+  so both pins mark that delivery check unsupported on the host. The
+  static driver still counts all deliveries. The 128-byte Discover has
+  its own namespace and receiver.
   Check pending requests, generated routes and the receiver's object count,
   pending count and generation on refusal.
 * With publication limits enabled, B2.over must reject the Discover role
@@ -116,5 +120,6 @@ nonzero. The Node test exercises the comparator in isolation.
   one-action B3 sink is static-only on both profiles. Both rows still
   count toward static failures.
 * P6 checks duplicate and refresh behavior. P7 checks replies across
-  cancellation and reuse of a single pending slot. Delivery counts use
-  the input timestamp on each buffered event after the runtime closes.
+  cancellation and reuse of a single pending slot. Count Complete as well
+  as Resolve to catch a wrong-family delivery. Delivery counts use the
+  input timestamp on each buffered event after the runtime closes.

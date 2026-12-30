@@ -32,14 +32,16 @@ assert.equal(control(sink).hostOK, undefined);
 
 const long = fixture("B2.over");
 const refusal = { outboundAccepted: false, generated: [], pending: 0, inbound: "capacityExceeded",
-  noRefusalEffects: true, deliveries: 0, startupRefusedBeforeTransport: true };
+  noRefusalEffects: true, channelDeliveries: 0, startupRefusedBeforeTransport: true };
 assert.equal(control(long, refusal).hostOK, true);
+assert.deepEqual(control(long, refusal).unsupported, ["discoverDeliveries"]);
 for (const change of [{ startupRefusedBeforeTransport: false }, { startupRefusedBeforeTransport: undefined },
-  { inbound: "ignored" }, { pending: 1 }, { noRefusalEffects: false }, { deliveries: 1 }]) {
+  { inbound: "ignored" }, { pending: 1 }, { noRefusalEffects: false }, { channelDeliveries: 1 },
+  { channelDeliveries: undefined }, { deliveries: 0 }]) {
   assert.equal(control(long, { ...refusal, ...change }).hostOK, false);
 }
 const locked = control(long, { ...refusal, startupRefusedBeforeTransport: false, inbound: "malformedFrame" }, false);
-assert.deepEqual(locked.unsupported, ["startupRefusedBeforeTransport"]);
+assert.deepEqual(locked.unsupported, ["discoverDeliveries", "startupRefusedBeforeTransport"]);
 assert.throws(() => compare(long, { name: "B4.channel" }, true), /unexpected hosted case/);
 
 const recovery = fixture("B4.next");
@@ -57,6 +59,7 @@ for (const change of [{ publications: ["leaked"] }, { pendingPreserved: false },
 const p6 = fixture("P6.managed"), p7 = fixture("P7.correlation");
 assert.equal(control(p6, { ...p6.expected, deliveries: [0, 1, 1] }).hostOK, false);
 assert.equal(control(p7, { ...p7.expected, reused: false }).hostOK, false);
+assert.equal(control(p7, { ...p7.expected, deliveries: [1, 0, 1, 0] }).hostOK, false);
 const first = rows[0];
 const wrong = { ...first.expected, replies: [{ ...first.expected.replies[0], topic: "wrong correlation" }] };
 assert.equal(control(first, wrong).agree, false);

@@ -198,19 +198,19 @@ private let sensor = try! RuntimeObjectContract(objectType: "axoloty.sensor.Node
 private struct Session {
     let runtime: AxolotyRuntime
     let transport: Loopback
-    let deliveries: RuntimeEventStream?
+    let deliveries: [RuntimeEventStream]
     private var events: AsyncStream<RuntimeEvent>.Iterator
     private var messages: AsyncStream<RuntimeOutboundMessage>.Iterator
     private var answers: AsyncStream<Bool>.Iterator
 
     init(
         _ profile: WireProfile, source: UUID16 = agent, namespace: String = defaultNamespace,
-        roles: ProtocolCapabilities = .coatyCore3, selector: RuntimeEventSelector? = nil,
+        roles: ProtocolCapabilities = .coatyCore3, selectors: [RuntimeEventSelector] = [],
         responder: Bool = false, managed: Bool = false
     ) async {
         do {
             var limits = try RuntimeCapacities(
-                ingress: 4, dispatch: 8, stream: 64, eventStreams: 1,
+                ingress: 4, dispatch: 8, stream: 64, eventStreams: max(1, selectors.count),
                 protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
                 protocolMaximumObjects: 2, protocolMaximumPendingCorrelations: 1,
                 protocolCapabilities: roles
@@ -222,7 +222,7 @@ private struct Session {
                 ? try RuntimeBuilder(sourceID: source, namespace: namespace, capacities: limits,
                                      presence: RuntimePresenceConfiguration(leaseMS: 45_000))
                 : try RuntimeBuilder(sourceID: source, namespace: namespace, capacities: limits)
-            deliveries = try selector.map { try builder.events(matching: $0) }
+            deliveries = try selectors.map { try builder.events(matching: $0) }
             let decisions = AsyncStream<Bool>.makeStream()
             if responder {
                 try builder.respondToDiscovery(of: sensor) { request in
@@ -313,8 +313,8 @@ private struct Session {
         let event = await events.next()
         precondition(event == nil, "unexpected trailing transition")
         var counts = Array(repeating: 0, count: frames)
-        if let deliveries {
-            for await delivery in deliveries {
+        for stream in deliveries {
+            for await delivery in stream {
                 precondition(delivery.context.provenance == .transport)
                 counts[Int(delivery.context.receiptTimeMS)] += 1
             }
@@ -324,7 +324,7 @@ private struct Session {
 }
 
 private func discover(_ inputs: [Input], _ profile: WireProfile) async {
-    var session = await Session(profile, selector: .family(.discover), responder: true)
+    var session = await Session(profile, selectors: [.family(.discover)], responder: true)
     await session.start()
     var rows = [[String: Any]]()
     var advertised = false
@@ -359,9 +359,11 @@ private func routes(_ groups: [[Input]], _ profile: WireProfile) async {
     let inputs = groups.flatMap { $0 }
     let namespace = inputs[0].namespace
     let channel = inputs[0].name == "B2.over"
+    // Registering Discover here would require the very role B2.over
+    // rejects at startup. Count only the supported Channel family.
     var receiver = await Session(profile, namespace: namespace,
                                  roles: channel ? .init(.channel) : .init(.discover),
-                                 selector: channel ? .channel(identifier: "x") : .family(.discover))
+                                 selectors: channel ? [.family(.channel)] : [.family(.discover)])
     await receiver.start()
     var rows = [[String: Any]]()
     for group in groups {
@@ -405,7 +407,7 @@ private func routes(_ groups: [[Input]], _ profile: WireProfile) async {
     }
     let counts = await receiver.close(frames: inputs.count)
     for i in inputs.indices {
-        rows[i]["deliveries"] = counts[i]
+        rows[i][inputs[i].name == "B2.over" ? "channelDeliveries" : "deliveries"] = counts[i]
         emit(inputs[i], rows[i])
     }
 }
@@ -423,7 +425,7 @@ private func open(_ session: inout Session, _ input: Input) async {
 
 private func advertise(_ input: Input, _ profile: WireProfile) async {
     var session = await Session(profile, roles: .init(.advertise, .discover, .resolve),
-                                selector: .correlatedResponse(capability: .resolve, correlationID: correlation))
+                                selectors: [.correlatedResponse(capability: .resolve, correlationID: correlation)])
     await session.start()
     let local = encodeObjectPayload(profile: profile, id: agent, objectType: "test.Local")
     let localReceipt = await session.publish(.advertise(sourceID: agent, payload: local))
@@ -467,7 +469,7 @@ private func advertise(_ input: Input, _ profile: WireProfile) async {
 
 private func duplicates(_ input: Input, _ profile: WireProfile) async {
     let managed = input.name == "P6.managed"
-    var session = await Session(profile, selector: .family(.advertise), managed: managed)
+    var session = await Session(profile, selectors: [.family(.advertise)], managed: managed)
     await session.start()
     let body = encodeObjectPayload(profile: profile, id: peerID, objectType: "axoloty.sensor.Node", managed: managed)
     let primary = peerRoute(profile, "ADV:CoatyObject")
@@ -482,7 +484,8 @@ private func duplicates(_ input: Input, _ profile: WireProfile) async {
 }
 
 private func correlations(_ input: Input, _ profile: WireProfile) async {
-    var session = await Session(profile, selector: .family(.resolve))
+    // Count an unexpected Complete even if the rejection receipt was correct.
+    var session = await Session(profile, selectors: [.family(.resolve), .family(.complete)])
     await session.start()
     await open(&session, input)
     let valid = peerRoute(profile, "RSV", id: correlation)

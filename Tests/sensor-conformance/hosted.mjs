@@ -40,7 +40,8 @@ function shared(row, record, limits) {
     return { accepted, publications, pendingPreserved, ...(limits && { peerRetained }) };
   }
   const { staticAccepted, generated, pending, admitted, deliveries, noRefusalEffects } = record;
-  return { outboundAccepted: staticAccepted, generated, pending, inboundAccepted: admitted, deliveries, noRefusalEffects };
+  return { outboundAccepted: staticAccepted, generated, pending, inboundAccepted: admitted,
+    ...(row.name !== "B2.over" && { deliveries }), noRefusalEffects };
 }
 
 export function compare(row, result, limits) {
@@ -55,13 +56,17 @@ export function compare(row, result, limits) {
   let decision = hosted;
   let controlsOK = true;
   if (row.phase === "synthetic" && row.topic) {
-    const { inbound, startupRefusedBeforeTransport, ...rest } = hosted;
+    const { inbound, startupRefusedBeforeTransport, channelDeliveries, ...rest } = hosted;
     const startup = row.name === "B2.over";
     // The locked parser sees the long route. Preflight-enabled Core rejects
     // the same frame earlier, at ingress. Neither may dispatch it.
     const refusal = startup && !limits ? "malformedFrame" : "capacityExceeded";
     controlsOK = inbound === (row.expected.admitted ? "accepted" : refusal);
     if (startup) {
+      // Discover observation requires the disabled role on this receiver.
+      // Check its actual Channel output separately from static deliveries.
+      unsupported.push("discoverDeliveries");
+      controlsOK &&= channelDeliveries === 0;
       if (limits) controlsOK &&= startupRefusedBeforeTransport === true;
       else unsupported.push("startupRefusedBeforeTransport");
     }
