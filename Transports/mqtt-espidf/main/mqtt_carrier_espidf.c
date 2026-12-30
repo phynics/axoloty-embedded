@@ -54,8 +54,12 @@ static AxolotyAtomicUInt network_connect_count;
 // Inbound messages dropped for exceeding the composed bounds, counted once each.
 static unsigned network_oversized_count;
 static const char network_log_tag[] = "mqtt-carrier";
-static char network_topic[NETWORK_MAX_TOPIC];
-static char network_payload[NETWORK_MAX_PAYLOAD];
+// The probe carries only a decimal uint32_t timestamp. Include all ten
+// digits and the trailing NUL without reserving an application-sized frame.
+#define PROBE_TOPIC_PREFIX "axoloty/network/"
+#define PROBE_PAYLOAD_PREFIX "axoloty-network-"
+static char network_topic[sizeof(PROBE_TOPIC_PREFIX "4294967295")];
+static char network_payload[sizeof(PROBE_PAYLOAD_PREFIX "4294967295")];
 static char network_publish_topic[NETWORK_MAX_TOPIC];
 static char network_publish_payload[NETWORK_MAX_PAYLOAD];
 static char network_will_topic[NETWORK_MAX_TOPIC];
@@ -222,12 +226,13 @@ int axoloty_mqtt_connect_wait(unsigned int deadline_ms) {
     return 0;
 #else
     uint32_t stamp = (uint32_t)(esp_timer_get_time() / 1000ULL);
-    int topic_length = snprintf(network_topic, sizeof(network_topic), "axoloty/network/%u", (unsigned)stamp);
-    int payload_length = snprintf(network_payload, sizeof(network_payload), "axoloty-network-%u", (unsigned)stamp);
+    int topic_length = snprintf(network_topic, sizeof(network_topic), PROBE_TOPIC_PREFIX "%u", (unsigned)stamp);
+    int payload_length = snprintf(network_payload, sizeof(network_payload), PROBE_PAYLOAD_PREFIX "%u", (unsigned)stamp);
     int uri_length = snprintf(network_uri, sizeof(network_uri), "mqtt://%s:%u", axoloty_mqtt_host,
                               (unsigned)axoloty_mqtt_port);
-    if (topic_length <= 0 || topic_length >= NETWORK_MAX_TOPIC || payload_length <= 0 ||
-        payload_length >= NETWORK_MAX_PAYLOAD || uri_length <= 0 || uri_length >= (int)sizeof(network_uri)) {
+    if (topic_length <= 0 || topic_length >= (int)sizeof(network_topic) || topic_length >= NETWORK_MAX_TOPIC ||
+        payload_length <= 0 || payload_length >= (int)sizeof(network_payload) || payload_length >= NETWORK_MAX_PAYLOAD ||
+        uri_length <= 0 || uri_length >= (int)sizeof(network_uri)) {
         return 0;
     }
     network_payload_length = (size_t)payload_length;
