@@ -26,6 +26,22 @@ the comparator. It substitutes expected decisions to exercise the success
 path, then mutates the rejection reason and revision separately. This
 checks the comparison code only. It cannot establish Core conformance.
 
+## Sensor payload encoding
+
+Run `Tests/sensor-conformance/run.sh --encoding` to isolate the encoding
+checks on the same Core and both profiles. The normal live driver runs
+them before the observation suites. They write only to stderr.
+
+The host compares the sensor against a two-pass object fixture at every
+capacity from zero through 512 bytes. It checks byte order, guards on
+both sides of the output, escaped and malformed names, and signed value
+extremes. Sequences stay within the signed 32-bit range. The carrier spy
+checks both Advertise publications and the Channel and Resolve bodies.
+A short reply buffer and an invalid name must produce no publication,
+preserve an unrelated pending request and allow a new Resolve in the same
+storage. This tests the frame handler. A live session may still reconnect
+on an unsuccessful reply.
+
 ## Discover
 
 For [#200](https://github.com/phynics/axoloty-embedded/issues/200), each
