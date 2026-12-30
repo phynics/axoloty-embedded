@@ -39,7 +39,8 @@ func sensorNodeDiscoverInterest() -> StaticString {
     #endif
 }
 
-/// Writes the sensor object into `buffer` and returns its length.
+/// Streams the JSON envelope and object together. For a definite-length
+/// CBOR map the caller still needs the nested object separately.
 ///
 /// - Parameter reading: The sequence and value to include, or `nil` for the
 ///   bare advertised object.
@@ -49,6 +50,10 @@ private func writeSensorObject(
 ) -> Int? {
     var writer = WireCodec(profile: sensorNodeWireProfile()).writer(buffer: buffer, capacity: capacity)
     do throws(WireEncodeError) {
+        #if canImport(_JSONCore)
+        try writer.beginObject()
+        try writer.writeKey("object")
+        #endif
         try writer.beginObject()
         try writer.writeStringField("coreType", sensorNodeSlice(SensorNodeIdentity.coreType))
         try writer.writeComma()
@@ -64,6 +69,9 @@ private func writeSensorObject(
             try writer.writeIntField("value", reading.value)
         }
         try writer.endObject()
+        #if canImport(_JSONCore)
+        try writer.endObject()
+        #endif
     } catch {
         return nil
     }
@@ -100,7 +108,10 @@ func encodeSensorObjectPayload(
     into payload: UnsafeMutablePointer<UInt8>, capacity: Int,
     name: ByteSlice, reading: (sequence: UInt32, value: Int)? = nil
 ) -> Int? {
-    withUnsafeTemporaryAllocation(of: UInt8.self, capacity: SensorObjectBound.maximumJSONBytes) { object -> Int? in
+    #if canImport(_JSONCore)
+    return writeSensorObject(into: payload, capacity: capacity, name: name, reading: reading)
+    #else
+    return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: SensorObjectBound.maximumJSONBytes) { object -> Int? in
         guard let length = writeSensorObject(
             into: object.baseAddress!, capacity: object.count, name: name, reading: reading
         ) else { return nil }
@@ -114,6 +125,7 @@ func encodeSensorObjectPayload(
         }
         return writer.position
     }
+    #endif
 }
 
 /// Encodes `{"objectIds": [<sensor object id>]}`, the last-will Deadvertise

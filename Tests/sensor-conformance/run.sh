@@ -5,8 +5,8 @@ cd "$(dirname "$0")/../.."
 here=Tests/sensor-conformance
 case "${1:-}" in
     --oracle|--compare) exec node "$here/check.mjs" "$@" ;;
-    "") ;;
-    *) echo "usage: $0 [--oracle | --compare traces.jsonl]" >&2; exit 64 ;;
+    ""|--encoding) ;;
+    *) echo "usage: $0 [--encoding | --oracle | --compare traces.jsonl]" >&2; exit 64 ;;
 esac
 
 # Use the preparation contract for both profiles, including explicit previews.
@@ -22,7 +22,7 @@ plugin=$(node -p 'const m = require(process.argv[1]).staticRuntimeMacro; m.execu
 # The startup macro generates an ABI entry we never call. Keep the actual
 # profile selection, runtime and frame handler, including file-private access.
 sed '/^@EmbeddedApplication$/d' "$app/SensorNodeApplication.swift" > "$work/Application.swift"
-cat "$app/SensorNodeSession.swift" "$here/Discover.swift" "$here/Boundaries.swift" > "$work/Session.swift"
+cat "$app/SensorNodeSession.swift" "$here/Discover.swift" "$here/Boundaries.swift" "$here/Encoding.swift" > "$work/Session.swift"
 python3 Tools/validate-composition.py --repo-root "$PWD" --app-manifest "$app/../app.json" \
     --emit-requirements "$work/Requirements.swift" >&2
 for transport in zenoh mqtt; do
@@ -52,5 +52,7 @@ for transport in zenoh mqtt; do
     "${swift[@]}" -swift-version 5 -I "$out" -I Interop -import-objc-header "$out/bridge.h" \
         Sources/EmbeddedCapabilities/{EmbeddedCapabilities,EmbeddedApplicationDefinition,EmbeddedRequirements}.swift \
         "$work"/*.swift "$app"/SensorNode{Messages,Metrics}.swift "$out"/*.o -o "$out/probe"
+    "$out/probe" "$transport" encoding >&2
 done
+if [[ ${1:-} == --encoding ]]; then exit 0; fi
 node "$here/check.mjs" --run "$work" "$report"

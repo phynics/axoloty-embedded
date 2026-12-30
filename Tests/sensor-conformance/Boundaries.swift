@@ -77,7 +77,10 @@ private func inbound(_ frame: Frame, carrier: EmbeddedCarrierCapabilities,
     }
 }
 
-private func objectPayload(id: UUID16, type: String, managed: Bool = false) -> [UInt8] {
+private func objectPayload(
+    id: UUID16, type: String, managed: Bool = false, name: [UInt8] = Array("probe".utf8),
+    reading: (sequence: UInt32, value: Int)? = nil
+) -> [UInt8] {
     let codec = WireCodec(profile: sensorNodeWireProfile())
     var object = [UInt8](repeating: 0, count: 512)
     let length = object.withUnsafeMutableBufferPointer { storage in
@@ -91,7 +94,13 @@ private func objectPayload(id: UUID16, type: String, managed: Bool = false) -> [
             try! writer.writeStringField("objectType", ByteSlice(bytes: bytes.baseAddress!, length: bytes.count))
         }
         try! writer.writeComma()
-        try! writer.writeStringField("name", sensorNodeSlice("probe"))
+        name.withSlice { try! writer.writeEscapedStringField("name", $0) }
+        if let reading {
+            try! writer.writeComma()
+            try! writer.writeIntField("sequence", Int(reading.sequence))
+            try! writer.writeComma()
+            try! writer.writeIntField("value", reading.value)
+        }
         try! writer.endObject()
         return writer.position
     }
