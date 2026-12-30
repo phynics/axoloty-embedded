@@ -54,8 +54,15 @@ struct RecoveryControl {
     }
 
     mutating func reading(received: UInt64, applied now: UInt64) {
-        precondition(received <= now)
-        expire(at: now)
+        reading(received: received, committed: now, applied: now)
+    }
+
+    // An on-time first commit can be applied after the initial deadline.
+    // A sample already stale on application must never refresh the view.
+    private mutating func reading(received: UInt64, committed: UInt64, applied now: UInt64) {
+        precondition(received <= committed && committed <= now)
+        expire(at: committed)
+        defer { expire(at: now) }
         guard now < received + 6_000 else { return }
         if stale {
             // A reply to an already open round cannot cover this return.
@@ -111,12 +118,12 @@ struct RecoveryControl {
     }
 
     static func checkTimers() {
-        for first: UInt64 in [5_999, 6_000] {
+        for commit: UInt64 in [5_999, 6_000] {
             var reader = Self()
             let initial = reader.service(0)!
             precondition(reader.answer(initial, at: 1))
-            reader.reading(received: first, applied: first)
-            precondition((reader.service(first) != nil) == (first == 6_000))
+            reader.reading(received: 5_999, committed: commit, applied: 6_001)
+            precondition(reader.fresh && (reader.service(6_001) != nil) == (commit == 6_000))
         }
         var delayed = Self()
         delayed.reading(received: 0, applied: 8_000)
@@ -130,7 +137,7 @@ struct RecoveryControl {
         precondition(!delayed.answer(late, at: 53_002))
         delayed.reading(received: 0, applied: 1 << 32)
         precondition(!delayed.fresh)
-        print("W5 first data at 5999/6000 ms, delayed application, 45 s expiry and clock wrap passed.")
+        print("W5 first commit at 5999/6000 ms, applied at 6001, 45 s expiry and clock wrap passed.")
 
         for commit: UInt64 in [4_999, 5_000, 5_001] {
             var watch = Self()

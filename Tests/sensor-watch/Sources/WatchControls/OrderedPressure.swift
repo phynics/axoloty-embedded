@@ -2,6 +2,7 @@
 
 #if ORDERED_READER
 @_spi(AxolotyExperimental) import Axoloty
+import AxolotyWire
 import Dispatch
 
 extension OrderedTrial {
@@ -115,6 +116,63 @@ extension OrderedTrial {
         }
     }
 
+    // With 31 unread values, one open request uses the last shared slot.
+    // Keep every filler paused throughout. Only cancellation can free it.
+    static func reclaim(_ runtime: AxolotyRuntime, _ peer: Loopback, probe: Reader) async throws(ControlFailure) {
+        do {
+            let before = await runtime.diagnosticsSnapshot()
+            try await runtime.withOrderedReader(
+                objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
+            ) { reader in
+                var sent = await peer.withholdReply().makeAsyncIterator()
+                let start = try await reader.startWindow()
+                guard let first = await sent.next() else { fatalError("missing request at capacity") }
+                do {
+                    _ = try await probe.discover(payload: discover, timeoutMS: 5_000)
+                    fatalError("admitted a 33rd reservation")
+                } catch Reader.Failure.capacityExceeded {}
+                do {
+                    try await runtime.withOrderedReader(objectTypes: types, limits: limits) { _ in
+                        fatalError("admitted a seventh reader")
+                    }
+                } catch Reader.Failure.capacityExceeded {}
+                let full = await runtime.diagnosticsSnapshot()
+                precondition(full.pendingRequests == 1 && full.acceptedRequests == before.acceptedRequests + 1)
+
+                // Cancelling just next() must detach, even before scope exit.
+                // This is why racing next() against a clock loses the watch.
+                let read = Task { try await reader.next() }
+                read.cancel()
+                let end = try await read.value
+                let current = await reader.isCurrent(start)
+                let released = await runtime.diagnosticsSnapshot()
+                precondition(end == nil && !current && released.lifecycleState == .running)
+                precondition(released.pendingRequests == 0 && released.cancelledRequests == before.cancelledRequests + 1)
+
+                // Reuse both limits while the original scope is still open.
+                // No filler has drained and no other input has arrived.
+                try await runtime.withOrderedReader(
+                    objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
+                ) { replacement in
+                    var retry = await peer.withholdReply().makeAsyncIterator()
+                    let next = try await replacement.startWindow()
+                    guard let second = await retry.next(), first != second, let id = UUID16(parsing: second) else {
+                        fatalError("reservation was not reusable")
+                    }
+                    let cancelled = await runtime.cancel(correlationID: id)
+                    let again = await runtime.cancel(correlationID: id)
+                    let marker = try await replacement.read()
+                    precondition(cancelled && !again && marker.change == .ended(.cancelled) && marker.round == next.ordinal)
+                }
+            }
+            let after = await runtime.diagnosticsSnapshot()
+            precondition(after.pendingRequests == 0 && after.cancelledRequests == before.cancelledRequests + 2)
+            print("Ordered L2/L3 31 held, sixth reader and final reservation reused, read=end explicit=cancelled.")
+        } catch {
+            throw ControlFailure(detail: "ordered reservation reuse: \(error)")
+        }
+    }
+
     // Each scope owns its reader for the rest of the recursive call. Four
     // filler readers plus two targets use the same hosted pool as the control.
     static func pressure(_ runtime: AxolotyRuntime, _ peer: Loopback, held: [Reader] = []) async throws(ControlFailure) {
@@ -133,6 +191,12 @@ extension OrderedTrial {
             try await runtime.withOrderedReader(
                 objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
             ) { older in
+                // The first dequeue need not follow the eighth commit.
+                // Drain a marker on a different Channel to establish 31.
+                await peer.reading(0)
+                let barrier = try await older.read()
+                precondition(barrier.event?.value == object(reading: 0))
+                try await reclaim(runtime, peer, probe: older)
                 try await runtime.withOrderedReader(
                     objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
                 ) { newer in
@@ -159,7 +223,7 @@ extension OrderedTrial {
             }
             let stats = await runtime.diagnosticsSnapshot()
             precondition(stats.pendingRequests == 0 && stats.dispatchSaturation == 1 && stats.ingressSaturation == 0)
-            print("Ordered L2 shared gap=1 collector drops=1 logical=32 bytes=\(32 * object(reading: 1).count) inputFrames=9")
+            print("Ordered L2 shared gap=1 collector drops=1 logical=32 bytes=\(32 * object(reading: 1).count) retainedInputs=9")
         } catch {
             throw ControlFailure(detail: "ordered shared pressure: \(error)")
         }

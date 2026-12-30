@@ -33,15 +33,16 @@ enum OrderedTrial {
         let peer = Loopback()
         do {
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: peer)
-            try await runtime.start()
-            try await reconnect(runtime, peer)
-            try await overflow(runtime, peer)
-            let stats = await runtime.diagnosticsSnapshot()
-            precondition(stats.pendingRequests == 0 && stats.transportFailures == 1)
-            try await localLimits(runtime, peer)
-            try await membership(runtime, peer, replaced: false)
-            try await recovery(runtime, peer)
-            await runtime.close()
+            try await runtime.withRunning { runtime in
+                try await reconnect(runtime, peer)
+                try await overflow(runtime, peer)
+                let stats = await runtime.diagnosticsSnapshot()
+                precondition(stats.pendingRequests == 0 && stats.transportFailures == 1)
+                try await localLimits(runtime, peer)
+                try await membership(runtime, peer, replaced: false)
+                try await recovery(runtime, peer)
+                try await silentDeadline(runtime, peer)
+            }
             let managed = try RuntimeBuilder(
                 sourceID: builder.sourceID, namespace: builder.namespace, capacities: builder.capacities,
                 presence: RuntimePresenceConfiguration()
@@ -108,9 +109,15 @@ enum OrderedTrial {
                     } catch Reader.Failure.busy {}
                     let reply = await witness.next()
                     precondition(reply?.value == object() && reply?.context.sourceID == sender)
-                    await peer.interrupt()
-                    while await runtime.state() != .reconnecting { try await Task.sleep(for: .milliseconds(1)) }
-                    await runtime.reconnect()
+                    // Start empty. Interruption and resume alone cost two
+                    // batches, even with no new application traffic.
+                    let one = Reader.Limits(keys: 1, batches: 1, changes: 8, bytes: 8192)
+                    try await runtime.withOrderedReader(
+                        objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: one
+                    ) { paused in
+                        await peer.interruptAndWaitForRecovery(runtime)
+                        try await paused.expectGap(.batches)
+                    }
                     let current = try await reader.discover(payload: discover, timeoutMS: 5_000)
                     let reset = try await reader.read()
                     let resume = try await reader.read()
@@ -133,7 +140,7 @@ enum OrderedTrial {
                     let valid = await reader.isCurrent(answer)
                     precondition(!stale && valid)
                     try await reader.complete(next)
-                    print("Ordered W3 rounds=\(old),\(current) reset=\(reset.ordinal) generation=\(reset.generation) discarded=2")
+                    print("Ordered W3 automatic reconnect rounds=\(old),\(current) reset=\(reset.ordinal) generation=\(reset.generation) discarded=2 oneSlot=gap")
                 }
             }
             let sends = await peer.sendCount

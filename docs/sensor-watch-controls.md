@@ -26,9 +26,10 @@ ingress, dispatch and stream capacities of eight and four available streams.
 ## Reading the output
 
 - **W3** holds a completed one-reply collection and leaves the Advertise
-  unread. The transport reports an interruption. The consumer observes
-  reconnecting, invalidates once, reconnects the same runtime, finishes
-  a new round and drains the old values. The two actual outbound Discovers
+  unread. The transport reports an interruption. `withRunning` reconnects
+  the same runtime. The fixture waits for the reconnect diagnostic before
+  advancing its own generation, finishing a new round and draining the
+  old values. The two actual outbound Discovers
   must have different correlations. The application can fence a completed
   collection by the generation in which it started. The fixture knows
   that the only Advertise preceded the interruption. Its public event
@@ -66,8 +67,10 @@ and the following two kinds of evidence.
   The scripted peer answers immediately. These times come from the
   fixture clock. The sender, object, type, sequence and value checks also
   run on negative inputs outside the stream.
-- **Policy controls with no transport.** Compare first readings at 5,999
-  and 6,000 ms. Apply an old reading after eight seconds and again after
+- **Policy controls with no transport.** Hold receipt at 5,999 ms and
+  application at 6,001 ms. Only the first reading committed at 6,000 ms
+  needs another round. The one committed at 5,999 ms was on time.
+  Apply an old reading after eight seconds and again after
   one clock wrap. Expire provisional knowledge at 45 seconds. Skip
   unsendable work, coalesce triggers, exhaust three or twenty attempts,
   and return just before or just after a round ends. A reset invalidates

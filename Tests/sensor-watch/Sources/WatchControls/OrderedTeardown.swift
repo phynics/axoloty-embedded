@@ -13,16 +13,32 @@ extension Loopback {
 }
 
 extension OrderedTrial {
-    enum Exit: CaseIterable { case scope, cancel, race, stop, close, ingress }
+    enum Exit: CaseIterable { case scope, cancel, retry, race, stop, close, ingress }
 
     static func teardown(_ runtime: AxolotyRuntime, _ peer: LinkedPeer, _ cause: Exit) async throws(ControlFailure) {
         let ready = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let ticks = AsyncStream<UInt64>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        if cause == .retry { ticks.continuation.yield(1_000) }
         let task = Task {
             try await runtime.withOrderedReader(
                 objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
             ) { reader -> (Reader, Reader.Change?) in
                 _ = try await reader.startWindow()
                 let id = await peer.publication()
+                if cause == .retry {
+                    // Service one injected tick. Only cancellation can
+                    // release the wait for the next one during silence.
+                    var policy = RecoveryControl()
+                    precondition(policy.service(0) != nil)
+                    var clock = ticks.stream.makeAsyncIterator()
+                    guard let first = await clock.next() else { fatalError("missing first tick") }
+                    precondition(policy.service(first) == nil && policy.active != nil)
+                    ready.continuation.yield(id)
+                    ready.continuation.finish()
+                    let next = await clock.next()
+                    precondition(next == nil && Task.isCancelled)
+                    return (reader, nil)
+                }
                 ready.continuation.yield(id)
                 ready.continuation.finish()
                 if cause == .scope { return (reader, nil) }
@@ -38,6 +54,7 @@ extension OrderedTrial {
             }
             switch cause {
             case .scope: break
+            case .retry: task.cancel()
             case .cancel:
                 var links = await runtime.linkCounts().makeAsyncIterator()
                 let initial = await links.next()
@@ -56,6 +73,9 @@ extension OrderedTrial {
             let (reader, result) = try await task.value
             switch cause {
             case .scope, .cancel: precondition(result == nil)
+            case .retry:
+                guard case .terminated = ticks.continuation.yield(5_000) else { fatalError("retry clock still attached") }
+                precondition(result == nil)
             case .race:
                 if let result {
                     guard case .answered(let key) = result else { fatalError("unexpected race result") }
@@ -70,18 +90,25 @@ extension OrderedTrial {
             }
             let end = try await reader.next()
             precondition(end == nil)
-            // Pass the 100 ms link settling interval without any more frames.
-            if cause == .cancel { try await Task.sleep(for: .milliseconds(250)) }
             let stats = await runtime.diagnosticsSnapshot()
             let sends = await peer.count
             let state = await runtime.state()
-            precondition(stats.pendingRequests == 0 && sends == 1)
+            precondition(stats.pendingRequests == 0 && stats.acceptedRequests == 1)
+            if cause == .cancel || cause == .retry { precondition(stats.cancelledRequests == 1) }
+            // A link report can race cancellation. A repeat already sent
+            // must reuse the wire ID. A quiet interval cannot prove release.
+            if cause == .cancel && sends == 2 {
+                let repeated = await peer.publication()
+                precondition(repeated == id)
+            } else {
+                precondition(sends == 1)
+            }
             if cause == .ingress {
                 precondition(stats.ingressSaturation == 1 && state == .stopped)
             } else if cause != .stop && cause != .close {
                 precondition(state == .running)
             }
-            print("Ordered L3 exit=\(cause) sends=\(sends) pending=\(stats.pendingRequests) ingress=\(stats.ingressSaturation)")
+            print("Ordered L3 exit=\(cause) sends=\(sends) pending=\(stats.pendingRequests) cancelled=\(stats.cancelledRequests) ingress=\(stats.ingressSaturation)")
         } catch {
             throw ControlFailure(detail: "ordered teardown \(cause): \(error)")
         }
