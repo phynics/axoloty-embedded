@@ -81,6 +81,18 @@ private func runRegistryVectors(_ record: (StaticString, Bool) -> Void) {
 /// Runs the fixed-storage device-agent vectors in a separate stack frame.
 @inline(never)
 private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
+    let expectedCorrelation = UUID16(bytes: (
+        0x32, 0x40, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00,
+        0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04
+    ))
+    // Each phase owns a fixed-storage agent. Finish one stack frame before
+    // entering the next so their storage never has to coexist.
+    runDispatchVectors(record, expectedCorrelation: expectedCorrelation)
+    runEncodingVectors(record, expectedCorrelation: expectedCorrelation)
+}
+
+@inline(never)
+private func runDispatchVectors(_ record: (StaticString, Bool) -> Void, expectedCorrelation: UUID16) {
     var staticAgent = StaticDeviceAgent()
     record("agent:identity", StaticDeviceAgent.agentId != .zero &&
            StaticDeviceAgent.agentId != StaticDeviceAgent.deviceObjectId)
@@ -99,10 +111,6 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
         record(id, message.map { staticAgent.dispatch($0, nowMS: 101) == expected } ?? false)
     }
 
-    let expectedCorrelation = UUID16(bytes: (
-        0x32, 0x40, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00,
-        0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04
-    ))
     agentVector(
         "agent:advertise",
         topic: "coaty/3/axoloty-embedded/ADV:CoatyObject/32400000-0000-4000-8000-000000000003",
@@ -218,12 +226,10 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
     record("agent:callbackRejectDuplicateResolve", receiveAgentMessage(
         topic: callbackResolveTopic, payload: callbackPayload
     ) == 2)
+}
 
-    // Keep wire-encoding checks in a separate stack frame from the request
-    // ledger. A fresh production agent also makes the correlation boundary
-    // explicit.
-    @inline(never)
-    func runEncodingVectors() {
+@inline(never)
+private func runEncodingVectors(_ record: (StaticString, Bool) -> Void, expectedCorrelation: UUID16) {
     var encodeAgent = StaticDeviceAgent()
     // An Advertise needs both types: Core derives its routes from them.
     let advertisePayload: StaticString = "{\"object\":{\"coreType\":\"CoatyObject\",\"objectId\":\"32400000-0000-4000-8000-000000000003\",\"objectType\":\"coaty.test.Device\"}}"
@@ -301,8 +307,6 @@ private func runAgentVectors(_ record: (StaticString, Bool) -> Void) {
                          topic: "coaty/3/axoloty-embedded/RSV/32400000-0000-4000-8000-000000000001/32400000-0000-4000-8000-000000000004",
                          payload: resolvePayload)
     } ?? false)
-    }
-    runEncodingVectors()
 }
 #else
 // These vectors drive the `coaty/3` JSON agent; a build without the JSON parser
