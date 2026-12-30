@@ -88,8 +88,9 @@ specified below. None changes the device.
 - **W5/W7 in complete silence.** Withhold the first reply. Without
   another frame or a call to `finish`, the reader returns a deadline
   marker for that round. One expiry and zero pending requests precede
-  the retry. The retry uses a different wire ID and survives a stale
-  `finish` for its predecessor. Its answer establishes knowledge.
+  the retry. Hold the retry reply, finish the expired round again and
+  check that one request is still pending. Inject the answer for the
+  new wire ID and check that the retry receives it.
   Missing first data still becomes stale at fixture time 6,000 ms.
   Only the Discover deadline runs on the executor clock. The one-second
   policy ticks are simulated.
@@ -115,8 +116,9 @@ specified below. None changes the device.
   a round and a seventh reader cannot attach. Cancel only the task
   calling `next()`. Before leaving the enclosing scope the handle has
   ended, its start marker fails `isCurrent`, the request count is zero
-  and the borrowed runtime is running. Without another inbound frame
-  or draining a filler, the refused reader starts a round. The carrier
+  and the borrowed runtime is running. While still inside that scope,
+  attach a replacement sixth reader and start a round without another
+  inbound frame or draining a filler. The carrier
   supplies its wire ID for a diagnostic `runtime.cancel`. The first
   cancel succeeds, the second returns false and the reader gets
   `.ended(.cancelled)`. Each cancellation increments the counter once.

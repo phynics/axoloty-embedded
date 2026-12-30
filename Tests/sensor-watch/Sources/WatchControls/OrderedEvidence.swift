@@ -261,12 +261,19 @@ extension OrderedTrial {
                 precondition(expired.pendingRequests == 0 && expired.expiredRequests == before.expiredRequests + 1)
 
                 let retry = policy.service(5_000)!
+                var retried = await peer.withholdReply().makeAsyncIterator()
                 let next = try await reader.startWindow()
+                guard let retryID = await retried.next(), retryID != id,
+                      let correlation = UUID16(parsing: retryID) else { fatalError("missing fresh Discover") }
                 await reader.finish(round: start.ordinal)
+                // A queued answer could hide a finish that ended the wrong round.
+                let pending = await runtime.diagnosticsSnapshot()
+                precondition(pending.pendingRequests == 1)
+                await peer.inject("RSV/" + source + "/" + retryID, object())
                 let answer = try await reader.read()
                 guard case .answered = answer.change, let event = answer.event else { fatalError("missing retry answer") }
-                precondition(answer.round == next.ordinal && event.context.correlationID != nil)
-                precondition(event.context.correlationID != UUID16(parsing: id) && event.value == object())
+                precondition(answer.round == next.ordinal && event.context.correlationID == correlation)
+                precondition(event.value == object())
                 precondition(!policy.answer(first, at: 5_000) && policy.answer(retry, at: 5_000))
                 try await reader.complete(next)
                 precondition(policy.service(6_000) == nil && policy.stale && policy.known && !policy.fresh)

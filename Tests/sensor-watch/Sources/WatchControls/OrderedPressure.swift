@@ -121,12 +121,12 @@ extension OrderedTrial {
     static func reclaim(_ runtime: AxolotyRuntime, _ peer: Loopback, probe: Reader) async throws(ControlFailure) {
         do {
             let before = await runtime.diagnosticsSnapshot()
-            let first = try await runtime.withOrderedReader(
+            try await runtime.withOrderedReader(
                 objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
             ) { reader in
                 var sent = await peer.withholdReply().makeAsyncIterator()
                 let start = try await reader.startWindow()
-                guard let id = await sent.next() else { fatalError("missing request at capacity") }
+                guard let first = await sent.next() else { fatalError("missing request at capacity") }
                 do {
                     _ = try await probe.discover(payload: discover, timeoutMS: 5_000)
                     fatalError("admitted a 33rd reservation")
@@ -148,20 +148,23 @@ extension OrderedTrial {
                 let released = await runtime.diagnosticsSnapshot()
                 precondition(end == nil && !current && released.lifecycleState == .running)
                 precondition(released.pendingRequests == 0 && released.cancelledRequests == before.cancelledRequests + 1)
-                return id
-            }
 
-            // No intervening input or dequeue. Explicit wire cancellation
-            // is a separate diagnostic path from cancelling a read.
-            var retry = await peer.withholdReply().makeAsyncIterator()
-            let start = try await probe.startWindow()
-            guard let second = await retry.next(), first != second, let id = UUID16(parsing: second) else {
-                fatalError("reservation was not reusable")
+                // Reuse both limits while the original scope is still open.
+                // No filler has drained and no other input has arrived.
+                try await runtime.withOrderedReader(
+                    objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
+                ) { replacement in
+                    var retry = await peer.withholdReply().makeAsyncIterator()
+                    let next = try await replacement.startWindow()
+                    guard let second = await retry.next(), first != second, let id = UUID16(parsing: second) else {
+                        fatalError("reservation was not reusable")
+                    }
+                    let cancelled = await runtime.cancel(correlationID: id)
+                    let again = await runtime.cancel(correlationID: id)
+                    let marker = try await replacement.read()
+                    precondition(cancelled && !again && marker.change == .ended(.cancelled) && marker.round == next.ordinal)
+                }
             }
-            let cancelled = await runtime.cancel(correlationID: id)
-            let again = await runtime.cancel(correlationID: id)
-            let marker = try await probe.read()
-            precondition(cancelled && !again && marker.change == .ended(.cancelled) && marker.round == start.ordinal)
             let after = await runtime.diagnosticsSnapshot()
             precondition(after.pendingRequests == 0 && after.cancelledRequests == before.cancelledRequests + 2)
             print("Ordered L2/L3 31 held, sixth reader and final reservation reused, read=end explicit=cancelled.")
