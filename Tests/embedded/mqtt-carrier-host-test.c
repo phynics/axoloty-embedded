@@ -190,7 +190,37 @@ int main(void) {
     CHECK(axoloty_transport_network_prepare() == 1, "prepare");
     CHECK(axoloty_mqtt_configure_last_will(will_topic, (int)sizeof(will_topic) - 1,
                                            will_payload, (int)sizeof(will_payload) - 1) == 1, "will");
+    // The next clock read returns the longest possible decimal stamp.
+    host_clock_us = ((int64_t)UINT32_MAX - 1) * 1000;
     CHECK(axoloty_mqtt_connect_wait(1000) == 1, "connect");
+    {
+        char topic[] = "axoloty/network/4294967295";
+        char payload[] = "axoloty-network-4294967295";
+        const int t = (int)sizeof(topic) - 1;
+        const int p = (int)sizeof(payload) - 1;
+        CHECK(axoloty_network_copy_topic(topic_buffer, t) == 0, "probe topic requires terminator space");
+        CHECK(axoloty_network_copy_payload(payload_buffer, p - 1) == 0, "short probe payload buffer");
+        CHECK(axoloty_network_copy_topic(topic_buffer, t + 1) == t &&
+              memcmp(topic_buffer, topic, t) == 0, "maximum probe topic");
+        CHECK(axoloty_network_copy_payload(payload_buffer, p) == p &&
+              memcmp(payload_buffer, payload, p) == 0, "maximum probe payload");
+        esp_mqtt_event_t event = { .topic = topic, .topic_len = t, .data = payload,
+                                   .data_len = p, .total_data_len = p };
+        topic[t - 1] = '4';
+        dispatch(MQTT_EVENT_DATA, &event);
+        CHECK(!axoloty_mqtt_wait_loopback(5), "a different topic does not satisfy the probe");
+        topic[t - 1] = '5';
+        payload[p - 1] = '4';
+        dispatch(MQTT_EVENT_DATA, &event);
+        CHECK(!axoloty_mqtt_wait_loopback(5), "different timestamp does not satisfy probe");
+        payload[p - 1] = '5';
+        dispatch(MQTT_EVENT_DATA, &event);
+        CHECK(axoloty_mqtt_wait_loopback(5), "maximum timestamp satisfies probe");
+        int got_topic, got_payload;
+        CHECK(poll_frame(&got_topic, &got_payload) == 1 &&
+              poll_frame(&got_topic, &got_payload) == 1 &&
+              poll_frame(&got_topic, &got_payload) == 1, "all three probe frames reach the queue");
+    }
     CHECK(captured_config.buffer.size == AXOLOTY_MQTT_PACKET_BUFFER_BYTES &&
           captured_config.buffer.out_size == AXOLOTY_MQTT_PACKET_BUFFER_BYTES,
           "ESP-MQTT buffers follow the composed bounds");
@@ -283,6 +313,17 @@ int main(void) {
 
     CHECK(host_log_warnings == axoloty_mqtt_oversized_frame_count(), "every drop is logged once");
     CHECK(axoloty_mqtt_disconnect() == 1, "disconnect");
+
+    // Restart with a one-digit timestamp after using the entire probe storage.
+    host_clock_us = 6000;
+    CHECK(axoloty_mqtt_connect_wait(1000) == 1, "reconnect");
+    const char short_topic[] = "axoloty/network/7";
+    const char short_payload[] = "axoloty-network-7";
+    CHECK(axoloty_network_copy_topic(topic_buffer, TOPIC_BOUND) == (int)sizeof(short_topic) - 1 &&
+          memcmp(topic_buffer, short_topic, sizeof(short_topic) - 1) == 0, "short topic after reconnect");
+    CHECK(axoloty_network_copy_payload(payload_buffer, PAYLOAD_BOUND) == (int)sizeof(short_payload) - 1 &&
+          memcmp(payload_buffer, short_payload, sizeof(short_payload) - 1) == 0, "short payload after reconnect");
+    CHECK(axoloty_mqtt_disconnect() == 1, "disconnect second session");
 
     if (failures != 0) return 1;
     printf("mqtt carrier host test passed at topic %d, payload %d\n", TOPIC_BOUND, PAYLOAD_BOUND);
