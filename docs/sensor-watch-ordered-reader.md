@@ -7,9 +7,10 @@ Only the host fixture imports the SPI. A completed run means its assertions
 held, including assertions that reproduce limitations. It establishes no
 device compatibility or physical recovery result.
 
-The preview is Core `fb5530ba`, the code of the coming 1.10.0 release. The
-earlier runs of this experiment used Core `4871f943`. The release lock stays
-on Core 1.8.0.
+The preview is Core `fb5530ba`. Release 1.10.0 has the same runtime sources.
+It changes only documents, version numbers and two command tests. The earlier
+runs of this experiment used Core `4871f943`. The release lock stays on Core
+1.8.0.
 
 ## Reproduce
 
@@ -166,7 +167,8 @@ The expected seconds were derived from the policy before the first run.
 | 126 to 140 | The sensor returns during a round. | The answer to that round does not confirm it. The round at 129 does. |
 | 140 to 150 | The sensor answers, but its readings are lost. | Both show it as present with stale data. |
 | 160 to 290 | Silence. | Both ask twenty times from 164 to 259, then stop. The next reading starts the round at 291. |
-| 305 to 330 | A last will that names only the peer, then a late answer from before it. | Both show it as gone and keep asking. |
+| 305 to 320 | A last will that names only the peer, then a late answer from before it. | Both show it as gone and keep asking. |
+| 320 to 330 | The sensor announces itself and sends again. | Both show it as present with fresh data. The round at 324 confirms it. |
 | 330 to 340 | The late last will of an earlier start. The sensor still sends. | Both show it as gone, ask at once and recover within that second. |
 | 341 | The application stalls during twelve more readings. | Both lose input once. The scopes first show four old readings. The reader shows none. |
 | 350 to 360 | Other scopes hold all 32 shared values. | The scopes lose input five times and show no fresh data. The reader is not affected. |
@@ -204,24 +206,26 @@ timers that nobody cancels. The limit is 20 blocks that stay.
   32 shared values and two requests. That is the full configured limit.
 - **Repeat cache.** On a carrier that reports links, take 256 answers and
   cancel. The 1.x request leaves a cache that stays past its deadline, until
-  the runtime sends another Discover. The reader removes it at once.
+  the runtime sends another Discover. The reader removes it at once. The
+  check must first see at least 8 KiB of answers while the request is open.
 
 The table shows what is left after the quiet period, as the median and range of
-20 runs on `fb5530ba`.
+20 runs on `fb5530ba`. Two runs went side by side.
 
 | Left behind | 1.x scopes | Ordered reader |
 | --- | ---: | ---: |
-| 200 cycles, blocks | 3 (2 to 4) | 3 (2 to 4) |
-| 200 cycles, bytes | 5,240 (4,736 to 5,776) | 5,216 (5,040 to 5,392) |
-| 200 runtimes, blocks | 2 (1 to 3) | 2 (1 to 3) |
-| 200 runtimes, bytes | 4,144 (3,976 to 4,312) | 4,128 (3,960 to 4,376) |
-| One cancelled request with 256 answers, bytes | 16,576 (16,408 to 16,760) | 8 (-168 to 168) |
+| 200 cycles, blocks | 3 (1 to 5) | 3 (1 to 5) |
+| 200 cycles, bytes | 5,240 (4,584 to 5,944) | 5,240 (4,648 to 5,912) |
+| 200 runtimes, blocks | 2 (0 to 4) | 2 (0 to 4) |
+| 200 runtimes, bytes | 4,144 (3,456 to 4,848) | 4,120 (3,840 to 4,816) |
+| One cancelled request with 256 answers, bytes | 16,576 (15,904 to 16,880) | 0 (-288 to 240) |
 
-On Core 1.8.0 the scopes leave 5 blocks (4 to 6) after the cycles and 2 (1 to
-3) after the runtimes, also in 20 runs. One retained block per cycle would be
-200. Where the few remaining blocks come from was not traced.
+On Core 1.8.0 the scopes leave 6 blocks (4 to 8) after the cycles and 2 (-1 to
+4) after the runtimes, also in 20 runs. In 12 of these runs the blocks left
+after the cycles hold about 16 KiB more than in the other eight. One retained
+block per cycle would be 200. Where the few remaining blocks come from was not traced.
 
-Right after the last cycle, 2,600 to 5,500 blocks are still alive. A
+Right after the last cycle or runtime, 2,800 to 6,100 blocks are still alive. A
 trace of the largest groups led to one allocation site in libdispatch. A cancelled request leaves its
 timer there until the original deadline of five seconds. The timer then wakes
 a worker thread, which caches finished work items until it has been idle for
@@ -266,8 +270,8 @@ a collection prevent a speedup claim.
 Both persistent dashboards share the retry policy
 ([RecoveryControl](../Tests/sensor-watch/Sources/WatchControls/RecoveryControl.swift),
 184 lines) and the decoding and view state (94 lines). The table counts what
-is left, which is the code that joins the inputs. Lines exclude comments and
-blank lines.
+is left, which is the code that joins the inputs. Lines exclude comments,
+blank lines and the `#if` around the reader.
 
 | Per dashboard | 1.x scopes | Ordered reader |
 | --- | ---: | ---: |
@@ -281,9 +285,9 @@ blank lines.
 | Polling loops | 1 | 0 |
 | Manual stream merges | 1 | 0 |
 | Discovers in the 380-second script | 49 | 44 |
-| Heap of an attached dashboard, median of 20 | 37,336 bytes | 17,888 bytes |
-| Start of the watch to a present sensor, median of 20 | 11.9 ms | 7.6 ms |
-| Start of the watch to a fresh reading, median of 20 | 17.4 ms | 9.4 ms |
+| Heap of an attached dashboard, median of 20 | 37,384 bytes | 18,340 bytes |
+| Start of the watch to a present sensor, median of 20 | 6.8 ms | 2.0 ms |
+| Start of the watch to a fresh reading, median of 20 | 9.9 ms | 4.1 ms |
 
 The two times are no speed comparison. The scopes always run first in the
 process and pay for its first use of each path. The heap includes the shared
@@ -342,7 +346,7 @@ The limitations below remain.
   or exact 4,999/5,000/5,001 ms commits. Those edges and a full wrap of
   delayed application remain supplied-order tests. A 32-bit receipt
   alone cannot disambiguate a full wrap.
-- **L2/L3 retention.** The heap returns to within six blocks of its baseline
+- **L2/L3 retention.** The heap returns to within eight blocks of its baseline
   after teardown, as shown above. The number of registrations, charged bytes, deadline tasks
   and repeat-cache entries still cannot be read from outside Core. The heap
   check needs glibc and proves nothing about the device allocator.
@@ -385,17 +389,17 @@ The limitations below remain.
 
 | Item | State | Evidence |
 | --- | --- | --- |
-| W3 and L1: reset with queued input, one invalidation, terminal gap, independent reader | Met | W3 and L1 above, on both versions as far as each can express it. The 1.x scopes still deliver old values first. |
+| W3 and L1: reset with queued input, one invalidation, terminal gap, independent reader | Met | W3 and L1 above, on both versions as far as each can express it. The 1.x scopes still deliver old values first. The controls print that count and do not assert it. |
 | Immediate replies | Met, one part not observable | Start precedes every answer. A reply before the submitting call returns cannot be forced. |
 | Commit order with ties and wrap | Met in part | Receipt ties and wrap run against Core. Two expiries in the same tick and a full wrap of a delayed application are only checked with supplied order. |
 | Source and object identity, epochs, stale answers, wrong types | Met | W1/W8, W2/W4 and W6 above. |
 | Withdrawal | Met for a known peer, not met for an unknown one | `unseenDeparture` is the trace. |
 | A Resolve cannot make a reading fresh. Identity, presence and data age are independent. | Met | Persistent script, seconds 140 to 150. |
-| Silent loss without a link event, rounds five seconds apart, 20 attempts, coalescing, skipped work | Met on the host | Persistent script, seconds 52 to 290, in simulated time. |
+| Silent loss without a link event, rounds five seconds apart, 20 attempts, coalescing, skipped work | Met on the host | Persistent script, seconds 52 to 290, in simulated time. The policy controls check coalescing and skipped work. |
 | A fresh reading after a stale one needs a later round | Met | Persistent script, second 126, and the policy controls. |
 | Bounds of one watch, fixed sizes reported separately | Met | Reader limits and the pressure cases. The 1.x scopes bound values, not bytes. |
 | Shared saturation, independent readers, repeat suppression, cancellation, teardown | Met | L2 to L5 above and seconds 350 to 360. |
-| Return to baseline | Met on the host | Release of resources. Core offers no figure of its own. |
+| Return to baseline | Met on the host within the limit of 20 blocks | Release of resources. Up to eight blocks stay and were not traced. Core offers no figure of its own. |
 | Comparison of helpers, tasks, sites, requests, bytes and time | Met | Table above. |
 | Target of one reader and no application-owned correlation, timer, polling or merge | Not met | One recovery timer remains. |
 

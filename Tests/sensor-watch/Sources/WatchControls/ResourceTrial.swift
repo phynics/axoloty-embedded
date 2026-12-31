@@ -3,6 +3,7 @@
 import AllocationCounter
 import Axoloty
 import AxolotyWire
+import Synchronization
 
 /// The heap of this process. The counter sees Core, the Swift runtime and
 /// the fixture alike, so anything that a dashboard leaves behind shows up.
@@ -59,7 +60,7 @@ enum ResourceTrial {
                 let cancelled = await LiveMemory.settled() - baseline
                 try await Task.sleep(for: quiet)
                 let final = await LiveMemory.settled() - baseline
-                let room = await Room.measure(runtime, peer)
+                let room = await Room.measure(runtime, peer, &requests)
                 let stats = await runtime.diagnosticsSnapshot()
                 print("Resources \(kind.name) attached=\(attached) cycles=\(cycles) afterCancel=\(cancelled) afterQuiet=\(final) room=\(room)")
                 precondition(stats.pendingRequests == 0 && stats.lifecycleState == .running)
@@ -150,20 +151,32 @@ struct Room: Equatable {
     var values = 0
     var requests = 0
 
-    static func measure(_ runtime: AxolotyRuntime, _ peer: Loopback) async -> Self {
+    static func measure(
+        _ runtime: AxolotyRuntime, _ peer: Loopback, _ sent: inout AsyncStream<String>.Iterator
+    ) async -> Self {
         var room = Self()
         await room.attach(runtime)
         await room.fill(runtime, peer, scopes: 5)
-        await withTaskGroup(of: Bool.self) { group in
+        let refused = Mutex(0)
+        await withTaskGroup(of: Void.self) { group in
             for _ in 0..<8 {
                 group.addTask {
-                    // A refused request throws. An admitted one waits.
-                    (try? await runtime.collect(
-                        .discover(payload: discover), limit: 1, deadline: .now + .milliseconds(200)
-                    )) != nil
+                    // A refused request throws at once. An admitted one waits
+                    // and keeps its place until all eight have asked.
+                    do {
+                        _ = try await runtime.collect(
+                            .discover(payload: discover), limit: 1, deadline: .now + .seconds(30)
+                        )
+                    } catch { refused.withLock { $0 += 1 } }
                 }
             }
-            for await isAdmitted in group where isAdmitted { room.requests += 1 }
+            repeat {
+                await Task.yield()
+                room.requests = await runtime.diagnosticsSnapshot().pendingRequests
+            } while room.requests + refused.withLock({ $0 }) < 8
+            // Nobody listens for a Discover that leaves after the script.
+            for _ in 0..<room.requests { _ = await sent.next() }
+            group.cancelAll()
         }
         return room
     }

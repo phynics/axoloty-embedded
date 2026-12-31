@@ -37,7 +37,6 @@ extension PersistentTrial {
     }
 }
 
-#if canImport(Glibc)
 extension ResourceTrial {
     /// On a transport that reports links the runtime remembers who answered
     /// an open Discover. Cancel a request with 256 answers and count what
@@ -54,12 +53,14 @@ extension ResourceTrial {
             }
             try await Task.sleep(for: quiet)
             let before = await LiveMemory.settled()
-            try await cancelAnswered(runtime, peer, byReader: byReader)
+            let held = try await cancelAnswered(runtime, peer, byReader: byReader)
             try await Task.sleep(for: quiet)
             let left = await LiveMemory.settled() - before
             let name = byReader ? "reader" : "scopes"
-            print("Resources \(name) cache of 256 answers after cancel: \(left)")
-            // A set of 256 pairs of identifiers needs at least 8 KiB.
+            print("Resources \(name) cache of 256 answers: \(held) after cancel: \(left)")
+            // A set of 256 pairs of identifiers needs at least 8 KiB. Only a
+            // cache that was there before the cancel can prove its release.
+            precondition(held.bytes >= 8_192, "\(name) request held \(held)")
             precondition(byReader ? left.bytes < 4_096 : left.bytes >= 8_192, "\(name) keep \(left)")
             await runtime.close()
         } catch {
@@ -83,9 +84,11 @@ extension ResourceTrial {
 
     /// A finished task keeps its own memory until its handle is gone. This
     /// function returns first, so the caller counts only what Core keeps.
+    /// Returns what the answers added while the request was open.
+    @discardableResult
     private static func cancelAnswered(
         _ runtime: AxolotyRuntime, _ peer: LinkedPeer, byReader: Bool
-    ) async throws(ControlFailure) {
+    ) async throws(ControlFailure) -> LiveMemory {
         do {
             let request = Task {
                 if byReader {
@@ -100,24 +103,27 @@ extension ResourceTrial {
                 }
             }
             let id = await peer.publication()
+            var held = LiveMemory.now
             try await runtime.observe(.family(.resolve), from: .peers, overflow: .lossSensitive(capacity: 8)) { replies in
                 var witness = replies.makeAsyncIterator()
+                let open = await LiveMemory.settled()
                 for index in 0..<256 {
                     let other = String(format: "32400000-0000-4000-8000-%012x", 4096 + index)
                     await peer.carrier.inject("RSV/" + other + "/" + id, object())
                     _ = await witness.next()
                 }
+                held = await LiveMemory.settled() - open
             }
             request.cancel()
             _ = await request.result
             let stats = await runtime.diagnosticsSnapshot()
             precondition(stats.pendingRequests == 0)
+            return held
         } catch {
             throw ControlFailure(detail: "abandoned request: \(error)")
         }
     }
 }
-#endif
 
 extension OrderedTrial {
     /// Core gap. The reader cannot report the departure of a peer of which

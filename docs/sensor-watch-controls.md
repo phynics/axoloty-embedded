@@ -19,7 +19,8 @@ heavy Tests/sensor-watch/run.sh
 The program has four parts: `controls`, `persistent`, `scope-cycles` and
 `scope-runtimes`. The wrapper runs them side by side, each in its own process,
 and prints their logs in order. `REPEAT=20` runs the set twenty times. A part
-that takes longer than a minute fails and names the step where it stopped.
+that takes longer than a minute fails. The message of `persistent` names the
+simulated second where it stopped.
 
 The wrapper checks the prepared revision and local checkout, stages the
 manifest and a copy of the host peer's dependency resolution in scratch
