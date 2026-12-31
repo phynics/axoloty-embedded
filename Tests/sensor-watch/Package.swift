@@ -12,7 +12,9 @@ let package = Package(
     platforms: [.macOS("26.0")],
     dependencies: [.package(name: "Axoloty", path: core)],
     targets: [
+        .target(name: "AllocationCounter"),
         .executableTarget(name: "WatchControls", dependencies: [
+            "AllocationCounter",
             .product(name: "Axoloty", package: "Axoloty"),
             .product(name: "AxolotyWire", package: "Axoloty"),
         ]),

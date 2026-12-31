@@ -42,6 +42,7 @@ enum OrderedTrial {
                 try await membership(runtime, peer, replaced: false)
                 try await recovery(runtime, peer)
                 try await silentDeadline(runtime, peer)
+                try await unseenDeparture(runtime, peer)
             }
             let managed = try RuntimeBuilder(
                 sourceID: builder.sourceID, namespace: builder.namespace, capacities: builder.capacities,
@@ -60,6 +61,7 @@ enum OrderedTrial {
             let prime = try await hosted.collect(.discover(payload: discover), limit: 1, deadline: .now + .seconds(5))
             precondition(prime.completion == .limitReached)
             try await pressure(hosted, carrier)
+            try await sharedKeys(hosted, carrier)
             await hosted.close()
             for full in [false, true] {
                 let linked = LinkedPeer()

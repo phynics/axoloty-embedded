@@ -4,8 +4,9 @@ import Axoloty
 import AxolotyWire
 import Dispatch
 import Foundation
+import Synchronization
 
-private let host = "32400000-0000-4000-8000-000000000003"
+let host = "32400000-0000-4000-8000-000000000003"
 let source = "32400000-0000-4000-8000-000000000101"
 let sibling = "32400000-0000-4000-8000-000000000103"
 private let root = "axoloty/1/axoloty-embedded/"
@@ -72,7 +73,27 @@ actor Loopback: AxolotyRuntimeTransport {
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void,
         lastWill: RuntimeTransportLastWill?
     ) async throws(AxolotyError) {
+        if isCut { await withCheckedContinuation { connecting = $0 } }
         self.receive = receive
+    }
+
+    private var isCut = false
+    private var connecting: CheckedContinuation<Void, Never>?
+
+    /// Loses the connection and holds every attempt to replace it. Returns
+    /// once the runtime has noticed the loss.
+    func cut(_ runtime: AxolotyRuntime) async {
+        isCut = true
+        interrupt()
+        while await runtime.state() == .running { await Task.yield() }
+    }
+
+    /// Returns once the runtime uses the new connection.
+    func restore(_ runtime: AxolotyRuntime) async {
+        isCut = false
+        connecting?.resume()
+        connecting = nil
+        while await runtime.state() != .running { await Task.yield() }
     }
 
     func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async {
@@ -92,6 +113,18 @@ actor Loopback: AxolotyRuntimeTransport {
         held = sent.continuation
         return sent.stream
     }
+
+    private var manual: AsyncStream<String>.Continuation?
+
+    /// From now on the script answers every Discover itself.
+    func takeRequests() -> AsyncStream<String> {
+        let sent = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(8))
+        manual = sent.continuation
+        return sent.stream
+    }
+
+    /// The check for repeated IDs must not grow in a resource count.
+    func forgetRequests() { correlations.removeAll() }
 
     private var conflict: Bool?
 
@@ -134,6 +167,10 @@ actor Loopback: AxolotyRuntimeTransport {
             held = nil
             signal.yield(id)
             signal.finish()
+            return
+        }
+        if let manual {
+            guard case .enqueued = manual.yield(id) else { fatalError("unexpected Discover") }
             return
         }
         if let announceFirst = conflict {
@@ -440,48 +477,99 @@ struct ControlFailure: Error {
     let detail: String
 }
 
+/// Each part is a process of its own. They share nothing, so the wrapper
+/// runs them side by side, and a heap count sees only its own work.
+enum Part: String, CaseIterable {
+    case controls, persistent
+    case scopeCycles = "scope-cycles", scopeRuntimes = "scope-runtimes"
+    #if ORDERED_READER
+    case ordered
+    case readerCycles = "reader-cycles", readerRuntimes = "reader-runtimes"
+    case readerCache = "reader-cache", scopeCache = "scope-cache"
+    #endif
+}
+
 @main
 enum WatchControls {
+    /// Where a script is, for the message of the watchdog.
+    static let progress = Mutex("start")
+
     static func main() async {
         let watchdog = Task.detached {
-            try? await Task.sleep(for: .seconds(20))
-            if !Task.isCancelled { fatalError("watch control deadline exceeded") }
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled { fatalError("deadline exceeded at \(progress.withLock { $0 })") }
         }
         defer { watchdog.cancel() }
+        guard CommandLine.arguments.count == 2 else {
+            print(Part.allCases.map(\.rawValue).joined(separator: "\n"))
+            return
+        }
+        guard let part = Part(rawValue: CommandLine.arguments[1]) else { fatalError("unknown part") }
         do {
-            let limits = try RuntimeCapacities(
-                ingress: 8, dispatch: 8, stream: 8, eventStreams: 4,
+            switch part {
+            case .controls: try await controls()
+            case .persistent: try await PersistentTrial.run()
+            case .scopeCycles: try await ResourceTrial.runCycles(.scopes, try PersistentTrial.definition())
+            case .scopeRuntimes: try await ResourceTrial.runLifetimes(.scopes, try PersistentTrial.definition())
+            #if ORDERED_READER
+            case .ordered: try await OrderedTrial.run(builder: builder(), shared: hosted(streams: 6))
+            case .readerCycles: try await ResourceTrial.runCycles(.reader, try PersistentTrial.definition())
+            case .readerRuntimes: try await ResourceTrial.runLifetimes(.reader, try PersistentTrial.definition())
+            case .readerCache: try await ResourceTrial.runCache(byReader: true)
+            case .scopeCache: try await ResourceTrial.runCache(byReader: false)
+            #endif
+            }
+        } catch {
+            fatalError("watch controls failed: \(error)")
+        }
+    }
+
+    /// The limits of the trial: two objects, two requests, four streams.
+    private static func builder() throws(ControlFailure) -> RuntimeBuilder {
+        do {
+            return try RuntimeBuilder(
+                sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded", capacities: limits(streams: 4)
+            )
+        } catch { throw ControlFailure(detail: "builder: \(error)") }
+    }
+
+    /// The same limits with the 32 values that all scopes share. More
+    /// streams let a test fill them within the limit of eight for each scope.
+    static func hosted(streams: Int) throws(ControlFailure) -> RuntimeBuilder {
+        do {
+            return try RuntimeBuilder(
+                sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded",
+                capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 512), base: limits(streams: streams))
+            )
+        } catch { throw ControlFailure(detail: "hosted builder: \(error)") }
+    }
+
+    private static func limits(streams: Int) throws(ControlFailure) -> RuntimeCapacities {
+        do {
+            return try RuntimeCapacities(
+                ingress: 8, dispatch: 8, stream: 8, eventStreams: streams,
                 protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
                 protocolMaximumObjects: 2, protocolMaximumPendingCorrelations: 2
             )
-            let builder = try RuntimeBuilder(
-                sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded", capacities: limits
-            )
+        } catch { throw ControlFailure(detail: "limits: \(error)") }
+    }
+
+    private static func controls() async throws(ControlFailure) {
+        do {
             for first in [false, true] {
                 let peer = Loopback()
-                let dashboard = AxolotyRuntime(definition: try builder.finish(), transport: peer)
+                let dashboard = AxolotyRuntime(definition: try builder().finish(), transport: peer)
                 try await dashboard.start()
                 try await immediateReplies(dashboard, peer, announceFirst: first)
                 await dashboard.close()
             }
-            // Six observers let us fill the public 32-value shared pool
-            // without increasing the per-observer limit of eight.
-            let pool = try RuntimeCapacities(
-                ingress: 8, dispatch: 8, stream: 8, eventStreams: 6,
-                protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
-                protocolMaximumObjects: 2, protocolMaximumPendingCorrelations: 2
-            )
-            let shared = try RuntimeBuilder(
-                sourceID: UUID16(parsing: host)!, namespace: "axoloty-embedded",
-                capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 512), base: pool)
-            )
             let carrier = Loopback()
-            let overloaded = AxolotyRuntime(definition: try shared.finish(), transport: carrier)
+            let overloaded = AxolotyRuntime(definition: try hosted(streams: 6).finish(), transport: carrier)
             try await overloaded.start()
             try await sharedOverflow(overloaded, carrier)
             await overloaded.close()
             let transport = Loopback()
-            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            let runtime = AxolotyRuntime(definition: try builder().finish(), transport: transport)
             try await runtime.withRunning { runtime in
                 try await w3(runtime, transport)
                 try await l1(runtime, transport)
@@ -492,11 +580,8 @@ enum WatchControls {
                 let stats = await runtime.diagnosticsSnapshot()
                 precondition(stats.pendingRequests == 0 && stats.transportFailures == 1 && stats.dispatchSaturation == 1)
             }
-            #if ORDERED_READER
-            try await OrderedTrial.run(builder: builder, shared: shared)
-            #endif
         } catch {
-            fatalError("watch controls failed: \(error)")
+            throw ControlFailure(detail: "controls: \(error)")
         }
     }
 }
