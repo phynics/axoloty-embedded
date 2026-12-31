@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
+#
+# The zenoh-pico calls that transport_lock.c replaces, one source file at a time.
+# A definition renames the call and its prototype together. zenoh-pico itself is
+# unmodified, and its other files keep the original functions.
+#
+# Kept in its own file so that the host contract suite builds zenoh-pico with
+# exactly the firmware's redirects. Call this from the directory whose
+# CMakeLists.txt creates the zenoh-pico target, because source file properties
+# apply to that directory only.
+
+function(axoloty_zenoh_pico_lock_transport zenoh_pico_dir)
+    # Every message that an API call sends, and the cache update that follows it.
+    set_source_files_properties("${zenoh_pico_dir}/src/net/primitives.c" PROPERTIES COMPILE_DEFINITIONS
+        "_z_send_n_msg=axoloty_transport_send;_z_cache_declaration=axoloty_transport_declaration_done;_z_prune_declaration=axoloty_transport_declaration_done"
+    )
+    # The task that replaces a failed transport.
+    set_source_files_properties("${zenoh_pico_dir}/src/transport/unicast/lease.c" PROPERTIES COMPILE_DEFINITIONS
+        "_z_client_reopen_task_fn=axoloty_transport_reopen"
+    )
+endfunction()

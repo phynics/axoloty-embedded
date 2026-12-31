@@ -18,6 +18,8 @@
 #
 # This is a host check. It is not a device result.
 #
+# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only]
+#
 # Exit status: 0 passed, 1 failed, 69 required tool or input missing.
 
 set -eu
@@ -29,11 +31,14 @@ transport_main="$repo_root/Transports/zenoh-pico/main"
 component="$repo_root/Platforms/esp32c6-idf/components/zenoh_pico"
 bounds_include="$repo_root/Tests/host-carrier-bounds/include"
 
-# --receive-only needs no router, host publisher or Swift after Core preparation.
-case "$*" in
+# After Core preparation, neither short form needs Swift or the host publisher.
+# --receive-only needs no router either.
+only=$*
+case "$only" in
     "") extra_tools="swift curl unzip pkg-config" ;;
     --receive-only) extra_tools="" ;;
-    *) echo "usage: $0 [--receive-only]" >&2; exit 64 ;;
+    --reconnect-only) extra_tools="curl unzip" ;;
+    *) echo "usage: $0 [--receive-only | --reconnect-only]" >&2; exit 64 ;;
 esac
 for tool in clang cmake node python3 git tar $extra_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
@@ -67,11 +72,30 @@ mkdir -p "$backend"
 rm -rf "$stage"
 cp -R "$harness" "$stage"
 
-router_pid=''
+router_pids=''
 cleanup() {
-    [ -z "$router_pid" ] || kill "$router_pid" 2>/dev/null || true
+    for pid in $router_pids; do kill "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT INT TERM
+
+# Starts a zenohd with the given extra arguments and sets `port`.
+start_router() {
+    log=$1
+    shift
+    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    (cd "$zenohd_dir" && exec ./zenohd -l "tcp/127.0.0.1:$port" --no-multicast-scouting "$@") > "$log" 2>&1 &
+    router_pids="$router_pids $!"
+    python3 - "$port" <<'PY' || { cat "$log" >&2; exit 1; }
+import socket, sys, time
+for _ in range(100):
+    try:
+        socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()
+        sys.exit(0)
+    except OSError:
+        time.sleep(0.1)
+sys.exit("Zenoh contract suite: the router did not start")
+PY
+}
 
 # --- Core's part, from the exact commit -------------------------------------
 # The report is the only source of Core paths.
@@ -118,18 +142,31 @@ cmake -P "$work/frag.cmake"
     echo "FRAG_MAX_SIZE=$(cat "$work/frag.txt")"
     python3 "$script_dir/read-zenoh-contract-options.py" "$component/CMakeLists.txt" "$pico/include/zenoh-pico/config.h.in"
 } > "$work/options.txt"
+# The firmware's redirects. zenoh-pico's project() reads this, in its own directory.
+cat > "$work/transport-lock.cmake" <<CMAKE
+include("$component/transport_lock.cmake")
+axoloty_zenoh_pico_lock_transport("\${CMAKE_CURRENT_SOURCE_DIR}")
+CMAKE
 set --
 while IFS= read -r option; do set -- "$@" "-D$option"; done < "$work/options.txt"
-cmake -S "$pico" -B "$work/pico" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
-    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
-    -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF "$@" > "$work/pico-configure.log" 2>&1 || {
-    tail -n 20 "$work/pico-configure.log" >&2
-    exit 1
+# build_pico NAME C-FLAGS CMAKE-OPTION... leaves a library in $work/NAME.
+build_pico() {
+    name=$1
+    flags=$2
+    shift 2
+    cmake -S "$pico" -B "$work/$name" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+        -DCMAKE_C_FLAGS="$flags" -DCMAKE_PROJECT_INCLUDE="$work/transport-lock.cmake" \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
+        -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF "$@" > "$work/$name-configure.log" 2>&1 || {
+        tail -n 20 "$work/$name-configure.log" >&2
+        exit 1
+    }
+    cmake --build "$work/$name" -j2 > "$work/$name-build.log" 2>&1 || {
+        tail -n 20 "$work/$name-build.log" >&2
+        exit 1
+    }
 }
-cmake --build "$work/pico" -j2 > "$work/pico-build.log" 2>&1 || {
-    tail -n 20 "$work/pico-build.log" >&2
-    exit 1
-}
+build_pico pico "" "$@"
 pico_config=$(find "$work/pico" "$pico/include" -name config.h -path '*zenoh-pico*' | head -n 1)
 pico_library=$(find "$work/pico" -name 'libzenohpico*.a' | head -n 1)
 [ -n "$pico_config" ] && [ -n "$pico_library" ] || {
@@ -160,7 +197,7 @@ compile() {
     output=$1
     shift
     clang -std=gnu11 -O1 -g -fPIC -Wall -Wextra -DZENOH_LINUX -DZENOH_C_STANDARD=11 \
-        -I "$harness/backend" -I "$transport_main" -I "$bounds_include" \
+        -I "$harness/backend" -I "$transport_main" -I "$component" -I "$bounds_include" \
         -I "$stage/Sources/CAxolotyZenoh/include" -isystem "$pico_include" -isystem "$pico/include" \
         "$@" -o "$backend/$output"
 }
@@ -169,21 +206,39 @@ compile diagnostics.o -c "$transport_main/carrier_diagnostics.c"
 compile queue.o -c "$transport_main/zenoh_pico_queue.c"
 compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
+# The redirected calls in the library need this one in every program.
+compile transport-lock.o -c "$component/transport_lock.c"
 # Drive the callback directly so the failed allocation can only belong to
 # the conversion. Leave the shared library and the other tests untouched.
 compile receive-sample "$harness/receive-sample.c" -Wl,--wrap=z_malloc \
     "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
-    "$pico_library" -lpthread -lrt -lm
+    "$backend/transport-lock.o" "$pico_library" -lpthread -lrt -lm
 "$backend/receive-sample"
-[ -n "$extra_tools" ] || exit 0
+[ "$only" != --receive-only ] || exit 0
 
 zenohd_dir=$("$script_dir/provision-zenohd.sh" "$scratch/zenohd")
+
+# --- The facade against zenoh-pico's reconnect ------------------------------
+# AddressSanitizer reports a use of the link that the reconnect frees.
+# ThreadSanitizer does not start in CI's container. The short lease makes
+# zenoh-pico notice a cut connection in under a second.
+build_pico pico-asan "-fsanitize=address -g" "$@"
+compile reconnect-serialization -fsanitize=address -fuse-ld=lld "$harness/reconnect-serialization.c" \
+    -Wl,--wrap=_z_client_reopen_task_fn,--wrap=_z_send_n_msg,--wrap=_z_transport_clear,--wrap=_zp_unicast_fetch_zid \
+    "$transport_main/zenoh_pico_facade.c" "$transport_main/zenoh_pico_queue.c" \
+    "$transport_main/carrier_diagnostics.c" "$transport_main/zenoh_checksum.c" \
+    "$transport_main/zenoh_sample_validation.c" "$component/transport_lock.c" \
+    "$(find "$work/pico-asan" -name 'libzenohpico*.a' | head -n 1)" -lpthread -lrt -lm
+start_router "$work/reconnect-router.log" --cfg 'transport/link/tx/lease:2000'
+"$backend/reconnect-serialization" "$port"
+[ "$only" != --reconnect-only ] || exit 0
+
 zenoh_c=$("$script_dir/provision-zenoh-c.sh" "$scratch/zenoh-host")
 compile contract.o -c "$harness/backend/contract_backend.c"
 clang -shared -Wl,--version-script="$work/exports.map" -Wl,--no-undefined \
     -o "$backend/libaxoloty_zenoh_pico.so" \
     "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
-    "$pico_library" -lpthread -lrt -lm
+    "$backend/transport-lock.o" "$pico_library" -lpthread -lrt -lm
 
 # --- Build and run ----------------------------------------------------------
 export AXOLOTY_ZENOH_CONTRACT_BACKEND="$backend"
@@ -194,26 +249,13 @@ swift build --build-tests --package-path "$stage" --scratch-path "$work/swift" >
     exit 1
 }
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+start_router "$work/router.log"
 export AXOLOTY_ZENOH_CONTRACT_ROUTER="tcp/127.0.0.1:$port"
-(cd "$zenohd_dir" && exec ./zenohd -l "$AXOLOTY_ZENOH_CONTRACT_ROUTER" --no-multicast-scouting) \
-    > "$work/router.log" 2>&1 &
-router_pid=$!
-python3 - "$port" <<'PY' || { cat "$work/router.log" >&2; exit 1; }
-import socket, sys, time
-for _ in range(100):
-    try:
-        socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()
-        sys.exit(0)
-    except OSError:
-        time.sleep(0.1)
-sys.exit("Zenoh contract suite: the router did not start")
-PY
 
 # Link separately so only this test injects an undeclare failure.
 compile failed-undeclare "$harness/failed-undeclare.c" -Wl,--wrap=z_undeclare_subscriber \
     "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" \
-    "$backend/checksum.o" "$backend/contract.o" "$pico_library" -lpthread -lrt -lm
+    "$backend/checksum.o" "$backend/contract.o" "$backend/transport-lock.o" "$pico_library" -lpthread -lrt -lm
 "$backend/failed-undeclare"
 
 rm -f "$work"/results*.xml

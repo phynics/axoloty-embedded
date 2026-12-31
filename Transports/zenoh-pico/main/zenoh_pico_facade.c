@@ -32,6 +32,7 @@
 
 #include "axoloty_zenoh.h"
 #include "carrier_diagnostics.h"
+#include "transport_lock.h"
 #include "zenoh_checksum.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_sample_validation.h"
@@ -42,6 +43,13 @@
 // within it is closed and reported as a transport error, and no session is ever
 // handed back after it. See docs/zenoh-embedded.md.
 #define ZENOH_PICO_OPEN_DEADLINE_MS 5000u
+
+// How long a publish or a router count waits for the transport lock. A reopen
+// attempt can hold it for many seconds, and the caller is the application's only
+// task, so both give up after this and report the lost link. The wait covers the
+// executor's other use of the lock, which is to free a dead link's memory. The
+// two waits together stay at a tenth of the 1,000 ms report gap limit (#107).
+#define ZENOH_PICO_TRANSPORT_WAIT_MS 50u
 
 #define ZENOH_PICO_MAX_ENDPOINT_TEXT (AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES + 1u)
 
@@ -246,6 +254,9 @@ static axoloty_zenoh_result_t remove_subscription(const axoloty_zenoh_session_t 
     // A callback that starts after this point copies nothing, and the ones
     // already copying are waited for before the queue is released.
     zenoh_pico_subscription_deactivate(record);
+    // The undeclare waits for the transport lock itself, however long a reopen
+    // attempt holds it: the handle is gone afterwards, so there is no retry.
+    // Do not take the lock here. The wait for a callback must happen without it.
     if (z_undeclare_subscriber(z_move(zenoh_pico_declared_subscribers[session_index][subscriber_index])) != 0) {
         // zenoh-pico consumes the handle even on failure. We cannot retry it
         // or assume it drained the callback. Keep the inactive queue (the
@@ -352,6 +363,7 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
             removed = false;
         }
     }
+    // This waits for the executor, so never call it with the transport lock.
     int closed = z_close(session_loan_mutable(session_index), NULL);
     // The session is closed, so this only frees memory and sends nothing.
     ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
@@ -383,10 +395,15 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     int session_index = zenoh_pico_session_index(session);
     if (session_index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (session->state != AXOLOTY_ZENOH_SESSION_OPEN) return AXOLOTY_ZENOH_NOT_OPEN;
+    // No router is connected until a reopen has replayed every declaration.
+    if (!axoloty_transport_lock_within(session_loan(session_index), ZENOH_PICO_TRANSPORT_WAIT_MS)) {
+        return AXOLOTY_ZENOH_OK;
+    }
     uint32_t count = 0u;
     z_owned_closure_zid_t closure;
     z_closure(&closure, count_connected_router, NULL, &count);
     if (z_info_routers_zid(session_loan(session_index), z_move(closure)) < 0) {
+        axoloty_transport_unlock(session_loan(session_index));
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     // zenoh-pico 1.10 treats a receive error on a TCP stream as "nothing to
@@ -401,6 +418,7 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     if (count > 0u && _zp_send_keep_alive(_Z_RC_IN_VAL(session_loan(session_index))) < 0) {
         count = 0u;
     }
+    axoloty_transport_unlock(session_loan(session_index));
     *out_count = count;
     return AXOLOTY_ZENOH_OK;
 }
@@ -461,7 +479,15 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     // example while it sends a keep-alive, and the publication fails although the
     // link is sound. Wait for the lock instead, as Core's host facade does.
     options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+    if (!axoloty_transport_lock_within(session_loan(session_index), ZENOH_PICO_TRANSPORT_WAIT_MS)) {
+        z_drop(z_move(zenoh_key));
+        z_drop(z_move(zenoh_payload));
+        z_drop(z_move(attachment));
+        z_drop(z_move(encoding));
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
     int published = z_put(session_loan(session_index), z_loan(zenoh_key), z_move(zenoh_payload), &options);
+    axoloty_transport_unlock(session_loan(session_index));
     z_drop(z_move(zenoh_key));
     return published == 0 ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
 }
