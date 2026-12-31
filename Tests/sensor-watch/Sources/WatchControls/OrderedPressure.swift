@@ -4,6 +4,7 @@
 @_spi(AxolotyExperimental) import Axoloty
 import AxolotyWire
 import Dispatch
+import Foundation
 
 extension OrderedTrial {
     static func localLimits(_ runtime: AxolotyRuntime, _ peer: Loopback) async throws(ControlFailure) {
@@ -116,9 +117,9 @@ extension OrderedTrial {
         }
     }
 
-    // With 31 unread values, one open request uses the last shared slot.
-    // Keep every filler paused throughout. Only cancellation can free it.
-    static func reclaim(_ runtime: AxolotyRuntime, _ peer: Loopback, probe: Reader) async throws(ControlFailure) {
+    // Unread batches of a reader no longer use the values that all scopes
+    // share. Six registrations still bound the runtime.
+    static func reclaim(_ runtime: AxolotyRuntime, _ peer: Loopback) async throws(ControlFailure) {
         do {
             let before = await runtime.diagnosticsSnapshot()
             try await runtime.withOrderedReader(
@@ -128,12 +129,8 @@ extension OrderedTrial {
                 let start = try await reader.startWindow()
                 guard let first = await sent.next() else { fatalError("missing request at capacity") }
                 do {
-                    _ = try await probe.discover(payload: discover, timeoutMS: 5_000)
-                    fatalError("admitted a 33rd reservation")
-                } catch Reader.Failure.capacityExceeded {}
-                do {
                     try await runtime.withOrderedReader(objectTypes: types, limits: limits) { _ in
-                        fatalError("admitted a seventh reader")
+                        fatalError("admitted a seventh registration")
                     }
                 } catch Reader.Failure.capacityExceeded {}
                 let full = await runtime.diagnosticsSnapshot()
@@ -149,7 +146,7 @@ extension OrderedTrial {
                 precondition(end == nil && !current && released.lifecycleState == .running)
                 precondition(released.pendingRequests == 0 && released.cancelledRequests == before.cancelledRequests + 1)
 
-                // Reuse both limits while the original scope is still open.
+                // Reuse the registration while the original scope is open.
                 // No filler has drained and no other input has arrived.
                 try await runtime.withOrderedReader(
                     objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
@@ -157,7 +154,7 @@ extension OrderedTrial {
                     var retry = await peer.withholdReply().makeAsyncIterator()
                     let next = try await replacement.startWindow()
                     guard let second = await retry.next(), first != second, let id = UUID16(parsing: second) else {
-                        fatalError("reservation was not reusable")
+                        fatalError("registration was not reusable")
                     }
                     let cancelled = await runtime.cancel(correlationID: id)
                     let again = await runtime.cancel(correlationID: id)
@@ -167,65 +164,99 @@ extension OrderedTrial {
             }
             let after = await runtime.diagnosticsSnapshot()
             precondition(after.pendingRequests == 0 && after.cancelledRequests == before.cancelledRequests + 2)
-            print("Ordered L2/L3 31 held, sixth reader and final reservation reused, read=end explicit=cancelled.")
+            print("Ordered L2/L3 full scope pool, sixth registration reused, read=end explicit=cancelled.")
         } catch {
-            throw ControlFailure(detail: "ordered reservation reuse: \(error)")
+            throw ControlFailure(detail: "ordered registration reuse: \(error)")
         }
     }
 
-    // Each scope owns its reader for the rest of the recursive call. Four
-    // filler readers plus two targets use the same hosted pool as the control.
-    static func pressure(_ runtime: AxolotyRuntime, _ peer: Loopback, held: [Reader] = []) async throws(ControlFailure) {
+    // Four scopes hold all 32 values that the scopes of a runtime share. The
+    // same frames also fill one reader. A second reader has its own room.
+    static func pressure(_ runtime: AxolotyRuntime, _ peer: Loopback, held: Int = 0) async throws(ControlFailure) {
         do {
-            if held.count < 4 {
-                try await runtime.withOrderedReader(
-                    objectTypes: types, sourceID: sender, objectID: sensor, channel: "fill", limits: limits
-                ) { reader in
-                    try await pressure(runtime, peer, held: held + [reader])
+            if held < 4 {
+                try await runtime.observe(
+                    .channel(identifier: "fill"), from: .peers, overflow: .lossSensitive(capacity: 8)
+                ) { stream in
+                    try await pressure(runtime, peer, held: held + 1)
+                    var filler = stream.makeAsyncIterator()
+                    for n: UInt8 in 1...8 {
+                        let value = await filler.next()
+                        precondition(value?.value == object(reading: n))
+                    }
                 }
                 return
             }
-            for n: UInt8 in 1...8 { await peer.reading(n, channel: "fill") }
-            let first = try await held[0].read()
-            precondition(first.event?.value == object(reading: 1))
             try await runtime.withOrderedReader(
                 objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
-            ) { older in
-                // The first dequeue need not follow the eighth commit.
-                // Drain a marker on a different Channel to establish 31.
-                await peer.reading(0)
-                let barrier = try await older.read()
-                precondition(barrier.event?.value == object(reading: 0))
-                try await reclaim(runtime, peer, probe: older)
-                try await runtime.withOrderedReader(
-                    objectTypes: types, sourceID: sender, objectID: sensor, channel: readings, limits: limits
-                ) { newer in
-                    await peer.reading(9)
-                    try await newer.expectGap(.shared)
+            ) { reader in
+                // The runtime takes eight unprocessed frames, so pace them.
+                for n: UInt8 in 1...8 {
+                    await peer.reading(n, channel: "fill")
+                    await peer.reading(n)
+                    let barrier = try await reader.read()
+                    precondition(barrier.event?.value == object(reading: n))
                 }
-                // Reservation 32 is still held by the older reader. Its
-                // unconsumed value must survive a scoped collector drop.
+                try await reclaim(runtime, peer)
+                // Leave six batches unread. A scoped collector then loses its
+                // only reply. The reader keeps all of its own batches.
+                for n: UInt8 in 1...6 { await peer.reading(n) }
                 let dropped = try await runtime.collect(
                     .discover(payload: discover), limit: 1, deadline: .now + .milliseconds(250)
                 )
                 precondition(dropped.completion == .deadlineExpired && dropped.replies.isEmpty && dropped.droppedReplies == 1)
-                let value = try await older.read()
-                precondition(value.event?.value == object(reading: 9))
-                await peer.reading(10)
-                let next = try await older.read()
-                precondition(next.event?.value == object(reading: 10))
-            }
-            for (index, reader) in held.enumerated() {
-                for n: UInt8 in (index == 0 ? 2 : 1)...8 {
+                let start = try await reader.discover(payload: discover, timeoutMS: 5_000)
+                for n: UInt8 in 1...6 {
                     let value = try await reader.read()
                     precondition(value.event?.value == object(reading: n))
                 }
+                let started = try await reader.read()
+                let answer = try await reader.read()
+                guard case .answered = answer.change else { fatalError("reader lost its answer") }
+                precondition(started.ordinal == start && answer.round == start)
+                try await reader.complete(started)
             }
             let stats = await runtime.diagnosticsSnapshot()
             precondition(stats.pendingRequests == 0 && stats.dispatchSaturation == 1 && stats.ingressSaturation == 0)
-            print("Ordered L2 shared gap=1 collector drops=1 logical=32 bytes=\(32 * object(reading: 1).count) retainedInputs=9")
+            print("Ordered L2 scopes hold 32 of 32. Collector drops=1. Reader kept 6 readings and its answer, gaps=0.")
         } catch {
             throw ControlFailure(detail: "ordered shared pressure: \(error)")
+        }
+    }
+
+    // The remaining shared limit counts keys, changes and bytes of readers
+    // alone. Eight one-sensor dashboards cannot reach it, so use wide ones.
+    static func sharedKeys(_ runtime: AxolotyRuntime, _ peer: Loopback) async throws(ControlFailure) {
+        do {
+            let wide = Reader.Limits(keys: 512, batches: 8, changes: 8, bytes: 8192)
+            try await runtime.withOrderedReader(objectTypes: types, limits: wide) { one in
+                try await runtime.withOrderedReader(objectTypes: types, limits: wide) { two in
+                    var last = ""
+                    for index in 0..<512 {
+                        last = String(format: "32400000-0000-4000-8000-%012x", 4096 + index)
+                        await peer.inject("ADV:CoatyObject/" + last, object())
+                        for reader in [one, two] {
+                            let batch = try await reader.read()
+                            guard case .announced(let key, _) = batch.change else { fatalError("announcement") }
+                            precondition(key.sourceID == UUID16(parsing: last))
+                        }
+                    }
+                    try await runtime.withOrderedReader(objectTypes: types, channel: readings, limits: limits) { late in
+                        await peer.reading(1)
+                        try await late.expectGap(.shared)
+                    }
+                    // The full readers keep their keys and still hear them.
+                    await peer.withdraw([2], from: last)
+                    for reader in [one, two] {
+                        let batch = try await reader.read()
+                        guard case .removed(let keys, .withdrawn) = batch.change else { fatalError("withdrawal") }
+                        precondition(keys.map(\.sourceID) == [UUID16(parsing: last)!])
+                    }
+                }
+            }
+            print("Ordered L2 1,024 keys in two readers. A third got one shared gap, the others continued.")
+        } catch {
+            throw ControlFailure(detail: "ordered shared keys: \(error)")
         }
     }
 }

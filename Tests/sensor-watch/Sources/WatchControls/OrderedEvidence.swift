@@ -22,14 +22,6 @@ extension Reader {
     }
 }
 
-extension Loopback {
-    func withdraw(_ ids: [UInt8], receipt: UInt32? = nil) {
-        var bytes = [0xa1] + text("objectIds") + [0x80 + UInt8(ids.count)]
-        for id in ids { bytes += identifier(id) }
-        inject("DAD/" + source, bytes, receipt: receipt)
-    }
-}
-
 extension OrderedTrial {
     // W1/W8 deliberately remove the provisioned-source filter and allow a
     // second key. Both versions must survive even when projection fails.

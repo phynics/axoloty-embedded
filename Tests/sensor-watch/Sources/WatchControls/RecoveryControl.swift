@@ -74,6 +74,19 @@ struct RecoveryControl {
         readingDeadline = received + 6_000
     }
 
+    /// An unleased announcement supports the same provisional knowledge as an
+    /// answer. It ends no round.
+    mutating func announced(at now: UInt64) {
+        expire(at: now)
+        answerDeadline = now + 45_000
+    }
+
+    /// Ask again. A last will can arrive after the same peer started again.
+    mutating func departed() {
+        answerDeadline = nil
+        request()
+    }
+
     mutating func answer(_ round: Round, at now: UInt64) -> Bool {
         answer(round, received: now, committed: now, applied: now)
     }

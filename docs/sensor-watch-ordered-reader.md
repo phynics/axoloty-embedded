@@ -2,14 +2,18 @@
 
 [Embedded #202](https://github.com/phynics/axoloty-embedded/issues/202) compares
 the [scope controls](sensor-watch-controls.md) with the
-[experimental reader](https://github.com/phynics/axoloty/blob/4871f943c6ff524d28a89781b051729d473c7596/Source/Runtime/RuntimeOrderedReader.swift).
+[experimental reader](https://github.com/phynics/axoloty/blob/fb5530baf98abb8c9b139462b66f79a40578a53d/Source/Runtime/RuntimeOrderedReader.swift).
 Only the host fixture imports the SPI. A completed run means its assertions
 held, including assertions that reproduce limitations. It establishes no
 device compatibility or physical recovery result.
 
+The preview is Core `fb5530ba`, the code of the coming 1.10.0 release. The
+earlier runs of this experiment used Core `4871f943`. The release lock stays
+on Core 1.8.0.
+
 ## Reproduce
 
-Use the Swift 6.4.4 development container. Run the locked controls as
+Use the Swift 6.4 development container. Run the locked controls as
 [documented](sensor-watch-controls.md) first. For the preview use a separate
 writable scratch root and the same mount paths for both commands. If using
 a local checkout, set `AXOLOTY_SOURCE_DIR` to the clean candidate inside
@@ -20,7 +24,7 @@ the container instead of unsetting it.
     unset AXOLOTY_SOURCE_DIR
     export AXOLOTY_DEVCONTAINER=1 AXOLOTY_STRICT_CORE=1 AXOLOTY_WIRE_PROFILE=axoloty1CBOR
     export AXOLOTY_SCRATCH="$(mktemp -d)"
-    export AXOLOTY_PREVIEW_CORE_REVISION=4871f943c6ff524d28a89781b051729d473c7596
+    export AXOLOTY_PREVIEW_CORE_REVISION=fb5530baf98abb8c9b139462b66f79a40578a53d
     heavy Tools/prepare-core.sh
     heavy Tests/sensor-watch/run.sh --ordered-reader
 )
@@ -28,9 +32,10 @@ the container instead of unsetting it.
 
 Without the flag the wrapper still checks the lock. The flag requires the
 exact preview in both the preparation report and the clean checkout. It
-builds in `sensor-watch-ordered` under scratch, runs the ordinary controls
-on the candidate too, then runs the [ordered cases](../Tests/sensor-watch/Sources/WatchControls/OrderedTrial.swift).
-The manifest, peer dependency pins, shipping applications and CI default
+builds in `sensor-watch-ordered` under scratch and runs every part that the
+lock runs. It adds the [ordered cases](../Tests/sensor-watch/Sources/WatchControls/OrderedTrial.swift),
+the ordered dashboard and its resource checks. `REPEAT=20` repeats all parts
+in fresh processes. The manifest, peer dependency pins, shipping applications and CI default
 are unchanged.
 
 ## Dashboard and stress cases
@@ -99,21 +104,24 @@ specified below. None changes the device.
   frame with the original receipt after expiry produces no answer before
   the next Channel commit. An interruption during application invalidates
   the held answer even after resume.
-- **L2.** In the hosted six-reader variant, four filler readers retain
-  31 reservations across eight frames. A ninth frame takes the last
-  reservation for the older target. The newer gets a shared-limit gap.
-  While full, one scoped collector loses its only reply and returns an
-  empty deadline result with one drop. The older reader progresses and
-  every filler drains. A separate diagnostic holds the first synchronous
-  acceptance callback for up to five seconds. A witness paces nine more
-  replies into an eight-slot collector. The collector reaches its limit
-  of eight and still reports one lost reply. An unpaced burst on an
-  unrelated Channel
-  saturates running ingress and ends the reader with runtime failure.
-- **L2/L3 reuse.** Drain a separate Channel marker after the eight
-  filler frames to establish 31 held reservations. An unanswered
-  34-byte Discover takes the last one. A second reader cannot start
-  a round and a seventh reader cannot attach. Cancel only the task
+- **L2.** Four filler scopes hold all 32 values that the scopes of a
+  runtime share. A fifth registration is an ordered reader. It still gets
+  every reading, its start marker and its answer. While the pool is full,
+  one scoped collector loses its only reply and returns an empty deadline
+  result with one drop. Every filler then drains in order. A separate
+  diagnostic holds the first synchronous acceptance callback for up to
+  five seconds. A witness paces nine more replies into an eight-slot
+  collector. The collector reaches its limit of eight and still reports
+  one lost reply. An unpaced burst on an unrelated Channel saturates
+  running ingress and ends the reader with runtime failure.
+- **L2 between readers.** Two wide readers hold 512 keys each, which is the
+  limit of 1,024 keys for all readers of a runtime. The first reading for a
+  third reader gives it one shared-limit gap. The two full readers continue
+  and both report a later withdrawal. A dashboard for one sensor allows one
+  key, eight changes and 8,192 bytes. A runtime admits eight registrations
+  here, so such dashboards cannot reach the shared limit.
+- **L2/L3 reuse.** With the pool still full, a sixth registration starts a
+  round and a seventh reader cannot attach. Cancel only the task
   calling `next()`. Before leaving the enclosing scope the handle has
   ended, its start marker fails `isCurrent`, the request count is zero
   and the borrowed runtime is running. While still inside that scope,
@@ -122,8 +130,6 @@ specified below. None changes the device.
   supplies its wire ID for a diagnostic `runtime.cancel`. The first
   cancel succeeds, the second returns false and the reader gets
   `.ended(.cancelled)`. Each cancellation increments the counter once.
-  The sixth registration and final reservation then serve the original
-  shared-limit test.
 - **L3.** [Teardown](../Tests/sensor-watch/Sources/WatchControls/OrderedTeardown.swift)
   covers scope return, cancellation after a link report, cancellation
   while awaiting another injected tick after servicing the first, a
@@ -140,6 +146,86 @@ specified below. None changes the device.
   repetition is suppressed. A subsequent Channel delivery proves progress.
   A new round with a fresh ID succeeds. Counts are two sends for one round
   and three sends for two rounds respectively.
+
+## Persistent dashboard
+
+One dashboard runs through 380 simulated seconds on the
+[public 1.x scopes](../Tests/sensor-watch/Sources/WatchControls/ScopeDashboard.swift).
+Another runs through the same seconds on the
+[ordered reader](../Tests/sensor-watch/Sources/WatchControls/ReaderDashboard.swift).
+Both use the same [model](../Tests/sensor-watch/Sources/WatchControls/Dashboard.swift),
+retry policy, runtime limits, clock and [fault script](../Tests/sensor-watch/Sources/WatchControls/PersistentTrial.swift).
+Each may hold eight unread values. The script compares what they show after
+every second, and the second of every Discover that reaches the carrier.
+The expected seconds were derived from the policy before the first run.
+
+| Seconds | Fault | Result |
+| --- | --- | --- |
+| 52 to 95 | Four reported outages. The last one cuts an open round, whose answer arrives after the reconnect. | Both drop the sensor, ask nothing while offline and recover after each. The old answer changes nothing. |
+| 110 to 126 | Silence with no link event. An eight-second-old reading arrives. | Both ask at 114, 119 and 124. The old reading changes nothing. |
+| 126 to 140 | The sensor returns during a round. | The answer to that round does not confirm it. The round at 129 does. |
+| 140 to 150 | The sensor answers, but its readings are lost. | Both show it as present with stale data. |
+| 160 to 290 | Silence. | Both ask twenty times from 164 to 259, then stop. The next reading starts the round at 291. |
+| 305 to 330 | A last will that names only the peer, then a late answer from before it. | Both show it as gone and keep asking. |
+| 330 to 340 | The late last will of an earlier start. The sensor still sends. | Both show it as gone, ask at once and recover within that second. |
+| 341 | The application stalls during twelve more readings. | Both lose input once. The scopes first show four old readings. The reader shows none. |
+| 350 to 360 | Other scopes hold all 32 shared values. | The scopes lose input five times and show no fresh data. The reader is not affected. |
+| 371 | The connection is lost and back between two timers, then a reading arrives. | The scopes discard that reading, because they notice the outage later. The reader keeps it. |
+
+The two dashboards show the same state in 368 of 380 seconds. They differ at
+341, 350 to 359 and 371. The scopes need 49 Discovers and the reader 44. Four
+of the five extra ones come from the full pool and one from the short outage
+at 371.
+
+Simulated time may not run ahead of the reader. Every round that ends without
+an answer costs two of its eight unread batches, one for the start and one for
+the end. The first version of the script did not wait for them. In 4 of 720 runs
+the reader then fell four rounds behind and ended with a batch-limit gap, or
+Core refused the next round. The script now waits for the start of every round.
+
+The connection faults are failures that the scripted carrier reports, and the
+silent loss is a pause in its script. No radio was involved.
+
+## Release of resources
+
+Each check is a process of its own. An
+[allocation counter](../Tests/sensor-watch/Sources/AllocationCounter/AllocationCounter.c)
+replaces the allocator of glibc and counts every live block of the process,
+including those of Core and the Swift runtime. As a control it must see 200
+timers that nobody cancels. The limit is 20 blocks that stay.
+
+- **Cycles on one runtime.** Create a dashboard, confirm the sensor, lose
+  the connection, ask again and cancel with that request open. Repeat 200
+  times after 100 warm-up cycles. Sample at once and again after 11 quiet
+  seconds.
+- **Whole runtimes.** Do the same with 200 runtimes. In every second one
+  the runtime stops under the dashboard.
+- **Room.** After the cycles the runtime still admits eight observations,
+  32 shared values and two requests. That is the full configured limit.
+- **Repeat cache.** On a carrier that reports links, take 256 answers and
+  cancel. The 1.x request leaves a cache that stays past its deadline, until
+  the runtime sends another Discover. The reader removes it at once.
+
+The table shows what is left after the quiet period, as the median and range of
+20 runs on `fb5530ba`.
+
+| Left behind | 1.x scopes | Ordered reader |
+| --- | ---: | ---: |
+| 200 cycles, blocks | 3 (2 to 4) | 3 (2 to 4) |
+| 200 cycles, bytes | 5,240 (4,736 to 5,776) | 5,216 (5,040 to 5,392) |
+| 200 runtimes, blocks | 2 (1 to 3) | 2 (1 to 3) |
+| 200 runtimes, bytes | 4,144 (3,976 to 4,312) | 4,128 (3,960 to 4,376) |
+| One cancelled request with 256 answers, bytes | 16,576 (16,408 to 16,760) | 8 (-168 to 168) |
+
+On Core 1.8.0 the scopes leave 5 blocks (4 to 6) after the cycles and 2 (1 to
+3) after the runtimes, also in 20 runs. One retained block per cycle would be
+200. Where the few remaining blocks come from was not traced.
+
+Right after the last cycle, 2,600 to 5,500 blocks are still alive. A
+trace of the largest groups led to one allocation site in libdispatch. A cancelled request leaves its
+timer there until the original deadline of five seconds. The timer then wakes
+a worker thread, which caches finished work items until it has been idle for
+five more seconds. The second sample comes after both periods.
 
 ## Costs and missing observations
 
@@ -175,42 +261,74 @@ The scopes ran before the ordered cases and replies first always ran
 before Advertise first. Warm-up, scheduling and the extra work to finish
 a collection prevent a speedup claim.
 
-The coordination counts below include automatic reconnect. Round counts
-refer to the paired W3 and three-send silent-loss traces.
+### Application code for each version
 
-| Per dashboard or exchange | Public scopes | Ordered reader |
-| --- | --- | --- |
-| Reader task in the scripted recovery loop | 1 | 1 |
-| Recovery input sites | 2 (Channel iterator and collection) | 1 ordered reader |
-| Operations per round | 1 collection, manual ordering with Channel | 2 (Discover and finish), no stream merge |
-| Application-generated correlations | 0 | 0 |
-| Application retry and age clock drivers | 1 | 1 |
-| Application polling loops in W3 | 0 | 0 |
-| W3 rounds / silent-loss rounds | 2 / 3 | 2 / 3 |
-| W1 retained answers after replacement | 246 bytes | 246 bytes |
+Both persistent dashboards share the retry policy
+([RecoveryControl](../Tests/sensor-watch/Sources/WatchControls/RecoveryControl.swift),
+184 lines) and the decoding and view state (94 lines). The table counts what
+is left, which is the code that joins the inputs. Lines exclude comments and
+blank lines.
 
-Both paths use three policy and decoding helpers.
-`RecoveryControl` (112 bytes inline), `sequence` and `SourceEvidence`
-remain. The candidate uses executor order and gap handling where the
-controls had to supply order in `MembershipControl` (56 bytes per key)
-and model atomic admission in `PausedReader`. Both reference helpers
-remain as controls. No shipping code was removed. Automatic reconnect
-removes the state wait from both paths. It provides no wakeup for a
-silent sensor on a healthy host connection. Racing a timer against
-`next()` and cancelling the losing read ends the attachment. The
-application still has to service reading age, provisional expiry and
-retry policy alongside the reader.
+| Per dashboard | 1.x scopes | Ordered reader |
+| --- | ---: | ---: |
+| Lines that coordinate | 91 | 53 |
+| Long-lived tasks | 5 | 2 |
+| Further tasks per round | 1 | 0 |
+| Input sites | 5 | 1 |
+| Values that only fence inputs against each other | 3 | 1 |
+| Application-owned correlations | 0 | 0 |
+| Recovery timers | 1 | 1 |
+| Polling loops | 1 | 0 |
+| Manual stream merges | 1 | 0 |
+| Discovers in the 380-second script | 49 | 44 |
+| Heap of an attached dashboard, median of 20 | 37,336 bytes | 17,888 bytes |
+| Start of the watch to a present sensor, median of 20 | 11.9 ms | 7.6 ms |
+| Start of the watch to a fresh reading, median of 20 | 17.4 ms | 9.4 ms |
+
+The two times are no speed comparison. The scopes always run first in the
+process and pay for its first use of each path. The heap includes the shared
+model and is measured with a present, fresh sensor.
+
+The scopes need three observations, one collection for each round and a
+diagnostics snapshot every second. The snapshot is the polling loop: no 1.x
+scope reports an interruption, and the diagnostics stream allows only one
+consumer. Their three fences are the failure count of the last snapshot, the
+receipt time of the last interruption and a count of departures.
+
+The 38 lines that the reader saves are not a reduction of the whole system.
+The merge moved into Core, where the experimental reader has 555 lines. What
+the application gains is a commit order that it cannot build itself.
+
+**The target is missed.** The reader dashboard has one reader, no correlation,
+no polling loop and no stream merge. It still owns one recovery timer in a
+second task, because cancelling a waiting `next()` ends the attachment.
+
+### Fixed sizes and earlier timings
 
 The ordered reader handle, key and returned batch have strides of 16, 32
 and 216 bytes respectively. These are value layouts. The open request
 charges 34 encoded bytes, the two W3 unread deliveries another 202. Each
-Channel sample is 118 bytes. The 32 L2 logical reservations charge 3,776
-bytes across nine distinct input frames. Do not add those charges to
-physical frame sizes. The two reader helpers for starting and completing
+Channel sample is 118 bytes. Do not add those charges to physical frame
+sizes. The two reader helpers for starting and completing
 a round and the two for checking reads and gaps are test assertions.
 The carrier, witness scopes, stimulus vectors, clock controls, watchdog
 and separate collector and cancellation tasks are diagnostic overhead.
 They do not run on the device.
+
+### What Core #1405 changed
+
+[Core #1405](https://github.com/phynics/axoloty/pull/1405) removes one
+limitation that this experiment had recorded. Unread batches of a reader no
+longer use the 32 values that all scopes share. A full pool no longer ends a
+reader that has room, and a reader can use its own limits beyond 32.
+
+It also fixes a gap that the Gnostic comparison had found. A last will that
+names only the peer now removes every object of that peer that the reader
+knows. A late last will still removes the objects of a peer that has already
+started again, so the application must ask again. The persistent script covers
+both cases.
+
+The limitations below remain.
 
 ### Checks that still fail or remain unexecuted
 
@@ -224,12 +342,10 @@ They do not run on the device.
   or exact 4,999/5,000/5,001 ms commits. Those edges and a full wrap of
   delayed application remain supplied-order tests. A 32-bit receipt
   alone cannot disambiguate a full wrap.
-- **L2/L3 retention.** Reusing the last registration and logical
-  reservation proves there is capacity again. A retained repeat cache
-  could still produce the same observations. No SPI snapshot
-  reports the remaining reader registrations, keys, charged bytes,
-  physical allocations, deadline tasks or repeat-cache entries. Complete
-  release and return to the pre-watch memory baseline remain unproved.
+- **L2/L3 retention.** The heap returns to within six blocks of its baseline
+  after teardown, as shown above. The number of registrations, charged bytes, deadline tasks
+  and repeat-cache entries still cannot be read from outside Core. The heap
+  check needs glibc and proves nothing about the device allocator.
 - **L3 teardown races.** Cancellation races the final answer. Stop,
   close and ingress failure follow the send with a reply withheld. The
   runtime exposes no acknowledgment that a read has suspended. The
@@ -244,3 +360,44 @@ They do not run on the device.
   broker or router. Keep the controls for [#203](https://github.com/phynics/axoloty-embedded/issues/203)
   and the separate [#204](https://github.com/phynics/axoloty-embedded/issues/204)
   qualification.
+
+## What Core would have to provide
+
+1. **A read with a time limit.** `next()` can only be ended by cancelling it,
+   and that ends the attachment. A read that returns at a given commit time
+   and keeps the reader attached would remove the second task and the timer.
+   This is the only item between the reader dashboard and the target.
+2. **A departure before the first evidence.** The reader does not report the
+   last will of a peer of which it knows nothing. A late answer then shows
+   that peer as present. The `unseenDeparture` case reproduces it. The same
+   case shows a second effect: after a last will the key stays closed until
+   the open round ends, and readings in that time are dropped without a
+   notice.
+3. **A replaceable clock.** The executor clock can only be injected inside the
+   Core package. The dashboards therefore finish the old round themselves
+   before they start the next one.
+4. **A snapshot of what is retained.** Registrations, charged bytes, timers
+   and repeat-cache entries are internal.
+5. **Notices for the repeat cache.** Neither the end of the cache at 256
+   answers nor a suppressed repeat is visible.
+
+## Acceptance list of #202
+
+| Item | State | Evidence |
+| --- | --- | --- |
+| W3 and L1: reset with queued input, one invalidation, terminal gap, independent reader | Met | W3 and L1 above, on both versions as far as each can express it. The 1.x scopes still deliver old values first. |
+| Immediate replies | Met, one part not observable | Start precedes every answer. A reply before the submitting call returns cannot be forced. |
+| Commit order with ties and wrap | Met in part | Receipt ties and wrap run against Core. Two expiries in the same tick and a full wrap of a delayed application are only checked with supplied order. |
+| Source and object identity, epochs, stale answers, wrong types | Met | W1/W8, W2/W4 and W6 above. |
+| Withdrawal | Met for a known peer, not met for an unknown one | `unseenDeparture` is the trace. |
+| A Resolve cannot make a reading fresh. Identity, presence and data age are independent. | Met | Persistent script, seconds 140 to 150. |
+| Silent loss without a link event, rounds five seconds apart, 20 attempts, coalescing, skipped work | Met on the host | Persistent script, seconds 52 to 290, in simulated time. |
+| A fresh reading after a stale one needs a later round | Met | Persistent script, second 126, and the policy controls. |
+| Bounds of one watch, fixed sizes reported separately | Met | Reader limits and the pressure cases. The 1.x scopes bound values, not bytes. |
+| Shared saturation, independent readers, repeat suppression, cancellation, teardown | Met | L2 to L5 above and seconds 350 to 360. |
+| Return to baseline | Met on the host | Release of resources. Core offers no figure of its own. |
+| Comparison of helpers, tasks, sites, requests, bytes and time | Met | Table above. |
+| Target of one reader and no application-owned correlation, timer, polling or merge | Not met | One recovery timer remains. |
+
+Physical recovery is not part of this list. It belongs to
+[#204](https://github.com/phynics/axoloty-embedded/issues/204).

@@ -16,12 +16,19 @@ heavy Tools/prepare-core.sh
 heavy Tests/sensor-watch/run.sh
 ```
 
+The program has four parts: `controls`, `persistent`, `scope-cycles` and
+`scope-runtimes`. The wrapper runs them side by side, each in its own process,
+and prints their logs in order. `REPEAT=20` runs the set twenty times. A part
+that takes longer than a minute fails and names the step where it stopped.
+
 The wrapper checks the prepared revision and local checkout, stages the
 manifest and a copy of the host peer's dependency resolution in scratch
 space and disables automatic resolution. It leaves the release peer alone.
 The fixture uses source suffix 003 without identity metadata, no presence,
 two objects, two pending requests, 512 payload bytes, 128 route bytes,
 ingress, dispatch and stream capacities of eight and four available streams.
+The persistent dashboard and the resource checks use eight streams and the
+hosted limits, because the fault script needs scopes of its own.
 
 ## Reading the output
 
@@ -80,15 +87,16 @@ and the following two kinds of evidence.
 **L3** cancels a live collection after the transport sees a Discover. The
 fixture withholds its reply, checks one cancellation outcome and verifies
 that pending requests return to zero before any further traffic. That
-counter cannot establish release of every cached payload or timer.
+counter cannot establish release of every cached payload or timer. The
+`scope-cycles` and `scope-runtimes` parts count the live heap instead. See
+[Release of resources](sensor-watch-ordered-reader.md#release-of-resources).
 
 The fixture prints the fixed policy stride separately. There is one
 application timer driver and at most one open collection. The transport's
 test history, input vectors and runtime allocations are outside that
 stride. This fixture still needs caller-side coordination. A successful
 run does not establish a general watch API, complete retention accounting
-or a physical recovery result. Keep the remaining W and L cases and the
-comparison with an opt-in reader open.
+or a physical recovery result.
 
 ## Immediate replies and source identity
 
@@ -145,5 +153,12 @@ from the input counts. Public diagnostics alone cannot distinguish the
 cause or count physical allocations. Collector and ingress overload need
 separate checks.
 
-The [ordered reader experiment](sensor-watch-ordered-reader.md) runs these
-controls alongside a pinned, host-only Core preview.
+## Persistent dashboard
+
+`persistent` keeps one [dashboard on the public scopes](../Tests/sensor-watch/Sources/WatchControls/ScopeDashboard.swift)
+running through 380 simulated seconds of outages, silence, a departure, a
+stalled application and a full shared pool. It checks what the dashboard
+shows after each fault and the second of all 49 Discovers. The
+[ordered reader experiment](sensor-watch-ordered-reader.md#persistent-dashboard)
+describes the script and runs it a second time on the reader, alongside
+these controls, on a pinned, host-only Core preview.

@@ -8,7 +8,7 @@ stage="$scratch/sensor-watch"
 preview=""
 flags=()
 if [[ $# == 1 && $1 == --ordered-reader ]]; then
-    preview=4871f943c6ff524d28a89781b051729d473c7596
+    preview=fb5530baf98abb8c9b139462b66f79a40578a53d
     stage="$scratch/sensor-watch-ordered"
     flags=(-Xswiftc -DORDERED_READER)
 elif [[ $# != 0 ]]; then
@@ -36,4 +36,34 @@ export AXOLOTY_SOURCE_DIR="$core"
 mkdir -p "$stage"
 cp Tests/sensor-watch/Package.swift Tests/zenoh-host-peer/Package.resolved "$stage/"
 ln -sfn "$PWD/Tests/sensor-watch/Sources" "$stage/Sources"
-swift run --package-path "$stage" --disable-automatic-resolution -j 4 "${flags[@]}" WatchControls
+build=(swift build --package-path "$stage" --disable-automatic-resolution -j 4 "${flags[@]}")
+"${build[@]}" --product WatchControls
+tool="$("${build[@]}" --show-bin-path)/WatchControls"
+
+# The parts are separate processes that mostly wait for a deadline. Run them
+# side by side, then print their logs in order. REPEAT runs the set again.
+logs="$stage/logs"
+rm -rf "$logs"
+mkdir -p "$logs"
+mapfile -t parts < <("$tool")
+[[ ${#parts[@]} -gt 0 ]] || { echo "sensor-watch: no parts to run" >&2; exit 1; }
+for ((round = 1; round <= ${REPEAT:-1}; round++)); do
+    pids=()
+    for part in "${parts[@]}"; do
+        "$tool" "$part" >"$logs/$part-$round.log" 2>&1 &
+        pids+=($!)
+    done
+    failed=0
+    for index in "${!parts[@]}"; do
+        log="$logs/${parts[index]}-$round.log"
+        if wait "${pids[index]}"; then
+            [[ $round != 1 ]] || cat "$log"
+        else
+            failed=1
+            cat "$log"
+            echo "sensor-watch: ${parts[index]} failed in round $round" >&2
+        fi
+    done
+    [[ $failed == 0 ]] || exit 1
+    echo "sensor-watch: round $round of ${REPEAT:-1} passed (${parts[*]})"
+done
