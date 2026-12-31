@@ -249,6 +249,13 @@ the router, so the case occurs every time.
 `Tests/zenoh-contract/refused-configurations.c` checks the configurations that the
 backend must refuse.
 
+`Tests/zenoh-contract/reconnect-serialization.c` stops the reconnect in the replay,
+in the cleanup after a failed replay, in the teardown of a lost link and in a slow
+connect, and calls the backend from another thread each time. It checks the table
+in [Calls during a reconnect](#calls-during-a-reconnect), and that a subscription
+works after a normal reconnect. It runs under AddressSanitizer, and each wait has a
+time limit. To run it alone, pass `--reconnect-only` to the runner.
+
 `Tests/zenoh-contract/known-failures.json` lists the tests that fail, each with a
 reason. A `divergence` is a consequence of the router and stays. A `gap` is a
 missing part of the backend. The check fails when another test fails, and also
@@ -347,15 +354,67 @@ backend; each is visible in the code or in a returned result code.
   per session, including those of live subscriptions. A session that uses more
   undeclares the one that is idle for longest, and can then hit the fault. With
   the connection up, that costs the frames for that prefix that are on their way.
-  If the connection is down when the prefix is undeclared, the loss can continue
+  If the connection is down when the prefix is undeclared, the loss could continue
   after the reconnect
-  ([#175](https://github.com/phynics/axoloty-embedded/issues/175)).
+  ([#175](https://github.com/phynics/axoloty-embedded/issues/175)). The next
+  connection no longer declares such a prefix again (see
+  [below](#calls-during-a-reconnect)), but no test covers a session with more than
+  16 prefixes.
 - **A late callback is rejected by generation, not by Zenoh.** zenoh-pico
   exposes no "wait for callbacks" primitive. The backend deactivates the
   subscriber, undeclares it, and then waits with a bounded spin for the
   callbacks that are already copying before it releases the queue, which is the
   synchronization the contract describes. A callback that Zenoh dispatches after
   the undeclare returns is outside what its API can exclude.
+
+## Calls during a reconnect
+
+zenoh-pico 1.10.2 replaces a lost link on its background executor. It locks the
+open of the new link, but not the replay of the declarations or the cleanup after
+a replay that fails. A call from the application in that time could use a link
+that the executor was freeing, or change the list of declarations during the
+replay ([#218](https://github.com/phynics/axoloty-embedded/issues/218)).
+
+`Platforms/esp32c6-idf/components/zenoh_pico/transport_lock.c` closes the gap with
+zenoh-pico's own session transport lock. The pinned source stays unmodified:
+`transport_lock.cmake` redirects a few calls inside two of its files, for the
+firmware and for the host tests. `transport_lock.h` states the lock order. One
+reopen attempt, from the open to the end of its cleanup, now holds the lock.
+
+| Call during a reopen attempt | Result |
+|---|---|
+| Publish | `AXOLOTY_ZENOH_TRANSPORT_ERROR` after at most 50 ms |
+| Connected-router count | `AXOLOTY_ZENOH_OK` with 0 routers after at most 50 ms |
+| Subscribe, unsubscribe | Waits for the attempt to end, then runs |
+| Close | Waits for the attempt to end, as before |
+
+Publish and the router count run on the application's only task, so they do not
+wait for the attempt. The 50 ms cover the executor's other use of the lock, which
+is to free the memory of a dead link. The limit applies to the wait for the lock,
+not to a send that the network holds up. Subscribe, unsubscribe and close must not
+lose work, so they wait.
+
+**The wait for an attempt has no fixed limit on ESP32.** The 10 s of
+`Z_TRANSPORT_CONNECT_TIMEOUT` limit the handshake only when `recv()` times out,
+and there it does not (see [below](#the-carrier-keep-alive-workaround)):
+
+- A router that does not answer the TCP connect holds the attempt until lwIP gives
+  up. With the default 12 SYN retries, 1.5 s apart, that is about 18 s. This is a
+  calculation, not a measurement.
+- A host that accepts the connection and never answers the handshake can hold the
+  attempt until TCP keep-alive or the peer ends the connection.
+
+After a failed attempt the executor sleeps for 1 s, and the waiting calls run
+then. zenoh-pico retried a failed replay at once; it now waits the same 1 s as
+after a failed open.
+
+An unsubscribe that finds no link still returns `AXOLOTY_ZENOH_TRANSPORT_ERROR`,
+and the subscription keeps its slot until the session closes. The next link does
+not declare it again. A subscribe that finds no link fails as before.
+
+A caller that must not wait at all, such as a publish policy, can call
+`axoloty_transport_lock_within(session, 0)`. The lock is recursive, so `z_put` can
+run inside it.
 
 ## The carrier keep-alive workaround
 
@@ -374,10 +433,10 @@ works around an issue present in `zenoh-pico 1.10.0` and `1.10.2` on ESP-IDF
 
 A scratch copy of zenoh-pico that set `SO_RCVTIMEO` from `tout`, also with the
 workaround disabled, gave a keep-alive cadence of about 3.4 s and no lease expiry.
-That was an experiment only: this repository has no patch mechanism for pinned
-source. zenoh-pico 1.10.2 has the same socket and executor code, so the workaround
-stays. Remove it when the pinned zenoh-pico sets a receive timeout on
-that socket, and rerun `router-restart` and `wifi-recovery` when you do.
+That was an experiment only: this repository redirects calls inside the pinned
+source, but has no mechanism to patch it. zenoh-pico 1.10.2 has the same socket
+and executor code, so the workaround stays. Remove it when the pinned zenoh-pico
+sets a receive timeout on that socket, and rerun `router-restart` and `wifi-recovery` when you do.
 
 `router_absent_then_present` is unavailable by design in the device carrier
 scenario; `router-restart` and the sensor-node recovery runs cover a router that

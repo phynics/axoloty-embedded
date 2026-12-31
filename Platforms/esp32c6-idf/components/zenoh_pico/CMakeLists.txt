@@ -241,6 +241,7 @@ list(APPEND AXOLOTY_ZENOH_PICO_SOURCES
     "${AXOLOTY_ZENOH_PICO_DIR}/src/link/transport/upper/serial_protocol.c"
     "${AXOLOTY_ZENOH_PICO_DIR}/src/link/transport/upper/tls_stream.c"
     "${CMAKE_CURRENT_LIST_DIR}/executor_task.c"
+    "${CMAKE_CURRENT_LIST_DIR}/transport_lock.c"
     # cmake/platforms/espidf.cmake
     "${AXOLOTY_ZENOH_PICO_DIR}/src/system/espidf/system.c"
     "${AXOLOTY_ZENOH_PICO_DIR}/src/system/socket/esp32.c"
@@ -260,6 +261,8 @@ idf_component_register(
     INCLUDE_DIRS
         "${AXOLOTY_ZENOH_PICO_GENERATED_INCLUDE}"
         "${AXOLOTY_ZENOH_PICO_DIR}/include"
+        # transport_lock.h, for the facade backend.
+        "${CMAKE_CURRENT_LIST_DIR}"
     # Public, not private: zenoh-pico's espidf platform header includes
     # driver/uart.h, so every component that includes a zenoh-pico header needs
     # the driver include path. The v1 feature profile disables serial links and
@@ -287,6 +290,10 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/executor.c"
     PROPERTIES COMPILE_OPTIONS "-Wno-error=maybe-uninitialized"
 )
+
+# One lock covers every use and every replacement of a session's transport.
+include("${CMAKE_CURRENT_LIST_DIR}/transport_lock.cmake")
+axoloty_zenoh_pico_lock_transport("${AXOLOTY_ZENOH_PICO_DIR}")
 
 # Only the executor joins a copy of an inline task. Redirect its two calls
 # and their prototypes together. Other zenoh-pico task users own their
