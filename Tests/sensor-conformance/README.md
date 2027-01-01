@@ -74,10 +74,10 @@ tests the locked portable processor and static runtime on the host.
   supports only Channel. Follow each oversized input on the same receiver
   with a fitting control.
 * B3 fills two object slots with a local object and a peer, opens a request,
-  then sends an Advertise through the processor. Compare ordered publishes at
+  then sends an Advertise through the bounded static runtime. Compare ordered publishes at
   the real firmware publish helper, action counts, retained identities and
-  processor state. The one-action control uses a smaller sink for just that
-  operation.
+  runtime state. The one-free-action control keeps the Discover queued
+  and verifies that refusal preserves it.
 * P6 compares secondary, primary and duplicate deliveries, including the
   legacy JSON behavior and a managed CBOR refresh. P7 limits pending requests
   to one to check immediate reuse after cancellation.
@@ -89,7 +89,7 @@ prefix. The primary Advertise is 79 bytes on CBOR and 77 on JSON.
 At firmware `11869a8` with Core 1.8.0, the 129-byte Discover leaves a
 pending request despite ABI refusal. A 129-byte secondary Advertise yields
 two actions but only one publication and displaces the peer. Both profiles
-show these failures. The locked API cannot preflight roles at startup.
+show these failures. Core 1.10.0 preflights roles at startup and both Advertise routes before changing state.
 The host ABI spy does not run either transport queue or replace the device probe.
 
 ## Hosted comparison
@@ -103,9 +103,9 @@ node Tests/sensor-conformance/test-hosted.mjs
 ```
 
 The runner prepares both profiles strictly, stages a Swift package in scratch
-and uses the existing host peer's dependency pins. For a candidate with
-the experimental publication limits and peer snapshot APIs, also set
-`AXOLOTY_HOSTED_PUBLICATION_LIMITS=1`. Leave it unset on 1.8.0. The locked
+and uses the existing host peer's dependency pins. The runner enables
+the experimental publication limits and peer snapshots on Core 1.10.0.
+Set `AXOLOTY_HOSTED_PUBLICATION_LIMITS=0` for a 1.8.0 trace and checkout. The locked
 firmware driver cannot generate a trace for an incompatible preview API.
 In that case use a trace captured by the corresponding firmware port.
 
@@ -133,7 +133,7 @@ nonzero. The Node test exercises the comparator in isolation.
   at startup before transport callbacks or start. B3 checks the tracked
   peer identity and tests the outstanding correlation with a real Resolve.
   Without these APIs the affected rows list unsupported checks. The
-  one-action B3 sink is static-only on both profiles. Both rows still
+  one-free-action B3 case is static-only on both profiles. Both rows still
   count toward static failures.
 * P6 checks duplicate and refresh behavior. P7 checks replies across
   cancellation and reuse of a single pending slot. Count Complete as well

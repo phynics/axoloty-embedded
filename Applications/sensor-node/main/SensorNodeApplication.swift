@@ -9,7 +9,8 @@
 // synthetic counter: no platform in this repository declares a sensor.
 
 import AxolotyObjectModel
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyProtocol
 import AxolotyWire
 
 /// The one capacity set of this image: two actions in flight (an Advertise
@@ -27,14 +28,34 @@ func sensorNodeWireProfile() -> WireProfile {
     #endif
 }
 
+func sensorRouteBudget() -> ProtocolRouteBudget {
+    try! ProtocolRouteBudget(
+        namespaceBytes: SensorNodeIdentity.namespace.utf8CodeUnitCount,
+        maximumBytes: Int(EmbeddedApplicationRequirements.current.maxTopicLength)
+    )
+}
+
+func sensorCodec() -> WireCodec {
+    WireCodec(profile: sensorNodeWireProfile(), maximumPayloadBytes: Int(EmbeddedApplicationRequirements.current.maxPayloadSize))
+}
+
+func sensorRuntime() -> SensorNodeRuntime {
+    let definition = try! StaticRuntimeDefinition<512>(
+        registryID: ObjectID(uuid: SensorNodeIdentity.agent),
+        capabilities: .coatyCore3,
+        wireCodec: sensorCodec()
+    )
+    return try! SensorNodeRuntime(
+        definition: definition, routeClassifier: ExactProtocolRouteClassifier(externalRoute: ""),
+        routeBudget: sensorRouteBudget()
+    )
+}
+
 /// The sensor node on the stable application entry.
 @EmbeddedApplication
 enum SensorNode {
     struct State: ~Copyable {
-        var runtime = try! SensorNodeRuntime(
-            registryID: ObjectID(uuid: SensorNodeIdentity.agent),
-            wireCodec: WireCodec(profile: sensorNodeWireProfile())
-        )
+        var runtime = sensorRuntime()
     }
 
     static func run(

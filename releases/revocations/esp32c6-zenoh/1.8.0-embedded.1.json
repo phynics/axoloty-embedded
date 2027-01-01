@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "status": "revoked",
+  "manifestPath": "releases/esp32c6-zenoh/1.8.0-embedded.1.json",
+  "reason": "Superseded by the Core 1.10.0 lock change for #200 and #201. This certificate remains a record of Core 1.8.0 (5af91d0b15d7). Qualification on 0c266148ae4a requires fresh evidence."
+}

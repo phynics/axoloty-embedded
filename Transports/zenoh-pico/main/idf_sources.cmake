@@ -9,6 +9,7 @@
 # The platform sets AXOLOTY_TRANSPORT_MAIN_DIR before including this file.
 
 set(AXOLOTY_TRANSPORT_SWIFT_SOURCES
+    "${AXOLOTY_TRANSPORT_MAIN_DIR}/DiscoverInterest.swift"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/ZenohCarrier.swift"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/ZenohNetworkProbe.swift"
 )

@@ -3,56 +3,7 @@
   "profile": "esp32c6-zenoh",
   "check": "presence-expiry",
   "tier": "device",
-  "status": "passed",
-  "result": "refreshed, expired and reused slot, retained control, released residual Associate on live epoch change",
-  "recordedAt": "2026-12-27",
-  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4e:52:dc",
-  "firmwareSHA256": "970d6df54ef47efe25e388747240c95cdbc041de132548c0b6357f04611fd948",
-  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
-  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
-  "firmwareImageBytes": 1152800,
-  "role": "b",
-  "otherUnit": {
-    "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
-    "firmwareSHA256": "5a456f620b7f216dd2dc855b9086208865437070fa9f9fb8cd5d6559ef1e2a93",
-    "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
-    "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
-    "firmwareImageBytes": 1152800
-  },
-  "protocol": "axoloty/1 CBOR, relay reconnect, unclean reset, lease expiry, unleased control and two reboots",
-  "outage": {
-    "seconds": 8,
-    "kind": "relay-down",
-    "requestMS": 1798362537072,
-    "startMS": 1798362537149,
-    "endMS": 1798362545149,
-    "durationMS": 8000
-  },
-  "validation": {
-    "passed": true,
-    "leaseMS": 45000,
-    "intervalMS": 5000,
-    "expiryAgeMS": 45000,
-    "reconnectGapMS": 15170,
-    "residualAfterExpiryMS": 12557,
-    "traffic": {
-      "periodicSends": 5,
-      "missedPeriods": 3,
-      "sessionAdvertisements": 4,
-      "received": 9,
-      "unobservedAdvertisements": 0,
-      "maximumReceiveGapMS": 48318,
-      "departures": 1
-    },
-    "owner": {
-      "minimumFreeHeap": 119888,
-      "minimumStackRemaining": 25044,
-      "queueGapNotifications": 0
-    },
-    "observer": {
-      "minimumFreeHeap": 121028,
-      "minimumStackRemaining": 23208,
-      "queueGapNotifications": 0
-    }
-  }
+  "status": "unexecuted",
+  "recordedAt": "2027-01-01",
+  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
 }

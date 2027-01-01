@@ -4,8 +4,8 @@
 // Protocol decisions stay in the static runtime: this file moves its publish
 // actions to the carrier and its inbound frames back.
 
-import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyProtocol
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyWire
 
 enum SensorNodeTiming {
@@ -170,6 +170,17 @@ func runSensorNodeSession(
                 )) ?? 0
                 let nameSlice = ByteSlice(bytes: UnsafePointer(name.baseAddress!), length: Int(nameLength))
 
+                // Validate the actual object before connecting. Last-will setup reuses
+                // this buffer, so encode again for the eventual publication.
+                let budget = sensorRouteBudget()
+                guard let startupLength = encodeSensorObjectPayload(into: payloadBase, capacity: payload.count, name: nameSlice),
+                      (try? budget.checkAdvertisement(
+                          ByteSlice(bytes: UnsafePointer(payloadBase), length: startupLength), codec: sensorCodec()
+                      )) == 2,
+                      (try? budget.check(.channel, profile: sensorNodeWireProfile(),
+                                         filterBytes: SensorNodeIdentity.channel.utf8CodeUnitCount)) != nil
+                else { return false }
+
                 var connected = false
                 var reachedNetwork = false
                 var stage = SensorNodeStage.network
@@ -197,11 +208,11 @@ func runSensorNodeSession(
                 connected = true
 
                 stage = .subscribe
-                let interest = sensorNodeDiscoverInterest()
-                guard (try? carrier.subscribe(
-                    topic: interest.utf8Start, length: UInt32(interest.utf8CodeUnitCount),
-                    deadlineMilliseconds: SensorNodeTiming.bringUpDeadlineMS
-                )) != nil else {
+                guard let length = writeSensorDiscoverInterest(into: topicBase, capacity: topic.count),
+                      (try? carrier.subscribe(
+                          topic: topicBase, length: UInt32(length),
+                          deadlineMilliseconds: SensorNodeTiming.bringUpDeadlineMS
+                      )) != nil else {
                     return false
                 }
                 stage = .advertise

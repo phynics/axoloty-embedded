@@ -3,7 +3,7 @@
 // Identity, route shapes, and payload encoding of the sensor node. Every byte
 // goes through `AxolotyWire`, so one source serves both wire profiles.
 
-import AxolotyProtocol
+@_spi(AxolotyExperimental) import AxolotyProtocol
 import AxolotyWire
 
 /// Fixed identities of this reference image. A fleet would provision them.
@@ -27,16 +27,15 @@ func sensorNodeSlice(_ text: StaticString) -> ByteSlice {
     ByteSlice(bytes: text.utf8Start, length: text.utf8CodeUnitCount)
 }
 
-/// The Discover route interest in the selected profile's wildcard grammar.
-///
-/// The node serves requests and listens for nothing else, so it never spends
-/// its small receive buffers on traffic it would ignore.
-func sensorNodeDiscoverInterest() -> StaticString {
-    #if canImport(_JSONCore)
-    return "coaty/3/axoloty-embedded/DSC/+/+"
-    #else
-    return "axoloty/1/axoloty-embedded/DSC/*/*"
-    #endif
+/// Encode the interest in the existing session buffer before subscribing.
+func writeSensorDiscoverInterest(into topic: UnsafeMutablePointer<UInt8>, capacity: Int) -> Int? {
+    var builder = TopicBuilder(buffer: topic, capacity: capacity)
+    do throws(WireEncodeError) {
+        try builder.writeCarrierDiscoverInterest(namespace: SensorNodeIdentity.namespace)
+        return builder.position
+    } catch {
+        return nil
+    }
 }
 
 /// Streams the JSON envelope and object together. For a definite-length
@@ -167,32 +166,12 @@ func writeSensorRoute(
     return builder.position
 }
 
-/// Reports whether `haystack` holds the bytes of `needle`.
-private func sliceContains(_ haystack: ByteSlice, _ needle: StaticString) -> Bool {
-    let count = needle.utf8CodeUnitCount
-    guard haystack.length >= count else { return false }
-    for start in 0...(haystack.length - count) {
-        var index = 0
-        while index < count, haystack.byte(at: start + index) == needle.utf8Start[index] { index += 1 }
-        if index == count { return true }
-    }
-    return false
-}
-
-/// Decides whether a Discover asks for this node's type.
-///
-/// A byte search over the requested type lists works on both profiles, since
-/// each carries a type name as its literal UTF-8. It can match a longer name
-/// that contains ours, which is an extra Resolve the requester filters. A
-/// Discover by object identifier or external identifier is not answered.
+/// The node offers only its exact object type. No borrowed bytes escape the drain.
 func sensorDiscoverMatches(_ payload: ByteSlice) -> Bool {
-    let reader = payload.withBytes { pointer, length in
-        WireCodec(profile: sensorNodeWireProfile()).reader(
+    payload.withBytes { pointer, length in
+        let reader = sensorCodec().reader(
             bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length
         )
+        return (try? ProtocolDiscoverMatch.evaluate(reader, objectType: SensorNodeIdentity.objectType)) == .match
     }
-    guard let discover = try? DiscoverWireData(from: reader) else { return false }
-    if let types = discover.objectTypes, sliceContains(types, SensorNodeIdentity.objectType) { return true }
-    if let types = discover.coreTypes, sliceContains(types, SensorNodeIdentity.coreType) { return true }
-    return false
 }

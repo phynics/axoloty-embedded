@@ -1,16 +1,9 @@
 {
   "schemaVersion": 1,
   "profile": "esp32c6-zenoh",
-  "tier": "build",
-  "status": "passed",
-  "recordedAt": "2026-12-27",
-  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
-  "firmwareSHA256": "0d448f63941b703b8c69f480505eb92451a5778ddbcb5a975e02e8e7b2753503",
-  "firmwareSizeBytes": 534176,
-  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
-  "coreContractSHA256": "8c94b7edf5dede29592121decc5aba2f2e66e68cd540195c327e78165bcd9014",
-  "toolchain": "Swift version 6.4.4 (swift-6.4.4-RELEASE), ESP-IDF v5.4, esp32c6",
-  "provenanceRunId": "manual",
   "check": "firmware-build",
-  "result": "The strict build linked the ESP32-C6 Zenoh image from clean firmware and Core sources. The image digest matches the build provenance."
+  "tier": "build",
+  "status": "unexecuted",
+  "recordedAt": "2027-01-01",
+  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
 }

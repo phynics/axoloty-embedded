@@ -9,7 +9,7 @@ stays Embedded-Swift compatible. The split is tracked by
 
 ## Current state
 
-The firmware targets the [Core 1.8.0 release](https://github.com/phynics/axoloty/releases/tag/v1.8.0).
+The firmware targets the [Core 1.10.0 release](https://github.com/phynics/axoloty/releases/tag/v1.10.0).
 All four profiles run on ESP32-C6 with ESP-IDF. Zenoh uses zenoh-pico 1.10.2
 and CBOR. The existing ESP-MQTT profiles use Coaty JSON pending
 [the MQTT decision](https://github.com/phynics/axoloty-embedded/issues/163).
@@ -19,7 +19,8 @@ and CBOR. The existing ESP-MQTT profiles use Coaty JSON pending
 | Smoke and interoperability harness | [esp32c6-zenoh](./Profiles/esp32c6-zenoh) | [esp32c6-mqtt](./Profiles/esp32c6-mqtt) |
 | Production reference sensor | [esp32c6-sensor-node-zenoh](./Profiles/esp32c6-sensor-node-zenoh) | [esp32c6-sensor-node-mqtt](./Profiles/esp32c6-sensor-node-mqtt) |
 
-The two [superseded certificates](./releases/revocations) cover Core 1.0.1.
+The [superseded certificates](./releases/revocations) include both Zenoh profiles on Core 1.8.0.
+Each profile needs fresh evidence on Core 1.10.0.
 The [normal sensor runs](https://github.com/phynics/axoloty-embedded/issues/178#issuecomment-8096632781)
 establish a baseline for the upgrade. For qualification, check the profile's
 unrevoked certificate in [releases](./releases) and its

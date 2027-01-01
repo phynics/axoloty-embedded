@@ -4,6 +4,6 @@
   "check": "sensor-node-runtime",
   "tier": "device",
   "status": "unexecuted",
-  "recordedAt": "2026-12-26",
-  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
+  "recordedAt": "2027-01-01",
+  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
 }

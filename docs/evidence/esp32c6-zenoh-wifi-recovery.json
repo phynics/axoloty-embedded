@@ -3,20 +3,7 @@
   "profile": "esp32c6-zenoh",
   "check": "wifi-recovery",
   "tier": "device",
-  "recordedAt": "2026-12-27",
-  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
-  "firmwareSHA256": "cfe477728d396010a1d6ed9cb56210d9c0722c0664ff956bdb963a38a003cb90",
-  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
-  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
-  "protocol": "Wi-Fi drop forced once at boot by the firmware (esp_wifi_disconnect), before application traffic; a pinned zenohd 1.10.2 kept its debug log; a Core host peer then completed a CBOR exchange",
-  "recovery": {
-    "routerVersion": "1.10.2",
-    "losses": 1,
-    "returnSeconds": [
-      4.1
-    ],
-    "leaseExpiries": 0
-  },
-  "status": "passed",
-  "result": "router saw 1 session loss, the same client returned in 4.1 s, 0 lease expiries, host exchange 10/10 passed after recovery"
+  "status": "unexecuted",
+  "recordedAt": "2027-01-01",
+  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
 }

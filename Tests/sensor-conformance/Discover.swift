@@ -81,11 +81,6 @@ func withCarrier(_ body: (EmbeddedCapabilities) -> Void) {
     }
 }
 
-func sensorRuntime() -> SensorNodeRuntime {
-    try! SensorNodeRuntime(registryID: ObjectID(uuid: SensorNodeIdentity.agent),
-                           wireCodec: WireCodec(profile: sensorNodeWireProfile()))
-}
-
 func sensorPayload() -> [UInt8] {
     var bytes = [UInt8](repeating: 0, count: 512)
     let count = encodeSensorObjectPayload(into: &bytes, capacity: 512, name: sensorNodeSlice("probe"))!
@@ -97,6 +92,12 @@ func report(_ fields: [String: Any]) {
 }
 
 private func runDiscover(_ capabilities: EmbeddedCapabilities) {
+    var buffer = [UInt8](repeating: 0, count: 128)
+    let count = writeSensorDiscoverInterest(into: &buffer, capacity: buffer.count)!
+    let expected = sensorNodeWireProfile() == .axoloty1CBOR
+        ? "axoloty/1/axoloty-embedded/DSC/*/*" : "coaty/3/axoloty-embedded/DSC/+/+"
+    precondition(buffer.prefix(count).elementsEqual(expected.utf8))
+    precondition(writeSensorDiscoverInterest(into: &buffer, capacity: count - 1) == nil)
     var firmware = sensorRuntime()
     // The firmware drains privately. Replay ingress on a parallel runtime to
     // count raw deliveries independently of the number of publications.

@@ -3,9 +3,9 @@
   "core": {
     "identity": "phynics/axoloty",
     "url": "https://github.com/phynics/axoloty.git",
-    "version": "1.8.0",
-    "tag": "v1.8.0",
-    "revision": "5af91d0b15d71423c8db63ef00768813216399e1",
+    "version": "1.10.0",
+    "tag": "v1.10.0",
+    "revision": "0c266148ae4ae7198eb2b3082302f9620b088292",
     "revisionFormat": "git-commit-sha1",
     "consumerContractPath": "docs/embedded-consumer-contract.json"
   }
