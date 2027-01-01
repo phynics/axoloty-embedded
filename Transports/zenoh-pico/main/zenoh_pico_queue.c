@@ -2,6 +2,11 @@
 
 #include "zenoh_pico_queue.h"
 #include "carrier_diagnostics.h"
+#ifdef AXOLOTY_SENSOR_PROBES
+// Engineering image only (Tests/sensor-probes). The hooks below observe the
+// queue and take no part in the claim: admission stays lock-free.
+#include "sensor_probes.h"
+#endif
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -141,6 +146,9 @@ void zenoh_pico_subscription_release(struct axoloty_zenoh_subscription *record) 
     if (!record) return;
     zenoh_pico_subscription_deactivate(record);
     zenoh_pico_callback_drain(record);
+#ifdef AXOLOTY_SENSOR_PROBES
+    if (record->queue) sensor_probe_release();
+#endif
     free(record->queue);
     record->queue = NULL;
 }
@@ -245,7 +253,15 @@ int zenoh_pico_queue_admit(ZenohPicoQueue *queue,
             return 0;
         }
         // The next position, without the gap: this frame takes it.
-        if (replace_write_state(queue, &state, (state | ZENOH_PICO_GAP_BIT) + 1u)) break;
+        if (replace_write_state(queue, &state, (state | ZENOH_PICO_GAP_BIT) + 1u)) {
+#ifdef AXOLOTY_SENSOR_PROBES
+            // After the claim, from the snapshot that decided it. A poll may
+            // have advanced `read` since, so this depth is an upper bound.
+            sensor_probe_reserve(key_length, payload_length,
+                                 queued_between(read, position_of(state)) + 1u);
+#endif
+            break;
+        }
     }
 
     ZenohPicoFrame *frame = &queue->frames[position_of(state) % ZENOH_PICO_QUEUE_CAPACITY];
@@ -289,6 +305,9 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     // producer claims this position first, its frame carries the gap instead.
     if (state == ((read << 1) | ZENOH_PICO_GAP_BIT) &&
         replace_write_state(queue, &state, state & ~ZENOH_PICO_GAP_BIT)) {
+#ifdef AXOLOTY_SENSOR_PROBES
+        sensor_probe_gap();
+#endif
         return AXOLOTY_ZENOH_QUEUE_FULL;
     }
     if (position_of(state) == read) {
@@ -304,6 +323,9 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     if (published == ZENOH_PICO_FRAME_READY_AFTER_GAP) {
         // Only the consumer changes a published slot.
         store_u32(&frame->published, ZENOH_PICO_FRAME_READY);
+#ifdef AXOLOTY_SENSOR_PROBES
+        sensor_probe_gap();
+#endif
         return AXOLOTY_ZENOH_QUEUE_FULL;
     }
     if (frame->key_length > key_capacity || frame->payload_length > payload_capacity) {
@@ -320,6 +342,9 @@ axoloty_zenoh_result_t zenoh_pico_queue_poll(ZenohPicoQueue *queue,
     // overwrite a frame the consumer is still reading.
     __atomic_store_n(&frame->published, 0u, __ATOMIC_RELAXED);
     store_u32(&queue->read_index, (read + 1u) & ZENOH_PICO_POSITION_MASK);
+#ifdef AXOLOTY_SENSOR_PROBES
+    sensor_probe_consume(*out_key_length, *out_payload_length);
+#endif
     return AXOLOTY_ZENOH_OK;
 }
 

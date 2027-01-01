@@ -49,6 +49,12 @@ static inline unsigned int axoloty_scheduler_hz(void) {
 #include "carrier_diagnostics.h"
 #endif
 
+// The engineering probes of the recovery trial. The build adds their include
+// path only with AXOLOTY_SENSOR_PROBES, so every other image is unaffected.
+#if __has_include("sensor_probes.h")
+#include "sensor_probes.h"
+#endif
+
 // ESP-IDF calls app_main; the optional linker probe is rooted by the platform.
 void app_main(void);
 #include "../../../Interop/swift_c_interop.h"

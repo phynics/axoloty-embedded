@@ -63,6 +63,18 @@ if(AXOLOTY_HEAP_TRACE_CALIBRATION AND AXOLOTY_QUALIFICATION_CARRIER_SCENARIO)
         "AXOLOTY_QUALIFICATION_CARRIER_SCENARIO")
 endif()
 
+# The sensor-node engineering probes are a third image mode, off by default.
+# Persist OFF explicitly, as for the calibration above.
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/sensor-probes.cmake")
+set(AXOLOTY_SENSOR_PROBES "${AXOLOTY_SENSOR_PROBES}" CACHE BOOL
+    "Compile the sensor-node engineering probes of the recovery trial" FORCE)
+if(AXOLOTY_SENSOR_PROBES AND
+   (AXOLOTY_QUALIFICATION_CARRIER_SCENARIO OR AXOLOTY_HEAP_TRACE_CALIBRATION))
+    message(FATAL_ERROR
+        "AXOLOTY_SENSOR_PROBES cannot be combined with "
+        "AXOLOTY_QUALIFICATION_CARRIER_SCENARIO or AXOLOTY_HEAP_TRACE_CALIBRATION")
+endif()
+
 # ESP-IDF expands component requirements in a separate CMake sub-invocation
 # that does not inherit -D cache variables, and this file is included during
 # that pass. Fall back to the environment, exactly as axoloty-source.cmake
@@ -270,6 +282,29 @@ if(NOT AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "off")
     list(APPEND AXOLOTY_PLATFORM_C_SOURCES "${CMAKE_CURRENT_LIST_DIR}/zenoh_publish_worker.c")
 endif()
 
+# The probes attach to hooks that the selected application compiles under the
+# same flag. The platform names no application: it only refuses an application
+# that has no such hook, because that image would report nothing.
+set(AXOLOTY_SENSOR_PROBE_INCLUDE_DIRS)
+if(AXOLOTY_SENSOR_PROBES)
+    if(NOT AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "off")
+        message(FATAL_ERROR "AXOLOTY_SENSOR_PROBES requires AXOLOTY_EXPERIMENTAL_PUBLISHING=off")
+    endif()
+    set(AXOLOTY_SENSOR_PROBE_HOOKS)
+    foreach(AXOLOTY_APPLICATION_SOURCE_PATH IN LISTS AXOLOTY_APPLICATION_SWIFT_SOURCES)
+        file(STRINGS "${AXOLOTY_APPLICATION_SOURCE_PATH}" AXOLOTY_SENSOR_PROBE_HOOK
+            REGEX "^ *#if AXOLOTY_SENSOR_PROBES$")
+        list(APPEND AXOLOTY_SENSOR_PROBE_HOOKS ${AXOLOTY_SENSOR_PROBE_HOOK})
+    endforeach()
+    if(NOT AXOLOTY_SENSOR_PROBE_HOOKS)
+        message(FATAL_ERROR
+            "AXOLOTY_SENSOR_PROBES is set, but the selected application has no probe hook: "
+            "${AXOLOTY_APPLICATION_DIR}")
+    endif()
+    list(APPEND AXOLOTY_PLATFORM_C_SOURCES "${AXOLOTY_SENSOR_PROBE_DIR}/sensor_probes.c")
+    set(AXOLOTY_SENSOR_PROBE_INCLUDE_DIRS "${AXOLOTY_SENSOR_PROBE_DIR}")
+endif()
+
 # An application that carries a test corpus keeps its generator under fixtures/.
 # A production application has none and compiles only its declared sources.
 set(AXOLOTY_CORPUS_FIXTURE_DIR "${AXOLOTY_APPLICATION_DIR}/fixtures")
@@ -311,6 +346,7 @@ idf_component_register(
     PRIV_INCLUDE_DIRS "." "${CMAKE_CURRENT_BINARY_DIR}" "${AXOLOTY_INTEROP_DIR}"
         "${AXOLOTY_TRANSPORT_MAIN_DIR}"
         ${AXOLOTY_TRANSPORT_INCLUDE_DIRS}
+        ${AXOLOTY_SENSOR_PROBE_INCLUDE_DIRS}
     PRIV_REQUIRES
         idf_swift
         axoloty_wire
@@ -411,6 +447,14 @@ if(NOT AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "off")
     endif()
     target_link_options(${COMPONENT_LIB} INTERFACE
         "-Wl,--wrap=_z_send_n_msg,--wrap=_z_link_send_wbuf")
+endif()
+
+# The probe hooks in the application, the transport and the bridging header
+# compile only under this definition. Without it they compile to nothing.
+if(AXOLOTY_SENSOR_PROBES)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AXOLOTY_SENSOR_PROBES=1)
+    target_compile_options(${COMPONENT_LIB} PRIVATE
+        "$<$<COMPILE_LANGUAGE:Swift>:-DAXOLOTY_SENSOR_PROBES>")
 endif()
 
 # Compile the long-running presence check only in its private network image.

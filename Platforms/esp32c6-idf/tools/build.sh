@@ -95,6 +95,7 @@ mkdir -p "$build_dir" "$evidence_dir" "$proof_root"
 # mistaken for a successful build.
 rm -f "$evidence_dir/build-provenance.json" "$evidence_dir/axoloty-swift.bin" \
     "$evidence_dir/release-manifest.json" "$evidence_dir/experimental-publishing.txt" \
+    "$evidence_dir/sensor-probes.txt" \
     "$evidence_dir/linked-static-storage-budget.json" \
     "$evidence_dir/static-storage-policy.json"
 rm -rf "$build_project_dir"
@@ -126,6 +127,18 @@ if [ -n "$build_configuration" ]; then
         exit 64
     fi
     sdkconfig_defaults="$sdkconfig_defaults;$build_project_dir/sdkconfig.$build_configuration"
+fi
+# The sensor-node engineering probes need run-time statistics from the kernel.
+# Their configuration is layered last and only for that image, so every other
+# image keeps the list above unchanged.
+sensor_probes=${AXOLOTY_SENSOR_PROBES:-0}
+case "$sensor_probes" in
+    1|ON|on|TRUE|true) sensor_probes=ON ;;
+    0|OFF|off|FALSE|false) sensor_probes=OFF ;;
+    *) echo "error: AXOLOTY_SENSOR_PROBES must be a boolean" >&2; exit 64 ;;
+esac
+if [ "$sensor_probes" = ON ]; then
+    sdkconfig_defaults="$sdkconfig_defaults;$repo_root/Tests/sensor-probes/sdkconfig.probes"
 fi
 export SDKCONFIG_DEFAULTS="$sdkconfig_defaults"
 
@@ -234,6 +247,16 @@ if [ "$heap_trace_calibration" = ON ] && [ "$qualification_scenario" = ON ]; the
     exit 64
 fi
 export AXOLOTY_HEAP_TRACE_CALIBRATION="$heap_trace_calibration"
+# The sensor-node engineering probes (Tests/sensor-probes). Export the
+# normalized value for the requirements pass and pass it to both configures.
+if [ "$sensor_probes" = ON ]; then
+    if [ "$heap_trace_calibration" = ON ] || [ "$qualification_scenario" = ON ] ||
+        [ "$AXOLOTY_EXPERIMENTAL_PUBLISHING" != off ]; then
+        echo "error: AXOLOTY_SENSOR_PROBES cannot be combined with another engineering image mode" >&2
+        exit 64
+    fi
+fi
+export AXOLOTY_SENSOR_PROBES="$sensor_probes"
 node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({schema: 1, heapTraceCalibration: process.argv[2] === "ON", qualificationCarrierScenario: process.argv[3] === "ON"}, null, 2) + "\n");' \
     "$evidence_dir/allocator-calibration-config.json" "$heap_trace_calibration" "$qualification_scenario"
 
@@ -248,6 +271,7 @@ if [ ! -f "$build_dir/CMakeCache.txt" ] ||
         -D AXOLOTY_QUALIFICATION_CARRIER_SCENARIO="$qualification_scenario" \
         -D AXOLOTY_EXPERIMENTAL_PUBLISHING="$AXOLOTY_EXPERIMENTAL_PUBLISHING" \
         -D AXOLOTY_HEAP_TRACE_CALIBRATION="$heap_trace_calibration" \
+        -D AXOLOTY_SENSOR_PROBES="$sensor_probes" \
         -D AXOLOTY_EMBEDDED_MACRO_PLUGIN="$AXOLOTY_EMBEDDED_MACRO_PLUGIN" \
         -D AXOLOTY_REPOSITORY_ROOT="$AXOLOTY_REPOSITORY_ROOT" \
         -D AXOLOTY_PROFILE_DIR="$AXOLOTY_PROFILE_DIR" \
@@ -279,6 +303,7 @@ idf.py -B "$build_dir" -D SDKCONFIG="$sdkconfig" \
     -D AXOLOTY_QUALIFICATION_CARRIER_SCENARIO="$qualification_scenario" \
     -D AXOLOTY_EXPERIMENTAL_PUBLISHING="$AXOLOTY_EXPERIMENTAL_PUBLISHING" \
     -D AXOLOTY_HEAP_TRACE_CALIBRATION="$heap_trace_calibration" \
+    -D AXOLOTY_SENSOR_PROBES="$sensor_probes" \
     -D AXOLOTY_EMBEDDED_MACRO_PLUGIN="$AXOLOTY_EMBEDDED_MACRO_PLUGIN" \
     -D AXOLOTY_REPOSITORY_ROOT="$AXOLOTY_REPOSITORY_ROOT" \
     -D AXOLOTY_PROFILE_DIR="$AXOLOTY_PROFILE_DIR" \
@@ -339,6 +364,17 @@ if [ "$AXOLOTY_EXPERIMENTAL_PUBLISHING" != off ]; then
         }
     done
 fi
+grep -qx "AXOLOTY_SENSOR_PROBES:BOOL=$sensor_probes" "$build_dir/CMakeCache.txt" || {
+    echo "error: AXOLOTY_SENSOR_PROBES cache mismatch" >&2
+    exit 1
+}
+if [ "$sensor_probes" = ON ]; then
+    printf 'on\n' > "$evidence_dir/sensor-probes.txt"
+    riscv32-esp-elf-nm "$build_dir/axoloty-swift.elf" | grep -q ' [Tt] sensor_probe_boot$' || {
+        echo "error: the probe image links no sensor_probe_boot" >&2
+        exit 1
+    }
+fi
 cp "$artifact" "$evidence_dir/axoloty-swift.bin"
 
 # Report the linked image's sizes beside the artifact, where the release
@@ -357,6 +393,15 @@ fi
 node "$script_dir/write-provenance.mjs" \
     "$report" "$artifact" "$evidence_dir/build-provenance.json" \
     "$repo_root" "$build_dir" "$clean_room"
+
+# The probe image keeps its provenance, because a trial records the image it
+# ran. It is an engineering image, so it gets no release manifest.
+if [ "$sensor_probes" = ON ]; then
+    echo "Sensor probes (AXOLOTY_SENSOR_PROBES). Engineering image: no release manifest."
+    echo "  artifact: $artifact"
+    echo "  provenance: $evidence_dir/build-provenance.json"
+    exit 0
+fi
 
 # The release manifest is produced by the build, from the same report and
 # provenance the build just wrote. The release path re-runs this after

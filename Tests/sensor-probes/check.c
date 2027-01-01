@@ -32,6 +32,10 @@ int64_t esp_timer_get_time(void) { return traffic_clock ? traffic_clock() : stam
 size_t heap_caps_get_free_size(int caps) { (void)caps; return 280000; }
 size_t heap_caps_get_minimum_free_size(int caps) { (void)caps; return 265000; }
 size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return 90000; }
+// The clock challenge and the boot record are exercised by serial-fixture.c.
+int usb_serial_jtag_ll_read_rxfifo(uint8_t *buffer, uint32_t length) { (void)buffer; (void)length; return 0; }
+int esp_reset_reason(void) { return 1; }
+uint32_t esp_random(void) { return 7; }
 int esp_rom_printf(const char *format, ...) {
     assert(!suspended);
     va_list args;
@@ -46,30 +50,31 @@ int esp_rom_printf(const char *format, ...) {
 #include "carrier_diagnostics.h"
 
 static ZenohPicoQueue queue;
-static int drain_before_claim, fill_before_publish;
-static void before_claim(void);
-static void before_publish(void);
-#undef taskENTER_CRITICAL
-#undef taskEXIT_CRITICAL
-#define taskENTER_CRITICAL(mux) ((void)(mux), before_claim())
-#define taskEXIT_CRITICAL(mux) ((void)(mux), before_publish())
+static int fill_after_claim, claim_before_accounting;
+static void after_claim(void);
+static void before_accounting(void);
+// The queue has no lock to interleave at. Its two probe calls mark the same
+// points: after a claim and before publication, and after a release and
+// before its accounting.
+#define sensor_probe_reserve(key, payload, depth) (sensor_probe_reserve(key, payload, depth), after_claim())
+#define sensor_probe_consume(key, payload) (before_accounting(), sensor_probe_consume(key, payload))
 #include "zenoh_pico_queue.c"
+#undef sensor_probe_reserve
+#undef sensor_probe_consume
 
 static int admit(void) {
     return zenoh_pico_queue_admit(&queue, "k", 1, "p", 1);
 }
 
-static void before_claim(void) {
-    if (!drain_before_claim) return;
-    drain_before_claim = 0;
+static void poll(void) {
     uint32_t k, p;
     uint8_t key, payload;
     assert(zenoh_pico_queue_poll(&queue, &key, 1, &k, &payload, 1, &p) == AXOLOTY_ZENOH_OK);
 }
 
-static void before_publish(void) {
-    if (!fill_before_publish) return;
-    fill_before_publish = 0;
+static void after_claim(void) {
+    if (!fill_after_claim) return;
+    fill_after_claim = 0;
     for (int i = 0; i < 3; ++i) assert(admit());
     assert(!admit() && !admit());
     assert(zenoh_pico_queue_depth(&queue) == 0);
@@ -78,21 +83,42 @@ static void before_publish(void) {
     sensor_probe_sample(1, 280000, 265000, 90000, 10000);
 }
 
+static void before_accounting(void) {
+    if (!claim_before_accounting) return;
+    claim_before_accounting = 0;
+    // The position is free, so this claim is real and its depth is four. The
+    // released frame is not yet subtracted: the byte counters read five frames.
+    assert(admit());
+}
+
 static void traffic(void) {
     sensor_probe_worker();
     sensor_probe_spin();
-    // A drain between the initial read and successful CAS must not inflate the peak.
+    // Wrap the positions. Sequential use is exact.
     queue.read_index = 0x7ffffffe;
     queue.write_state = queue.read_index << 1;
     assert(admit());
-    drain_before_claim = 1;
+    poll();
     assert(admit());
     sensor_probe_sample(0, 280000, 265000, 90000, 10000);
-    // Wrap the positions. The oldest copy is paused while three producers
-    // publish behind it and two more drops share a gap.
-    drain_before_claim = fill_before_publish = 1;
+    poll();
+    // The oldest copy is paused while three producers publish behind it and
+    // two more drops share a gap.
+    fill_after_claim = 1;
     assert(admit());
     assert(zenoh_pico_queue_depth(&queue) == 4);
+    claim_before_accounting = 1;
+    poll();
+    assert(zenoh_pico_queue_depth(&queue) == 4);
+    // The gap is reported once, at its place: after the frames that preceded
+    // the refusals and before the frame that followed them.
+    poll();
+    poll();
+    poll();
+    uint32_t k, p;
+    uint8_t key, payload;
+    assert(zenoh_pico_queue_poll(&queue, &key, 1, &k, &payload, 1, &p) == AXOLOTY_ZENOH_QUEUE_FULL);
+    assert(zenoh_pico_queue_depth(&queue) == 1);
     zenoh_pico_queue_note_oversized(&queue);
     assert(carrier_diagnostics_add(CARRIER_METRIC_CONVERSION_FAILURES, 2));
 }
@@ -139,6 +165,9 @@ int main(void) {
     sensor_probe_poll();
     stamp += 3000001;
     sensor_probe_exit();
+#ifdef TEST_ZENOH
+    sensor_probe_release();
+#endif
     traceTASK_DELETE(&worker);
     assert(sensor_worker_task == NULL);
     stamp += 90000;

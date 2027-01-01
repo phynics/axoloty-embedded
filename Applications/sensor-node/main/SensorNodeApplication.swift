@@ -62,6 +62,17 @@ enum SensorNode {
         _ capabilities: EmbeddedCapabilities,
         state: inout State
     ) -> EmbeddedApplicationResult {
+        #if AXOLOTY_SENSOR_PROBES
+        // Engineering image only (Tests/sensor-probes): one boot line carries
+        // the identity that the trial joins serial and network records by.
+        withUnsafeBytes(of: SensorNodeIdentity.agent.bytes) { agent in
+            withUnsafeBytes(of: SensorNodeIdentity.object.bytes) { object in
+                sensor_probe_boot(agent.baseAddress!, object.baseAddress!,
+                                  SensorNodeIdentity.coreType.utf8Start, SensorNodeIdentity.objectType.utf8Start,
+                                  SensorNodeIdentity.channel.utf8Start)
+            }
+        }
+        #endif
         guard (try? capabilities.platform.isNetworkConfigured()) == true else {
             sensorNodeLog(capabilities.platform, "{\"event\":\"sensor-node-unconfigured\"}\n")
             return .failed(.failed)

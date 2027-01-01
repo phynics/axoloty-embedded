@@ -5,7 +5,7 @@
 import { maximumHeapLossBytes, recoveryHeapLoss } from "../../../Platforms/esp32c6-idf/tools/recovery-heap.mjs";
 
 export const limits = {
-  cycles: 100, hold: 10_000, silence: 7_000, stale: 6_000, timer: 1_000,
+  cycles: 100, hold: 10_000, wifiHold: 90_000, silence: 7_000, stale: 6_000, timer: 1_000,
   round: 5_000, deadline: 90_000, settle: 120_000, readings: 3,
   freeHeap: 246_784, stack: 6_144, maximumHeapLossBytes,
   sizes: { image: 814_080, flashText: 642_048, staticRAM: 153_600, dramBSS: 38_912, application: 8_192 },
@@ -25,18 +25,43 @@ function requireFact(ok, reason) {
   if (!ok) throw new Miss(reason);
 }
 
-function boundary(w, previousEnd) {
+// The caller declares what the trace claims. The default is the router
+// series of #204. A trace cannot lower its own cycle count: a `declared`
+// field in the trace must equal the caller's declaration.
+export const faults = ["router", "wifi"];
+export const routerSeries = Object.freeze({ fault: "router", cycles: limits.cycles });
+export function declaration(declared = routerSeries) {
+  const { fault, cycles } = declared ?? {};
+  if (!faults.includes(fault) || !Number.isSafeInteger(cycles) || cycles < 1 || cycles > limits.cycles) {
+    throw new RangeError("declare { fault: " + faults.join(" | ") + ", cycles: 1.." + limits.cycles + " }");
+  }
+  return { fault, cycles };
+}
+
+// A router restart has a forwarding gate. `restored` is the gate release and
+// the 90 seconds run from the successful router start. An access point has
+// no gate. Its radio returns somewhere between the up request (`start`) and
+// the confirmed return (`t0`), so evidence must follow `t0` and the 90
+// seconds run from `start`.
+function boundary(w, state) {
   const { stop, down, start, t0, release, settled, clock } = w;
   requireFact(natural(t0) && natural(clock?.uncertainty) && Number.isSafeInteger(clock.offset), "clock alignment");
   if (!w.index) {
     requireFact(t0 === 0 && natural(w.end), "startup interval");
-    return w.end;
+    return { end: w.end, restored: 0, deadline: w.end, gate: 0 };
   }
-  requireFact([stop, down, start, release, settled].every(natural) && stop > previousEnd &&
+  requireFact((w.fault ?? "router") === state.fault, "fault kind");
+  if (state.fault === "wifi") {
+    requireFact([stop, down, start, settled].every(natural) && stop > state.end && stop <= down &&
+      start - down >= limits.wifiHold && start <= t0 && t0 < start + limits.deadline, "access point interval");
+    requireFact(settled >= t0 && settled <= t0 + limits.settle && w.residual === 0, "resource settlement");
+    return { end: t0 + limits.settle, restored: t0, deadline: start + limits.deadline, gate: 0 };
+  }
+  requireFact([stop, down, start, release, settled].every(natural) && stop > state.end &&
     stop <= down && start - down >= limits.hold && start <= t0 && w.startSucceeded === true, "router interval");
   requireFact(w.gateClosed === true && release >= t0 && release < t0 + limits.deadline, "forwarding boundary");
   requireFact(settled >= release && settled <= t0 + limits.settle && w.residual === 0, "resource settlement");
-  return t0 + limits.settle;
+  return { end: t0 + limits.settle, restored: release, deadline: t0 + limits.deadline, gate: release };
 }
 
 function serial(w, state, end) {
@@ -63,7 +88,7 @@ function serial(w, state, end) {
       ended = s;
       break;
     case "announced":
-      requireFact((!w.index || ended && s.at >= w.release) && !announced &&
+      requireFact((!w.index || ended && s.at >= state.window.restored) && !announced &&
         named(s.session) && !state.sessions.has(s.session), "session announcement");
       state.sessions.add(s.session);
       state.session = s.session;
@@ -122,7 +147,7 @@ function verifyReading(e, w, ledger, state, beforeCut = false) {
     p.session === (beforeCut ? state.previousSession : state.session) && p.boot === state.boot && e.session === p.session &&
     e.boot === p.boot && natural(p.deviceAt), "publication mismatch");
   const at = p.deviceAt + w.clock.offset;
-  const earliest = beforeCut ? state.previousRelease : (w.index ? w.release : state.bootAt);
+  const earliest = beforeCut ? state.previousRelease : (w.index ? state.window.restored : state.bootAt);
   requireFact(natural(at) && at - w.clock.uncertainty >= earliest &&
     at + w.clock.uncertainty <= e.received, "publication time");
 }
@@ -142,7 +167,7 @@ function watchIdentity(w, name, state, end) {
   }
   requireFact(natural(watch.attached) && (name === "A" ?
     watch.attached === state.A.attached && watch.attached < state.bootAt :
-    watch.attached >= w.t0 && watch.attached < w.t0 + limits.deadline), "attachment");
+    watch.attached >= w.t0 && watch.attached < state.window.deadline), "attachment");
   requireFact(natural(watch.through) && (name === "A" ? watch.through === end :
     watch.through <= w.settled && watch.through >= watch.attached), "reader stopped");
   return watch;
@@ -153,8 +178,10 @@ function judgeWatch(w, name, state, end, ledger, captures) {
   const persistent = name === "A";
   const recovering = persistent && w.index > 0;
   const prior = recovering ? state.lastA : null;
-  const until = w.index ? w.t0 + limits.deadline : end;
-  const release = w.index ? w.release : 0;
+  const until = state.window.deadline;
+  // Without a gate a persistent watch keeps sending requests during the cut.
+  const release = state.window.gate;
+  const restored = state.window.restored;
   let prev = prior?.last;
   let generationStart = watch.attached;
   let generation = prior?.generation ?? 0;
@@ -250,7 +277,7 @@ function judgeWatch(w, name, state, end, ledger, captures) {
       request = null;
       break;
     case "advertise":
-      requireFact(sensorFields(e) && e.primary === true && e.received >= Math.max(release, state.bootAt), "announcement");
+      requireFact(sensorFields(e) && e.primary === true && e.received >= Math.max(restored, state.bootAt), "announcement");
       primary = true;
       break;
     case "reading":
@@ -297,11 +324,16 @@ function judgeWatch(w, name, state, end, ledger, captures) {
   requireFact(qualified, "missing qualifying round");
   requireFact(watch.through - last.received < limits.stale, "continued service");
   if (persistent) state.lastA = { last, epoch, generation, ordinal, applied, lastStart, commit };
-  return { ...qualified, elapsed: qualified.at - w.t0, duplicates, missing };
+  const result = { ...qualified, elapsed: qualified.at - w.t0, duplicates, missing };
+  // The budget started at the earliest moment the fault could have ended.
+  if (until !== w.t0 + limits.deadline) result.budgetElapsed = qualified.at - (until - limits.deadline);
+  return result;
 }
 
-export function judgeTrial(trace) {
+export function judgeTrial(trace, declared = routerSeries) {
+  declared = declaration(declared);
   const state = {
+    fault: declared.fault,
     end: -1, serialAt: -1, sessions: new Set(), published: new Set(), ids: new Set(), heaps: [],
     used: { process: new Set(), runtime: new Set(), watch: new Set() },
     framesDropped: 0, framesOversized: 0, conversionFailures: 0, observedQueueReports: 0, dropFloor: 0, A: trace?.initial?.A,
@@ -310,13 +342,16 @@ export function judgeTrial(trace) {
   let cycle = 0, observer = null;
   try {
     requireFact(trace?.initial?.index === 0 && Array.isArray(trace.cycles), "missing startup");
+    requireFact(trace.declared === undefined || trace.declared?.fault === declared.fault &&
+      trace.declared.cycles === declared.cycles, "declaration");
     for (const [field, ceiling] of Object.entries(limits.sizes)) {
       const size = trace.sizes?.[field];
       requireFact(natural(size) && size > 0 && size <= ceiling, field + " size");
     }
     for (const w of [trace.initial, ...trace.cycles]) {
-      requireFact(w?.index === cycle && cycle <= limits.cycles, "cycle order");
-      const end = boundary(w, state.end);
+      requireFact(w?.index === cycle && cycle <= declared.cycles, "cycle order");
+      state.window = boundary(w, state);
+      const end = state.window.end;
       state.previousSession = state.session;
       const drops = serial(w, state, end);
       requireFact(Array.isArray(w.publications) && Array.isArray(w.captures), "missing ledger");
@@ -351,26 +386,28 @@ export function judgeTrial(trace) {
       if (cycle) cycles.push({ cycle, A, B, drops });
       state.previousWindow = w;
       state.previousLedger = ledger;
-      state.previousRelease = cycle ? w.release : state.bootAt;
+      state.previousRelease = cycle ? state.window.restored : state.bootAt;
       state.end = end;
       cycle++;
     }
-    requireFact(cycles.length === limits.cycles, "incomplete series");
-    cycle = limits.cycles;
+    requireFact(cycles.length === declared.cycles, "incomplete series");
+    cycle = declared.cycles;
+    // The median compares cycles 1-10 with 91-100. A shorter declared run
+    // has no such comparison and reports null.
     const heapLoss = recoveryHeapLoss({ cycles: cycle, freeHeapAfterEachCycleBytes: state.heaps });
-    requireFact(heapLoss !== null && heapLoss <= maximumHeapLossBytes, "median heap loss");
+    requireFact(cycle !== limits.cycles || heapLoss !== null && heapLoss <= maximumHeapLossBytes, "median heap loss");
     const cycleDrops = cycles.reduce((total, c) => total + c.drops, 0);
     const worst = {};
     for (const name of ["A", "B"]) {
       const slowest = cycles.reduce((a, b) => a[name].elapsed >= b[name].elapsed ? a : b);
       worst[name] = { cycle: slowest.cycle, elapsed: slowest[name].elapsed };
     }
-    return { passed: true, cycles, worst, heapLoss, framesDropped: state.framesDropped, framesOversized: state.framesOversized,
+    return { passed: true, declared, cycles, worst, heapLoss, framesDropped: state.framesDropped, framesOversized: state.framesOversized,
       outsideCycleDrops: state.framesDropped - cycleDrops, observedQueueReports: state.observedQueueReports,
       conversionFailures: state.conversionFailures };
   } catch (error) {
     if (!(error instanceof Miss)) throw error;
-    return { passed: false, cycle, observer, reason: error.message, cycles,
+    return { passed: false, declared, cycle, observer, reason: error.message, cycles,
       framesDropped: null, framesOversized: null, outsideCycleDrops: null, conversionFailures: null };
   }
 }

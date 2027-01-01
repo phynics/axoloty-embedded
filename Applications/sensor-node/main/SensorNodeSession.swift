@@ -120,6 +120,10 @@ private func sensorNodeNowMS(_ platform: EmbeddedPlatformCapabilities) -> UInt64
 private func logSensorNodeMetrics(_ platform: EmbeddedPlatformCapabilities, counters: SensorNodeCounters) {
     var metrics = axoloty_platform_metrics_v1()
     guard (try? platform.readMetrics(into: &metrics)) != nil else { return }
+    #if AXOLOTY_SENSOR_PROBES
+    sensor_probe_sample(counters.readings, metrics.free_internal_heap, metrics.minimum_free_internal_heap,
+                        metrics.largest_internal_block, metrics.main_stack_high_water)
+    #endif
     withUnsafeTemporaryAllocation(of: UInt8.self, capacity: sensorNodeMetricsLineCapacity) { storage in
         let count = writeSensorNodeMetrics(into: storage, counters: counters, metrics: metrics)
         _ = try? platform.writeLog(UnsafePointer(storage.baseAddress!), length: UInt32(count))
@@ -155,10 +159,21 @@ private func publishSensorAction(
             // could duplicate it, so treat it like a refusal.
             return offered == .accepted ? .sent : .skipped
         }
+        #if AXOLOTY_SENSOR_PROBES
+        // Engineering image only: time the one synchronous carrier call.
+        sensor_probe_publish_begin(UInt32(length), UInt32(count))
+        let sent = (try? carrier.publish(
+            topic: UnsafePointer(topic), topicLength: UInt32(length),
+            payload: payload, payloadLength: UInt32(count)
+        )) != nil
+        sensor_probe_publish_end(sent ? 1 : 0)
+        return sent ? .sent : .failed
+        #else
         return (try? carrier.publish(
             topic: UnsafePointer(topic), topicLength: UInt32(length),
             payload: payload, payloadLength: UInt32(count)
         )) != nil ? .sent : .failed
+        #endif
     }
 }
 
@@ -243,9 +258,18 @@ func runSensorNodeSession(
                 var connected = false
                 var reachedNetwork = false
                 var stage = SensorNodeStage.network
+                #if AXOLOTY_SENSOR_PROBES
+                sensor_probe_begin(counters.sessions)
+                #endif
                 defer {
+                    #if AXOLOTY_SENSOR_PROBES
+                    sensor_probe_exit()
+                    #endif
                     if connected { _ = try? carrier.disconnect() }
                     _ = try? platform.cleanupNetwork()
+                    #if AXOLOTY_SENSOR_PROBES
+                    sensor_probe_end(counters.readings)
+                    #endif
                     sensorNodeLog(platform, stage.endedRecord)
                 }
 
@@ -291,7 +315,12 @@ func runSensorNodeSession(
                 }
                 stage = .serving
                 reachedNetwork = true
+                #if AXOLOTY_SENSOR_PROBES
+                // The probe writes this record itself, with the session and the time.
+                sensor_probe_serving()
+                #else
                 sensorNodeLog(platform, "{\"event\":\"sensor-node-advertised\"}\n")
+                #endif
 
                 // The Advertise above waits for the carrier: the runtime counts the
                 // object as announced once it accepts the operation. While serving,
@@ -300,10 +329,16 @@ func runSensorNodeSession(
                 var nextReadingMS = sensorNodeNowMS(platform)
                 var progress = SensorSendProgress(lastSentMS: nextReadingMS)
                 while true {
+                    #if AXOLOTY_SENSOR_PROBES
+                    sensor_probe_sync()
+                    #endif
                     let nowMS = sensorNodeNowMS(platform)
                     if nowMS >= nextReadingMS {
                         nextReadingMS = nowMS + SensorNodeTiming.readingPeriodMS
                         counters.readings &+= 1
+                        #if AXOLOTY_SENSOR_PROBES
+                        sensor_probe_reading_begin()
+                        #endif
                         let readingStartUs = sensorNodeNowUS(platform)
                         var result = SensorSendResult.failed
                         if let length = encodeSensorObjectPayload(
@@ -321,10 +356,19 @@ func runSensorNodeSession(
                                 nowMS: UInt32(truncatingIfNeeded: nowMS), direct: direct
                             )
                         }
+                        #if AXOLOTY_SENSOR_PROBES
+                        // The probe line is slow serial output. Note the reading
+                        // first, so that the line does not count as reading time.
+                        if result == .sent { counters.noteReading(since: readingStartUs, platform) }
+                        sensor_probe_reading_end(counters.readings, counters.readings % 100, readingStartUs,
+                                                 result == .sent ? 1 : 0)
+                        #endif
                         guard progress.continues(after: result, nowMS: nowMS, counters: &counters) else {
                             return reachedNetwork
                         }
+                        #if !AXOLOTY_SENSOR_PROBES
                         if result == .sent { counters.noteReading(since: readingStartUs, platform) }
+                        #endif
                         if counters.readings % SensorNodeTiming.metricsEveryReadings == 0 {
                             logSensorNodeMetrics(platform, counters: counters)
                         }
@@ -335,6 +379,9 @@ func runSensorNodeSession(
                     // A frame larger than these buffers stays queued in the
                     // carrier, so `insufficientCapacity` ends the session; the
                     // reconnect discards it.
+                    #if AXOLOTY_SENSOR_PROBES
+                    sensor_probe_poll()
+                    #endif
                     guard let polled = try? carrier.pollOneEvent(
                         topic: topicBase, topicCapacity: UInt32(topic.count), topicLength: &topicLength,
                         payload: payloadBase, payloadCapacity: UInt32(payload.count), payloadLength: &payloadLength
@@ -346,6 +393,9 @@ func runSensorNodeSession(
                         return reachedNetwork
                     case .noEvent:
                         _ = try? platform.delay(ticks: SensorNodeTiming.idleTicks)
+                        #if AXOLOTY_SENSOR_PROBES
+                        sensor_probe_delay_return()
+                        #endif
                     case .event:
                         if let result = serveSensorFrame(
                             topic: topicBase, topicLength: Int(topicLength), topicCapacity: topic.count,
