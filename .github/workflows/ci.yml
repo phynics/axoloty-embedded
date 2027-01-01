@@ -13,6 +13,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Core is fetched into the scratch tree, and the build's provenance record
+  # refuses a Core checkout inside the firmware checkout. Every container job
+  # therefore uses one scratch path outside the workspace. It must be the same
+  # path in each job: the prepared tree holds absolute paths.
+  AXOLOTY_SCRATCH: /tmp/axoloty-scratch
+
 # Three checks are meant to be required on `main`: "Repository invariants",
 # "Locked Core preparation", and "Firmware host checks and image". The third
 # one is the last job of this file. It passes only when the host checks and
@@ -134,11 +141,10 @@ jobs:
         run: sh Tools/build-embedded-macro.sh
 
       # The later jobs continue from this scratch tree instead of preparing
-      # Core again. Its reports hold absolute paths, which stay valid because
-      # every container job mounts the checkout at the same path. tar keeps
-      # the modes and timestamps that a plain artifact upload would drop.
+      # Core again. tar keeps the modes and timestamps that a plain artifact
+      # upload would drop.
       - name: Pack the prepared scratch tree
-        run: tar -I 'gzip -1' -cf "$RUNNER_TEMP/axoloty-scratch.tar.gz" .axoloty
+        run: tar -I 'gzip -1' -cf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH" .
 
       - name: Share the prepared scratch tree
         uses: actions/upload-artifact@v4
@@ -154,7 +160,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: core-preparation
-          path: .axoloty/core-preparation.json
+          path: ${{ env.AXOLOTY_SCRATCH }}/core-preparation.json
           if-no-files-found: warn
 
   host:
@@ -178,7 +184,7 @@ jobs:
           path: ${{ runner.temp }}
 
       - name: Unpack the prepared scratch tree
-        run: tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz"
+        run: mkdir -p "$AXOLOTY_SCRATCH" && tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH"
 
       # verify.sh owns the list of build checks. `--require build` covers every
       # `build:<check>` entry, so a check that cannot run here fails the job
@@ -218,7 +224,7 @@ jobs:
           path: ${{ runner.temp }}
 
       - name: Unpack the prepared scratch tree
-        run: tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz"
+        run: mkdir -p "$AXOLOTY_SCRATCH" && tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH"
 
       # Configures, builds, and links the profile's image, then reports the
       # size budget, the application State limit, and the static-storage
@@ -242,9 +248,9 @@ jobs:
         with:
           name: firmware-${{ matrix.profile }}
           path: |
-            .axoloty/firmware-${{ matrix.profile }}/working-evidence/
-            .axoloty/firmware-${{ matrix.profile }}/build/size.json
-            .axoloty/reproducible/
+            ${{ env.AXOLOTY_SCRATCH }}/firmware-${{ matrix.profile }}/working-evidence/
+            ${{ env.AXOLOTY_SCRATCH }}/firmware-${{ matrix.profile }}/build/size.json
+            ${{ env.AXOLOTY_SCRATCH }}/reproducible/
           if-no-files-found: warn
 
   # The one check that stands for the whole build tier. It runs even when an
