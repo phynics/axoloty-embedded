@@ -153,7 +153,14 @@ def layout(partitions=PLATFORM / "partitions.csv"):
 
 def read_image(directory, lock=ROOT / "axoloty-core.lock.json"):
     """Checks the probe image build and returns its flash regions and sizes."""
-    directory = Path(directory)
+    try:
+        return _load_image(Path(directory), lock)
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        # Neither CLI should print private build paths or raw metadata.
+        raise Refusal("incomplete or malformed probe image build; rebuild the probe image") from error
+
+
+def _load_image(directory, lock):
     cache = directory / "CMakeCache.txt"
     if not cache.is_file():
         raise Missing("no image build in AXOLOTY_TRIAL_IMAGE; build the probe image first")
@@ -163,6 +170,9 @@ def read_image(directory, lock=ROOT / "axoloty-core.lock.json"):
     if "AXOLOTY_EXPERIMENTAL_PUBLISHING:STRING=off" not in settings:
         raise Refusal("the image was built with experimental publishing")
     report = json.loads((directory / "size.json").read_text(encoding="utf-8"))
+    sections = ("enforcement", "image", "configuration", "metrics")
+    if not isinstance(report, dict) or any(not isinstance(report.get(key), dict) for key in sections):
+        raise Refusal("incomplete or malformed size.json; rebuild the probe image")
     regions = []
     for line in (directory / "flash_args").read_text(encoding="utf-8").splitlines()[1:]:
         offset, _, name = line.strip().partition(" ")
@@ -181,12 +191,17 @@ def read_image(directory, lock=ROOT / "axoloty-core.lock.json"):
         raise Refusal("the image does not read its network settings from flash")
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(ROOT / "Tools" / "EmbeddedApplicationMacros"))
-    from application_state_limit import parse_elf, recorded_stride
-    elf = (directory / "axoloty-swift.elf").read_bytes()
+    from application_state_limit import AuditError, StateLimitError, parse_elf, recorded_stride
     metrics = report["metrics"]
     sizes = {"image": metrics["imageBytes"], "flashText": metrics["flashTextBytes"],
-             "staticRAM": metrics["staticRamBytes"], "dramBSS": metrics["dramBssBytes"],
-             "application": recorded_stride(elf, parse_elf(elf))}
+             "staticRAM": metrics["staticRamBytes"], "dramBSS": metrics["dramBssBytes"]}
+    if any(type(value) is not int or value < 0 for value in sizes.values()):
+        raise Refusal("invalid byte counts in size.json; rebuild the probe image")
+    elf = (directory / "axoloty-swift.elf").read_bytes()
+    try:
+        sizes["application"] = recorded_stride(elf, parse_elf(elf))
+    except (AuditError, StateLimitError) as error:
+        raise Refusal("cannot read the probe image state size; rebuild the probe image") from error
     if sizes["image"] != len(application):
         raise Refusal("size.json does not describe axoloty-swift.bin")
     return {"regions": regions, "sizes": sizes, "sha256": sha256(application)}
@@ -406,8 +421,8 @@ def command_check(arguments):
             problems.append(name + " (names no file)")
     try:
         read_image(values["AXOLOTY_TRIAL_IMAGE"])
-    except (Refusal, OSError, KeyError, ValueError) as error:
-        problems.append("probe image: %s" % (error if isinstance(error, Refusal) else type(error).__name__))
+    except Refusal as error:
+        problems.append("probe image: %s" % error)
     for problem in problems:
         print("missing:", problem)
     if not problems:

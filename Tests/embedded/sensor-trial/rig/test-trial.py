@@ -242,6 +242,32 @@ with tempfile.TemporaryDirectory() as scratch:
     except trial.Refusal as refusal:
         assert "AXOLOTY_SENSOR_PROBES=1" in str(refusal)
 
+    # Both commands reject bad metadata before creating output or opening
+    # the port. Supply all settings so the image check is reached.
+    clean.update(AXOLOTY_DEVICE_PORT="fake-port", AXOLOTY_WIFI_SSID=Path(scratch).name, AXOLOTY_ZENOH_HOST="192.0.2.7",
+                 AXOLOTY_TRIAL_ESPTOOL=__file__, AXOLOTY_TRIAL_TOOLS=__file__, AXOLOTY_TRIAL_IMAGE=str(image))
+    (image / "CMakeCache.txt").write_text("AXOLOTY_SENSOR_PROBES:BOOL=ON\nAXOLOTY_EXPERIMENTAL_PUBLISHING:STRING=off\n")
+    (image / "flash_args").write_text("--flash_mode dio\n0x10000 axoloty-swift.bin\n")
+    (image / "axoloty-swift.bin").write_bytes(b"app")
+    (image / "axoloty-swift.elf").write_bytes(b"invalid")
+    revision = json.loads((trial.ROOT / "axoloty-core.lock.json").read_text())["core"]["revision"]
+    report = {"profile": trial.PROFILE, "coreRevision": revision, "enforcement": {"status": "passed"},
+              "image": {"sha256": trial.sha256(b"app")}, "configuration": {"networkSettings": "flash"}}
+    metrics = {"imageBytes": 3, "flashTextBytes": 2, "staticRamBytes": 1, "dramBssBytes": 0}
+    out = Path(scratch) / "invalid-image-run"
+    before = log(directory)
+    for content in ("{", "null", json.dumps(dict(report, metrics={})),
+                    json.dumps(dict(report, metrics=dict(metrics, staticRamBytes=None))),
+                    json.dumps(dict(report, metrics=metrics))):  # valid report, invalid ELF
+        (image / "size.json").write_text(content)
+        for args in (["check"], ["run", "--cycles", "1", "--out", str(out)]):
+            result = subprocess.run([sys.executable, str(HERE / "trial.py"), *args], env=clean,
+                                    capture_output=True, text=True)
+            output = result.stdout + result.stderr
+            assert result.returncode == 64 and "rebuild the probe image" in output, output
+            assert "Traceback" not in output and str(image) not in output and SECRET not in output, output
+            assert not out.exists() and log(directory) == before
+
 (nvs_offset, nvs_size), span = trial.layout()
 assert (nvs_offset, nvs_size, span) == (0x9000, 0x6000, SPAN)
 print("trial flash save, restore and settings: 10 board cases passed")
