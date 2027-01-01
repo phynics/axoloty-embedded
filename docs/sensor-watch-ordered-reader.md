@@ -118,7 +118,7 @@ specified below. None changes the device.
 - **W6.** A separate 250 ms executor deadline expires in silence. A timely
   answer held past the deadline remains current. Resubmitting the same
   frame with the original receipt after expiry produces no answer before
-  the next Channel An interruption during application invalidates
+  the next Channel commit. An interruption during application invalidates
   the held answer even after resume. On the script's clock an answer committed
   at 4,999 ms counts for a round and a read that end at 5,000 ms. Commits at
   5,000 and 5,001 ms do not, even if no timer has run yet. A reading applied
@@ -381,8 +381,9 @@ The limitations below remain.
   transport callback, then read the start followed by all responses.
   Start precedes each answer. The API exposes no marker for return to
   the submitting task. This trace cannot force a reply before that return.
-- **Clock of the scopes.** Only the ordered reader runs on the script's clock.
-  The 1.x scopes accept no clock, so their rounds still end on real time.
+- **Clock of the scopes.** The script's clock drives the policy of both
+  dashboards, but only the runtime of the ordered reader. The 1.x scopes accept
+  no clock, so their rounds still end on real time.
 - **L2/L3 retention.** Core now reports registrations, keys, unread batches,
   bytes, rounds, timed reads, the shared timer and repeat entries. All are zero
   after every cycle and teardown. These are logical charges. The heap check
