@@ -3,7 +3,58 @@
   "profile": "esp32c6-sensor-node-zenoh",
   "check": "sensor-node-largest-frame",
   "tier": "device",
-  "status": "unexecuted",
+  "status": "passed",
   "recordedAt": "2027-01-01",
-  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
+  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
+  "firmwareSHA256": "d1b848e3fb0364394a9e4ed3b08ef3961b1827e6c3b87e2c8b30a1a654c3cb82",
+  "firmwareRevision": "ea18aa0d748f2724353a96a0e66eb7a37ba231cc",
+  "coreRevision": "0c266148ae4ae7198eb2b3082302f9620b088292",
+  "protocol": "4 frame probes over the carrier at the application's declared bounds (topic 128, payload 512) and one byte over",
+  "result": "4/4 passed",
+  "frameProbe": {
+    "wire": "zenoh",
+    "bounds": {
+      "topic": 128,
+      "payload": 512
+    },
+    "results": [
+      {
+        "step": "maxPayloadDiscover",
+        "topicBytes": 104,
+        "payloadBytes": 512,
+        "answered": true,
+        "resolveBytes": 105
+      },
+      {
+        "step": "maxTopicFrame",
+        "topicBytes": 128,
+        "payloadBytes": 512
+      },
+      {
+        "step": "payloadOneOver",
+        "topicBytes": 104,
+        "payloadBytes": 513,
+        "answered": false,
+        "responsive": true
+      },
+      {
+        "step": "topicOneOver",
+        "topicBytes": 129,
+        "payloadBytes": 34,
+        "responsive": true
+      }
+    ],
+    "rejectedBefore": 0,
+    "rejectedAfter": 1,
+    "resolvesBefore": 0,
+    "resolvesAfter": 3,
+    "framesOversizedBefore": 0,
+    "framesOversizedAfter": 2,
+    "framesDroppedBefore": 0,
+    "framesDroppedAfter": 0,
+    "sessionEndsDuringProbe": 0,
+    "advertisesAfterProbe": 0,
+    "deviceBoots": 1
+  },
+  "firmwareImageBytes": 765088
 }

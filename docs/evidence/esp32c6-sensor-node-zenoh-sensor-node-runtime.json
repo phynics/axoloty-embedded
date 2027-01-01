@@ -3,7 +3,33 @@
   "profile": "esp32c6-sensor-node-zenoh",
   "check": "sensor-node-runtime",
   "tier": "device",
-  "status": "unexecuted",
+  "status": "passed",
   "recordedAt": "2027-01-01",
-  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
+  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
+  "firmwareSHA256": "d1b848e3fb0364394a9e4ed3b08ef3961b1827e6c3b87e2c8b30a1a654c3cb82",
+  "firmwareRevision": "ea18aa0d748f2724353a96a0e66eb7a37ba231cc",
+  "coreRevision": "0c266148ae4ae7198eb2b3082302f9620b088292",
+  "protocol": "11 metrics samples over one session, with host-observed Advertise, Resolve and readings",
+  "result": "11/11 passed",
+  "runtimeResourceMetrics": {
+    "mode": "normal",
+    "samples": 11,
+    "readings": 55,
+    "resolves": 1,
+    "minimumFreeHeapBytes": 270568,
+    "stackRemainingBytes": 13560,
+    "stackSizeBytes": 36864,
+    "readingLastUs": 3849,
+    "readingMaxUs": 4116,
+    "frameLastUs": 4482,
+    "frameMaxUs": 4482,
+    "deviceBoots": 1
+  },
+  "configuration": {
+    "name": "production",
+    "sdkconfigSha256": "3e14e6acd8df3ff2a35dd6d13aeba1a687787f388a71d0b85765e787e82378bc",
+    "networkConfigured": true,
+    "networkSettings": "flash"
+  },
+  "firmwareImageBytes": 765088
 }

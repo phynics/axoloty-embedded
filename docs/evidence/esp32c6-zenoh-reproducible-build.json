@@ -1,9 +1,18 @@
 {
   "schemaVersion": 1,
   "profile": "esp32c6-zenoh",
-  "check": "reproducible-build",
   "tier": "build",
-  "status": "unexecuted",
+  "status": "passed",
   "recordedAt": "2027-01-01",
-  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
+  "firmwareRevision": "ea18aa0d748f2724353a96a0e66eb7a37ba231cc",
+  "firmwareSHA256": "697d6271c54bfc09660c235ee3e562aaec8c6fddc13931aac757f100fdb568a0",
+  "firmwareSizeBytes": 536736,
+  "coreRevision": "0c266148ae4ae7198eb2b3082302f9620b088292",
+  "coreContractSHA256": "8c94b7edf5dede29592121decc5aba2f2e66e68cd540195c327e78165bcd9014",
+  "toolchain": "Swift version 6.4.4 (swift-6.4.4-RELEASE), ESP-IDF v5.4, esp32c6",
+  "provenanceRunId": "manual",
+  "check": "reproducible-build",
+  "result": "Both clean builds in independent proof roots matched the primary application binary byte for byte.",
+  "rebuilds": 2,
+  "allBuildsIdentical": true
 }
