@@ -206,8 +206,9 @@ compile diagnostics.o -c "$transport_main/carrier_diagnostics.c"
 compile queue.o -c "$transport_main/zenoh_pico_queue.c"
 compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
-# The redirected calls in the library need this one in every program.
+# Every program needs the implementations of the redirected calls.
 compile transport-lock.o -c "$component/transport_lock.c"
+compile tcp-deadline.o -c "$component/tcp_deadline.c"
 if [ -z "$only" ] || [ "$only" = --try-publish-only ]; then
     compile try-publish "$harness/try-publish.c" "$transport_main/zenoh_try_publish.c" \
         -I "$repo_root/Interop" -DAXOLOTY_TRY_PUBLISH=1 -DAXOLOTY_BACKGROUND_PUBLISH=1 \
@@ -215,7 +216,7 @@ if [ -z "$only" ] || [ "$only" = --try-publish-only ]; then
         "$component/transport_lock.c" -Wl,--wrap=_z_send_n_msg,--wrap=_z_link_send_wbuf \
         -Wl,--wrap=send,--wrap=_z_new_transport,--wrap=axoloty_transport_lock_within \
         "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
-        "$pico_library" -lpthread -lrt -lm
+        "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
     "$backend/try-publish"
     [ "$only" != --try-publish-only ] || exit 0
 fi
@@ -223,7 +224,7 @@ fi
 # the conversion. Leave the shared library and the other tests untouched.
 compile receive-sample "$harness/receive-sample.c" -Wl,--wrap=z_malloc \
     "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
-    "$backend/transport-lock.o" "$pico_library" -lpthread -lrt -lm
+    "$backend/transport-lock.o" "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
 "$backend/receive-sample"
 [ "$only" != --receive-only ] || exit 0
 
@@ -235,10 +236,11 @@ zenohd_dir=$("$script_dir/provision-zenohd.sh" "$scratch/zenohd")
 # zenoh-pico notice a cut connection in under a second.
 build_pico pico-asan "-fsanitize=address -g" "$@"
 compile reconnect-serialization -fsanitize=address -fuse-ld=lld "$harness/reconnect-serialization.c" \
+    -Wl,--wrap=connect,--wrap=poll \
     -Wl,--wrap=_z_client_reopen_task_fn,--wrap=_z_send_n_msg,--wrap=_z_transport_clear,--wrap=_zp_unicast_fetch_zid \
     "$transport_main/zenoh_pico_facade.c" "$transport_main/zenoh_pico_queue.c" \
     "$transport_main/carrier_diagnostics.c" "$transport_main/zenoh_checksum.c" \
-    "$transport_main/zenoh_sample_validation.c" "$component/transport_lock.c" \
+    "$transport_main/zenoh_sample_validation.c" "$component/transport_lock.c" "$component/tcp_deadline.c" \
     "$(find "$work/pico-asan" -name 'libzenohpico*.a' | head -n 1)" -lpthread -lrt -lm
 start_router "$work/reconnect-router.log" --cfg 'transport/link/tx/lease:2000'
 "$backend/reconnect-serialization" "$port"
@@ -249,7 +251,7 @@ compile contract.o -c "$harness/backend/contract_backend.c"
 clang -shared -Wl,--version-script="$work/exports.map" -Wl,--no-undefined \
     -o "$backend/libaxoloty_zenoh_pico.so" \
     "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
-    "$backend/transport-lock.o" "$pico_library" -lpthread -lrt -lm
+    "$backend/transport-lock.o" "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
 
 # --- Build and run ----------------------------------------------------------
 export AXOLOTY_ZENOH_CONTRACT_BACKEND="$backend"
@@ -266,7 +268,7 @@ export AXOLOTY_ZENOH_CONTRACT_ROUTER="tcp/127.0.0.1:$port"
 # Link separately so only this test injects an undeclare failure.
 compile failed-undeclare "$harness/failed-undeclare.c" -Wl,--wrap=z_undeclare_subscriber \
     "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" \
-    "$backend/checksum.o" "$backend/contract.o" "$backend/transport-lock.o" "$pico_library" -lpthread -lrt -lm
+    "$backend/checksum.o" "$backend/contract.o" "$backend/transport-lock.o" "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
 "$backend/failed-undeclare"
 
 rm -f "$work"/results*.xml

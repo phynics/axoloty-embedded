@@ -27,7 +27,7 @@
 // `wait_ms`. Zero tries once and never waits. The lock is recursive.
 //
 // The executor holds the lock for a whole reopen attempt, connect included.
-// That has no useful upper bound on ESP-IDF, so a caller that must not stall
+// Even one handshake can take several seconds, so a caller that must not stall
 // passes a short wait and treats false as "no router is connected".
 bool axoloty_transport_lock_within(const z_loaned_session_t *session, uint32_t wait_ms);
 void axoloty_transport_unlock(const z_loaned_session_t *session);

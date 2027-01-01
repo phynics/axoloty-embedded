@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 #
-# The zenoh-pico calls that transport_lock.c replaces, one source file at a time.
+# The zenoh-pico calls that transport_lock.c and tcp_deadline.c replace, one source file at a time.
 # A definition renames the call and its prototype together. zenoh-pico itself is
 # unmodified, and its other files keep the original functions.
 #
@@ -17,5 +17,13 @@ function(axoloty_zenoh_pico_lock_transport zenoh_pico_dir)
     # The task that replaces a failed transport.
     set_source_files_properties("${zenoh_pico_dir}/src/transport/unicast/lease.c" PROPERTIES COMPILE_DEFINITIONS
         "_z_client_reopen_task_fn=axoloty_transport_reopen"
+    )
+    # Both initial open and reopen. Established reads use the ordinary
+    # _z_tcp_read on the socket configured here.
+    set_source_files_properties("${zenoh_pico_dir}/src/net/session.c" PROPERTIES COMPILE_DEFINITIONS
+        "_z_new_transport=axoloty_new_transport"
+    )
+    set_source_files_properties("${zenoh_pico_dir}/src/link/unicast/tcp.c" PROPERTIES COMPILE_DEFINITIONS
+        "_z_tcp_open=axoloty_tcp_open;_z_tcp_read_exact=axoloty_tcp_read_exact"
     )
 endfunction()

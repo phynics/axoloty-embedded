@@ -297,16 +297,19 @@ These are real differences between the facade contract and what pinned
 `zenoh-pico 1.10.2` can do. None of them is hidden behind a special case in the
 backend; each is visible in the code or in a returned result code.
 
-- **The fixed five-second unicast open is an acceptance check, not a
-  cancellation.** The contract bounds a single unicast link open. In this
-  feature profile zenoh-pico's stable API compiles out
-  `Z_CONFIG_CONNECT_TIMEOUT_KEY` (`Z_FEATURE_UNSTABLE_API` is 0), and the
-  compiled bounds are `Z_CONFIG_SOCKET_TIMEOUT` (100 ms) for one link attempt
-  and `Z_TRANSPORT_CONNECT_TIMEOUT` (10 s) for the handshake. The backend
-  measures `z_open` and closes the session and reports
-  `AXOLOTY_ZENOH_TRANSPORT_ERROR` when the call did not return inside the
-  deadline, so no session is ever handed back late. It cannot interrupt a call
-  that is already blocking.
+- **TCP connect and both handshake replies share five seconds.** The
+  ESP-IDF component redirects TCP open and exact reads in the pinned
+  `src/link/unicast/tcp.c` for the initial attempt and each executor reopen.
+  `tcp_deadline.c` starts a monotonic clock on the opening task. Connect
+  uses a nonblocking socket and checks `SO_ERROR` before restoring blocking
+  mode. A receive timeout during either ACK keeps the bytes already read,
+  including a single byte of the length prefix. Expiry returns a receive
+  failure, which zenoh-pico can retry on a new link. Returning `SIZE_MAX`
+  instead would restart the length read under the upstream 10 s deadline.
+  The device reserves one 100 ms socket interval for cleanup and starts
+  another read only if the interval fits. The facade still rejects a late
+  success. Scheduling, synchronous DNS resolution and blocking sends can
+  add delays outside these socket waits.
 - **Client mode requires a connect endpoint.** The contract allows a client
   session with no endpoint, relying on Zenoh scouting. zenoh-pico's
   `_z_open_locators_client` fails with `_Z_ERR_CONFIG_LOCATOR_INVALID` when no
@@ -376,9 +379,9 @@ that the executor was freeing, or change the list of declarations during the
 replay ([#218](https://github.com/phynics/axoloty-embedded/issues/218)).
 
 `Platforms/esp32c6-idf/components/zenoh_pico/transport_lock.c` closes the gap with
-zenoh-pico's own session transport lock. The pinned source stays unmodified:
-`transport_lock.cmake` redirects a few calls inside two of its files, for the
-firmware and for the host tests. `transport_lock.h` states the lock order. One
+zenoh-pico's own session transport lock. For both firmware and host tests,
+`transport_lock.cmake` redirects calls in the pinned primitives, lease, session
+and TCP sources at compile time. `transport_lock.h` states the lock order. One
 reopen attempt, from the open to the end of its cleanup, now holds the lock.
 
 | Call during a reopen attempt | Result |
@@ -394,15 +397,9 @@ is to free the memory of a dead link. The limit applies to the wait for the lock
 not to a send that the network holds up. Subscribe, unsubscribe and close must not
 lose work, so they wait.
 
-**The wait for an attempt has no fixed limit on ESP32.** The 10 s of
-`Z_TRANSPORT_CONNECT_TIMEOUT` limit the handshake only when `recv()` times out,
-and there it does not (see [below](#the-carrier-keep-alive-workaround)):
-
-- A router that does not answer the TCP connect holds the attempt until lwIP gives
-  up. With the default 12 SYN retries, 1.5 s apart, that is about 18 s. This is a
-  calculation, not a measurement.
-- A host that accepts the connection and never answers the handshake can hold the
-  attempt until TCP keep-alive or the peer ends the connection.
+A silent TCP handshake now releases the lock within the same five-second
+budget as an initial attempt. The budget covers one attempt. Replaying the
+declarations after a successful handshake still takes the ordinary send path.
 
 After a failed attempt the executor sleeps for 1 s, and the waiting calls run
 then. zenoh-pico retried a failed replay at once; it now waits the same 1 s as
@@ -418,25 +415,30 @@ run inside it.
 
 ## The carrier keep-alive workaround
 
-The carrier sends its own keep-alive from the polling thread every 3 s
-(`keepAliveIntervalMS` in `Transports/zenoh-pico/main/ZenohCarrier.swift`). It
-works around an issue present in `zenoh-pico 1.10.0` and `1.10.2` on ESP-IDF
-([#112](https://github.com/phynics/axoloty-embedded/issues/112)):
+The three-second polling workaround from
+[#112](https://github.com/phynics/axoloty-embedded/issues/112) is retired.
+Upstream `_z_tcp_esp32_open` ignores its socket timeout. The component now
+sets `SO_RCVTIMEO` to at most 100 ms on each TCP client socket it opens.
+If the option fails, the connection attempt fails. The read, keep-alive and lease tasks share an executor.
+On timeout the client read task keeps an incomplete batch, sleeps for 10 ms
+and lets the other tasks run. The executor sends a keep-alive at a third of
+the negotiated lease when there has been no outbound traffic. Receive polls
+no longer touch the socket. Explicit router counts still probe the link to
+catch send failures during Wi-Fi loss.
 
-- `_z_tcp_esp32_open` ignores its `tout` argument, so `recv()` has no receive
-  timeout.
-- The read, keep-alive and lease tasks share one executor thread, so keep-alive
-  and lease run only after a router message arrives.
-- After a reopen, with the workaround disabled, the first device keep-alive went
-  out at the router's 10 s lease. The router expired the session and the client
-  reopened it, repeatedly.
+A complete incoming batch sets the peer's received flag. At a lease check
+the executor clears a set flag or starts recovery if it was already clear.
+Outgoing traffic cannot set that flag. Allow **two negotiated leases** from
+the last complete batch, at most 20 s with this profile, plus executor delay.
+On an otherwise idle stream each check can fall behind a 100 ms receive.
+Allow 21 s for detection on a normally scheduled device with TCP still
+accepting writes. That includes margin for the last partial batch and
+scheduler jitter. It excludes time to complete a new connection.
 
-A scratch copy of zenoh-pico that set `SO_RCVTIMEO` from `tout`, also with the
-workaround disabled, gave a keep-alive cadence of about 3.4 s and no lease expiry.
-That was an experiment only: this repository redirects calls inside the pinned
-source, but has no mechanism to patch it. zenoh-pico 1.10.2 has the same socket
-and executor code, so the workaround stays. Remove it when the pinned zenoh-pico
-sets a receive timeout on that socket, and rerun `router-restart` and `wifi-recovery` when you do.
+The host reconnect test uses a 2 s negotiated lease and allows 5 s for
+detection. It holds TCP open, discards data, observes a silent reopen expire,
+then checks delivery after replay. It also splits a handshake reply and a
+batch across timeouts and leaves a healthy connection idle for two leases.
 
 `router_absent_then_present` is unavailable by design in the device carrier
 scenario; `router-restart` and the sensor-node recovery runs cover a router that

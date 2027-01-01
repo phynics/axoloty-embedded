@@ -15,6 +15,8 @@
 // Usage: reconnect-serialization ROUTER-PORT
 
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -74,6 +76,31 @@ static void require(bool holds, const char *what) {
     _exit(1);
 }
 
+// Simulate a pending TCP connect before any handshake. Do not interfere
+// with the relay or executor on other threads.
+static _Thread_local bool stall_connect;
+static _Thread_local int pending_fd = -1;
+static _Thread_local int poll_budget_ms;
+int __real_connect(int, const struct sockaddr *, socklen_t);
+int __real_poll(struct pollfd *, nfds_t, int);
+
+int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    if (!stall_connect) return __real_connect(fd, addr, len);
+    int flags = fcntl(fd, F_GETFL);
+    require(flags >= 0 && (flags & O_NONBLOCK), "TCP connect could block");
+    pending_fd = fd;
+    errno = EINPROGRESS;
+    return -1;
+}
+
+int __wrap_poll(struct pollfd *fds, nfds_t n, int timeout) {
+    if (!stall_connect || n != 1 || fds[0].fd != pending_fd) return __real_poll(fds, n, timeout);
+    require(fds[0].events & POLLOUT, "connect must wait for writability");
+    poll_budget_ms = timeout;
+    fds[0].revents = 0;
+    return 0;
+}
+
 static void out_of_time(int signal) {
     (void)signal;
     static const char message[] = "FAIL reconnect serialization: no result within the time limit, in case: ";
@@ -92,7 +119,7 @@ static void out_of_time(int signal) {
 
 // --- The relay ----------------------------------------------------------------
 
-typedef enum { RELAY_FORWARD, RELAY_SILENT } RelayMode;
+typedef enum { RELAY_FORWARD, RELAY_SILENT, RELAY_DISCARD, RELAY_SPLIT } RelayMode;
 static atomic_int relay_mode = RELAY_FORWARD;
 static atomic_bool relay_cut;
 static atomic_int relay_accepted;
@@ -113,13 +140,26 @@ static struct sockaddr_in local_address(uint16_t port) {
     return address;
 }
 
-static bool pump(int from, int to) {
+// Split one server batch inside its length and inside its body. Both
+// pauses exceed SO_RCVTIMEO. This can be an ACK or a subscribed sample.
+static bool pump(int from, int to, bool split) {
     char bytes[4096];
     ssize_t count = recv(from, bytes, sizeof bytes, 0);
+    if (to < 0) return count > 0; // Discard without closing the client's stream.
+    static unsigned offset;
     for (ssize_t sent = 0; sent < count;) {
-        ssize_t part = send(to, bytes + sent, (size_t)(count - sent), MSG_NOSIGNAL);
+        ssize_t part = send(to, bytes + sent, split ? 1 : (size_t)(count - sent), MSG_NOSIGNAL);
         if (part <= 0) return false;
         sent += part;
+        if (split) {
+            ++offset;
+            if (offset == 1 || offset == 3) sleep_ms(180);
+            if (offset == 3) {
+                offset = 0;
+                split = false;
+                atomic_store(&relay_mode, RELAY_FORWARD);
+            }
+        }
     }
     return count > 0;
 }
@@ -132,7 +172,9 @@ static void *run_relay(void *unused) {
             client = close_socket(client, true);
             router = close_socket(router, false);
         }
-        bool forward = atomic_load(&relay_mode) == RELAY_FORWARD;
+        RelayMode mode = atomic_load(&relay_mode);
+        bool forward = mode == RELAY_FORWARD || mode == RELAY_SPLIT;
+        if (mode == RELAY_DISCARD && router >= 0) router = close_socket(router, false);
         if (client >= 0 && router < 0 && forward) {
             struct sockaddr_in address = local_address(router_port);
             router = socket(AF_INET, SOCK_STREAM, 0);
@@ -140,14 +182,15 @@ static void *run_relay(void *unused) {
         }
         // poll() ignores a negative descriptor.
         struct pollfd ready[3] = {{client < 0 ? relay_listener : -1, POLLIN, 0},
-                                  {router < 0 ? -1 : client, POLLIN, 0},
+                                  {mode == RELAY_SILENT ? -1 : client, POLLIN, 0},
                                   {router, POLLIN, 0}};
         poll(ready, 3, 5);
         if (ready[0].revents) {
             client = accept(relay_listener, NULL, NULL);
             atomic_fetch_add(&relay_accepted, 1);
         }
-        if ((ready[1].revents && !pump(client, router)) || (ready[2].revents && !pump(router, client))) {
+        if ((ready[1].revents && !pump(client, router, false)) ||
+            (ready[2].revents && !pump(router, client, atomic_load(&relay_mode) == RELAY_SPLIT))) {
             client = close_socket(client, true);
             router = close_socket(router, false);
         }
@@ -250,14 +293,18 @@ void __wrap__zp_unicast_fetch_zid(const _z_transport_t *transport, _z_closure_zi
 
 static axoloty_zenoh_session_t *session, *publisher;
 
-static axoloty_zenoh_session_t *open_session(uint16_t port) {
+static axoloty_zenoh_result_t try_open(uint16_t port, axoloty_zenoh_session_t **opened) {
     char endpoint[32];
     int length = snprintf(endpoint, sizeof endpoint, "tcp/127.0.0.1:%u", port);
     axoloty_zenoh_config_t config = {.mode = AXOLOTY_ZENOH_MODE_CLIENT,
                                      .connect_endpoint = (const uint8_t *)endpoint,
                                      .connect_endpoint_length = (uint32_t)length};
+    return axoloty_zenoh_open(&config, opened);
+}
+
+static axoloty_zenoh_session_t *open_session(uint16_t port) {
     axoloty_zenoh_session_t *opened = NULL;
-    require(axoloty_zenoh_open(&config, &opened) == AXOLOTY_ZENOH_OK, "the session did not open");
+    require(try_open(port, &opened) == AXOLOTY_ZENOH_OK, "the session did not open");
     return opened;
 }
 
@@ -290,8 +337,11 @@ static void expect_delivery(axoloty_zenoh_subscription_t *subscription, const ch
             expect(key_length == strlen(key) && memcmp(received, key, key_length) == 0, "received another key");
             return;
         }
+        // A split takes 360 ms. Avoid filling the queue with duplicate
+        // deliveries while the relay holds part of the sample.
+        bool splitting = atomic_load(&relay_mode) == RELAY_SPLIT;
         publish(publisher, key);
-        sleep_ms(20);
+        sleep_ms(splitting ? 450 : 20);
     }
     expect(false, "no frame for %s arrived", key);
 }
@@ -402,8 +452,57 @@ int main(int argc, char **argv) {
     signal(SIGALRM, out_of_time);
     alarm(TEST_LIMIT_S);
     uint16_t relay_port = start_relay();
+    begin("timeout waiting for a nonblocking TCP connect");
+    stall_connect = true;
+    axoloty_zenoh_result_t result = try_open(relay_port, &session);
+    stall_connect = false;
+    require(result == AXOLOTY_ZENOH_TRANSPORT_ERROR && !session, "timed-out connect returned a session");
+    require(poll_budget_ms > 0 && poll_budget_ms <= 4900, "connect poll exceeded its socket budget");
+    require(atomic_load(&relay_accepted) == 0, "unexpected handshake after connect timeout");
+
+    begin("silent initial handshake");
+    atomic_store(&relay_mode, RELAY_DISCARD);
+    double started = now_ms();
+    expect(try_open(relay_port, &session) == AXOLOTY_ZENOH_TRANSPORT_ERROR && !session,
+           "a silent open must fail without a session");
+    double elapsed = now_ms() - started;
+    printf("silent open %.0f ms\n", elapsed);
+    expect(elapsed > 4500 && elapsed <= 5000, "silent open took %.0f ms", elapsed);
+    require(atomic_load(&relay_accepted) == 1, "relay did not accept the silent open");
+
+    begin("split handshake and established batch across receive timeouts");
     publisher = open_session(router_port);
-    axoloty_zenoh_subscription_t *first = start_session(relay_port);
+    atomic_store(&relay_mode, RELAY_SPLIT);
+    session = open_session(relay_port);
+    require(atomic_load(&relay_mode) == RELAY_FORWARD, "no split handshake");
+    atomic_store(&learn_subject, true);
+    axoloty_zenoh_subscription_t *first = subscribe("a/*");
+    atomic_store(&relay_mode, RELAY_SPLIT);
+    expect_delivery(first, "a/one");
+    require(atomic_load(&relay_mode) == RELAY_FORWARD, "no split batch");
+
+    begin("healthy idle across two negotiated leases without application probes");
+    sleep_ms(5000);
+    expect(atomic_load(&relay_accepted) == 2 && connected(), "idle session expired or reconnected");
+
+    begin("silent established session and silent reopen");
+    int previous = atomic_load(&reopens);
+    started = now_ms();
+    atomic_store(&relay_mode, RELAY_DISCARD);
+    // The relay still ACKs all TCP data. Successful sends cannot renew the RX lease.
+    while (atomic_load(&reopens) == previous && now_ms() - started < 5000) {
+        publish(session, "outbound");
+        sleep_ms(50);
+    }
+    require(atomic_load(&reopens) > previous, "two 2 s leases plus scheduling margin passed without a reopen");
+    WAIT_FOR(atomic_load(&relay_accepted) > 2, "the silent reopen");
+    expect_prompt_calls();
+    WAIT_FOR(atomic_load(&reopen_ended) > atomic_load(&reopen_started), "the silent reopen deadline");
+    elapsed = atomic_load(&reopen_ended) - atomic_load(&reopen_started);
+    printf("lease detection %.0f ms, silent reopen %.0f ms\n", atomic_load(&reopen_started) - started, elapsed);
+    expect(elapsed > 4500 && elapsed <= 5000, "silent reopen took %.0f ms", elapsed);
+    atomic_store(&relay_mode, RELAY_FORWARD);
+    expect_recovery(first, "a/recovered");
 
     begin("successful replay");
     stop_executor(STOP_IN_REPLAY);

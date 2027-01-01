@@ -283,8 +283,6 @@ struct ZenohCarrier: ~Copyable {
     private var frames = ZenohFrameStorage()
     private var hasPendingFrame = false
     private var pollCursor = 0
-    /// The time of the last keep-alive this carrier sent while polling.
-    private var lastKeepAliveMS: UInt64 = 0
     private var slot0 = ZenohCarrierSlot()
     private var slot1 = ZenohCarrierSlot()
     private var slot2 = ZenohCarrierSlot()
@@ -573,32 +571,6 @@ struct ZenohCarrier: ~Copyable {
         }
     }
 
-    /// How long the carrier lets a polled session stay silent before it sends a
-    /// keep-alive itself, in milliseconds.
-    ///
-    /// The router closes a session that sends nothing for its 10 s lease. This
-    /// works around pinned zenoh-pico 1.10.0 on ESP-IDF (phynics/axoloty-embedded#112):
-    /// `_z_tcp_esp32_open` ignores its `tout` argument, so `recv()` has no receive
-    /// timeout. The read, keep-alive and lease tasks share one executor thread, so
-    /// keep-alive and lease run only after a router message arrives. After a reopen
-    /// the first device keep-alive went out at the router's 10 s lease, and the
-    /// router had closed the session. Sending from the polling thread does not
-    /// depend on that executor. Three seconds is about a third of the lease.
-    ///
-    /// zenoh-pico 1.10.2 has the same code there. Remove this when the pinned one sets a receive timeout on that socket.
-    static let keepAliveIntervalMS: UInt64 = 3_000
-
-    /// Sends a keep-alive when the session has been silent for
-    /// ``keepAliveIntervalMS``. Counting routers sends one before it reports
-    /// (see `axoloty_zenoh_connected_router_count`), so this reuses the public
-    /// facade call and adds nothing to the Core-owned contract.
-    private mutating func keepSessionAlive() {
-        let nowMS = UInt64(max(0, esp_timer_get_time() / 1_000))
-        guard nowMS &- lastKeepAliveMS >= Self.keepAliveIntervalMS else { return }
-        lastKeepAliveMS = nowMS
-        _ = session.connectedRouterCount()
-    }
-
     /// Polls once and retains the legacy seam's copy-on-read behavior.
     fileprivate mutating func pollOneEventOutcome(
         topic: UnsafeMutablePointer<UInt8>, topicCapacity: Int32,
@@ -618,7 +590,6 @@ struct ZenohCarrier: ~Copyable {
         }
         let active = activeSlotCount()
         guard active > 0 else { return .noEvent }
-        keepSessionAlive()
         for _ in 0..<Self.maximumSubscriptions {
             pollCursor = (pollCursor + 1) % Self.maximumSubscriptions
             let slot = slotAt(pollCursor)

@@ -109,11 +109,7 @@ static const axoloty_carrier_v1 carrier_table = {
     .publish = axoloty_zenoh_v1_publish,
     .disconnect = axoloty_zenoh_v1_disconnect,
 #endif
-#ifdef AXOLOTY_TRY_PUBLISH
-    .poll_one_event = zenoh_publish_poll,
-#else
     .poll_one_event = axoloty_zenoh_v1_poll,
-#endif
     .wait_for_loopback = NULL,
     .copy_probe_topic = copy_topic,
     .copy_probe_payload = copy_payload,
