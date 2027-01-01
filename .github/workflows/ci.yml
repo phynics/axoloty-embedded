@@ -131,7 +131,7 @@ jobs:
       # plugin. Building it takes about five minutes, so it is built here once
       # and travels with the prepared Core.
       - name: Build the host macro plugin
-        run: Tools/build-embedded-macro.sh
+        run: sh Tools/build-embedded-macro.sh
 
       # The later jobs continue from this scratch tree instead of preparing
       # Core again. Its reports hold absolute paths, which stay valid because
