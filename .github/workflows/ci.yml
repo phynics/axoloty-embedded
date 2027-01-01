@@ -115,6 +115,7 @@ jobs:
           --require build:network-settings
           --require build:flash-image
           --require build:qualify-sensor-node
+          --require build:sensor-trial-controls
           --require build:sensor-trial
           --require build:sensor-probes
           --require build:sensor-trial-rehearsal

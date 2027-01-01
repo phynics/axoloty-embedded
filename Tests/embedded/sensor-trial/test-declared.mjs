@@ -4,7 +4,7 @@
 // cycles unless the caller states another claim. Synthetic records only.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { synthetic } from "./controls.mjs";
@@ -99,19 +99,23 @@ for (const bad of [null, {}, { fault: "router" }, { fault: "power", cycles: 1 },
 }
 
 // The command line states the same claim.
-using scratch = mkdtempDisposableSync(join(tmpdir(), "sensor-trial-declared-"));
+const scratch = mkdtempSync(join(tmpdir(), "sensor-trial-declared-"));
 const runner = join(import.meta.dirname, "run.mjs");
 function replay(trace, options, status) {
-  const path = join(scratch.path, "trace.json");
+  const path = join(scratch, "trace.json");
   writeFileSync(path, JSON.stringify(trace));
   const run = spawnSync(process.execPath, [runner, "replay", path, ...options], { encoding: "utf8" });
   assert.equal(run.status, status, run.stderr);
   return status > 1 ? null : JSON.parse(run.stdout);
 }
-assert.equal(replay(one, [], 1).reason, "incomplete series");
-assert.equal(replay(one, ["--cycles", "1"], 0).passed, true);
-assert.equal(replay(wifi, ["--fault", "wifi", "--cycles", "1"], 0).passed, true);
-assert.equal(replay(wifi, ["--cycles", "1"], 1).reason, "fault kind");
-replay(one, ["--cycles", "0"], 64);
-replay(one, ["--fault", "power"], 64);
+try {
+  assert.equal(replay(one, [], 1).reason, "incomplete series");
+  assert.equal(replay(one, ["--cycles", "1"], 0).passed, true);
+  assert.equal(replay(wifi, ["--fault", "wifi", "--cycles", "1"], 0).passed, true);
+  assert.equal(replay(wifi, ["--cycles", "1"], 1).reason, "fault kind");
+  replay(one, ["--cycles", "0"], 64);
+  replay(one, ["--fault", "power"], 64);
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
 console.log("declared router and Wi-Fi claims:", Object.keys(edits).length, "Wi-Fi rejections, default series unchanged");

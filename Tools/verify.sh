@@ -268,8 +268,8 @@ if wanted build; then
     check_script recovery-load \
         'node or python3 is not available for the load and relay checks' \
         sh -c 'node Tests/embedded/test-recovery-load.mjs && python3 Tests/embedded/test-tcp-relay.py'
-    # The recovery trial (docs/sensor-trial.md), without a board: the judge
-    # and the rig's host tests, the probe build option, and one rehearsed cycle
+    # The recovery trial (docs/sensor-trial.md), without a board: declared
+    # claims, the rig's host tests, the probe build option, and one rehearsed cycle
     # with the real observers and router against a synthetic device.
     check_script sensor-trial \
         'Node 22 or later, python3 or stty is not available for the sensor trial checks' \
@@ -320,6 +320,13 @@ if wanted build; then
     check_script macro-first-init \
         'swift, swiftc, clang, python3, or the locked macro dependencies are unavailable' \
         Tools/EmbeddedApplicationMacros/check-first-init-unit.sh
+
+    # The sensor trial verdict is judged offline from saved traces. This runs
+    # the capture test and all scripted controls through the public runner, so
+    # a verdict that accepts a failing trace is observed without a board.
+    check_script sensor-trial-controls \
+        'node or git is not available for the sensor trial controls' \
+        Tests/embedded/run-sensor-trial-controls.sh
 
     available_profiles="$(profiles)"
     if [ -z "$available_profiles" ]; then

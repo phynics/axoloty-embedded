@@ -17,8 +17,8 @@ evidence record under `docs/evidence/` and qualifies no release.
 ## Status of #204
 
 The results below are from 1 January 2027. The rig that produced them was
-outside the repository. The tracked rig has passed its host rehearsal only.
-Its first run on a board is the pilot of #237.
+outside the repository. The tracked rig later passed a separate
+[one-cycle pilot](#tracked-rig-pilot).
 
 | Claim | Result |
 |---|---|
@@ -31,14 +31,45 @@ profile at Embedded `a15dabe`, Core 1.10.0 `0c266148`, Swift 6.4.4,
 ESP-IDF 5.4 and Zenoh 1.10.2. The image had the engineering probes of that
 time and experimental publishing off. The router trace has SHA-256
 `93c89a802231e27dfa7bd0df3b0bd284f32b8a3f944441fdd638f37124c77c86`. The
-trace bundle is not stored in this repository. The issue holds the full
-accounting.
+[#204 evidence record](evidence/sensor-trial-204.md) links the normalized
+traces and gives their checksums and replay commands.
 
 The persistent-observer trial is the claim for 100 router outages. The
 release check `sensor-node-recovery-cycles` still runs the older
 [recovery script](../Tests/embedded/run-sensor-node.sh), and it emits no
 trace that the judge accepts. The series measured the teardown path of that
 commit. A change of that path needs a new series.
+
+## Tracked rig pilot
+
+On 1 January 2027 the operator ran `trial.py check` and `trial.py run --cycles 1`
+from a clean clone of `f21e24145cbe2565f67e680c3c0d655fc6f9b9d0`.
+The pilot passed on one ESP32-C6 rev 0.0 (USB suffix 52:DC). It adds no
+cycles to the #204 series.
+
+The `esp32c6-sensor-node-zenoh` image used engineering probes, experimental
+publishing off, axoloty/1 CBOR, Core `0c266148ae4ae7198eb2b3082302f9620b088292`,
+Swift 6.4.4, ESP-IDF 5.4, Zenoh 1.10.2 and Node 24.22.3 on the host.
+The image SHA-256 was
+`11098aeef9459e2a7c75b7f644adb4b226cbaba99ada8ca84bf6e55f7637f861`.
+
+The router was down for 10,001 ms. Startup and gate release fell in the same
+clock tick. A reported stale at 6,050 ms. After restoration, A completed its
+exchange in 8,504 ms and fresh B in 8,503 ms. A continued through 120 s.
+All eight admitted Discover requests had wire and subscriber evidence.
+Five had matching answers. The final sample showed zero receive drops,
+oversize refusals and conversion failures. Minimum free heap was 266,528
+bytes and remaining stack was 13,560 bytes. The [queue peaks](#probe-build-and-queue-concurrency)
+of one frame and 138 bytes are upper bounds. All 2,097,152 restored flash
+bytes matched the backup. The operator removed the private lab network.
+
+The [normalized trace](evidence/sensor-trial-237.json.gz) has SHA-256
+`121ef165b5039a611312b576fc93b359ac1886fb102f7a9a718e8db93d4dd37e`.
+Replay it from the repository root.
+
+```bash
+heavy node Tests/embedded/sensor-trial/run.mjs replay docs/evidence/sensor-trial-237.json.gz --cycles 1
+```
 
 ## The rig
 
@@ -211,12 +242,13 @@ exists.
 
 ## Host checks
 
-`Tools/verify.sh` runs three build-tier checks for the trial. None needs a
+`Tools/verify.sh` runs four build-tier checks for the trial. None needs a
 board.
 
 | Check | Command | Covers |
 |---|---|---|
-| `build:sensor-trial` | `Tests/embedded/sensor-trial/check.sh` | the judge, its controls and declared claims, and the rig's trace assembly, serial adapter, port reader, access point cut and flash save and restore |
+| `build:sensor-trial-controls` | `Tests/embedded/run-sensor-trial-controls.sh` | concurrent capture, 96 controls and saved trace replay |
+| `build:sensor-trial` | `Tests/embedded/sensor-trial/check.sh` | declared claims and the rig's trace assembly, serial adapter, port reader, access point cut and flash save and restore |
 | `build:sensor-probes` | `Tests/sensor-probes/check.sh` | the [probe build option](../Tests/sensor-probes/README.md) |
 | `build:sensor-trial-rehearsal` | `Tests/embedded/sensor-trial/rig/rehearse.sh` | one rehearsed cycle |
 
@@ -382,5 +414,6 @@ A replay of the fixture supplies decoded inputs and exercises no router,
 device or transport. The rehearsal adds the real host side and still has no
 device. Only a run on a board measures recovery, and that run covers one
 board, one topology and one image. The trial asserts no lossless delivery.
-The power cut and the #202 application comparison remain open. Keep this
-engineering evidence separate from release checks.
+The power cut remains open. The [#202 application comparison](https://github.com/phynics/axoloty-embedded/pull/235)
+met its one-reader target on the host with the experimental Core preview.
+Keep this engineering evidence separate from release checks.
