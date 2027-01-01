@@ -295,9 +295,7 @@ set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/executor.c"
 include("${CMAKE_CURRENT_LIST_DIR}/transport_lock.cmake")
 axoloty_zenoh_pico_lock_transport("${AXOLOTY_ZENOH_PICO_DIR}")
 
-if(NOT DEFINED AXOLOTY_EXPERIMENTAL_PUBLISHING)
-    set(AXOLOTY_EXPERIMENTAL_PUBLISHING "$ENV{AXOLOTY_EXPERIMENTAL_PUBLISHING}")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/publishing.cmake")
 if(AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "both")
     set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/transport_lock.c"
         PROPERTIES COMPILE_DEFINITIONS AXOLOTY_BACKGROUND_PUBLISH=1)

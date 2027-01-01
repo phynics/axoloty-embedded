@@ -25,7 +25,10 @@ void vTaskGetInfo(TaskHandle_t task, TaskStatus_t *out, int stack, eTaskState st
     *out = (TaskStatus_t){task ? 410 : 5000000000ULL, task ? 9 : 1, task ? 820 : 10000};
 }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t task) { assert(!task); return 10000; }
-int64_t esp_timer_get_time(void) { return stamp; }
+// The MQTT fixture drives its own clock through timestamp limits and timeouts.
+// Keep those reads independent of the scripted poll and teardown timestamps.
+static int64_t (*traffic_clock)(void);
+int64_t esp_timer_get_time(void) { return traffic_clock ? traffic_clock() : stamp; }
 size_t heap_caps_get_free_size(int caps) { (void)caps; return 280000; }
 size_t heap_caps_get_minimum_free_size(int caps) { (void)caps; return 265000; }
 size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return 90000; }
@@ -109,7 +112,9 @@ BaseType_t xQueueSend(QueueHandle_t queue, const void *item, TickType_t ticks) {
     return host_send(queue, item, ticks);
 }
 static void traffic(void) {
+    traffic_clock = host_time;
     assert(run_mqtt_test() == 0);
+    traffic_clock = NULL;
     StaticQueue_t other = { .count = 77 };
     traceQUEUE_SEND(&other);
 }

@@ -15,10 +15,11 @@ The default is `off`. Only application images with the pinned zenoh-pico
 backend can opt in. Build budgets still apply. The build writes no release
 provenance or manifest for either experiment.
 
-The sensor-node image fits with `direct`. With `both`, the linked image
-exceeded the sensor's BSS budget by 5,899 bytes. Use a host with enough
-reserved memory for this experiment. The worker stack size is provisional
-and has no device high-water measurement.
+Use `direct` for the sensor. The sensor profile rejects `both` at the
+size check. The worker stack and slot put the previous Core 1.8.0 build
+5,899 bytes over its BSS budget. Exercise the worker on the host with
+`Tests/embedded/run-zenoh-contract-suite.sh --try-publish-only`. Its stack
+size is provisional and has no device high-water measurement.
 
 The application must declare the existing publish requirement. Ask about each
 mode before use. An unsupported mode fails with `capabilityUnavailable`.
@@ -120,7 +121,7 @@ A refused send raises the carrier's `publishFailures` and `sessionFailures`
 diagnostics, although the session stays open. Read `publishRefused` on the
 sensor's metrics line to tell the two apart.
 
-On one ESP32-C6, a nine-second TCP pause under 15 requests per second stopped
+On Core 1.8.0 on one ESP32-C6, a nine-second TCP pause under 15 requests per second stopped
 the synchronous sensor from polling for over seven seconds. The direct sensor
 stayed below 95 ms. It answered fewer of the requests made during the pause,
 and its first reading came up to two seconds after it. Neither sensor stalled

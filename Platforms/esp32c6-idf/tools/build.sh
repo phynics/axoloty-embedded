@@ -325,8 +325,8 @@ grep -qx "AXOLOTY_EXPERIMENTAL_PUBLISHING:STRING=$AXOLOTY_EXPERIMENTAL_PUBLISHIN
 if [ "$AXOLOTY_EXPERIMENTAL_PUBLISHING" != off ]; then
     printf '%s\n' "$AXOLOTY_EXPERIMENTAL_PUBLISHING" > "$evidence_dir/experimental-publishing.txt"
     symbols=$(riscv32-esp-elf-nm "$build_dir/axoloty-swift.elf")
-    for hook in _z_client_reopen_task_fn _z_send_n_msg _z_link_send_wbuf; do
-        echo "$symbols" | grep -q " T __wrap_${hook}$" || {
+    for hook in axoloty_transport_reopen __wrap__z_send_n_msg __wrap__z_link_send_wbuf; do
+        printf '%s\n' "$symbols" | grep -q " T ${hook}$" || {
             echo "error: missing experimental publish hook for $hook" >&2
             exit 1
         }
