@@ -58,7 +58,7 @@ func runEncoding(_ capabilities: EmbeddedCapabilities) {
     advertised.withSlice { object in
         let operation = ProtocolLocalOperation.advertise(sourceID: SensorNodeIdentity.agent, payload: object)
         precondition(sendSensorOperation(operation, runtime: &runtime, carrier: capabilities.carrier,
-                                         topic: &topic, topicCapacity: 128, nowMS: 1))
+                                         topic: &topic, topicCapacity: 128, nowMS: 1) == .sent)
     }
     precondition(publications.map(\.payload) == [expected, expected])
     publications.removeAll()
@@ -81,7 +81,7 @@ func runEncoding(_ capabilities: EmbeddedCapabilities) {
             payload: &payload, payloadLength: query.count, payloadCapacity: capacity,
             name: displayName, platform: capabilities.platform, carrier: capabilities.carrier,
             runtime: &runtime, counters: &counters, nowMS: now
-        )
+        ) == .sent
     }
     precondition(!resolve(name, capacity: expected.count - 1, now: 3))
     precondition(publications.isEmpty && runtime.actionCount == 0 && runtime.state.pendingCorrelations == pending)
@@ -100,7 +100,7 @@ func runEncoding(_ capabilities: EmbeddedCapabilities) {
         let operation = ProtocolLocalOperation.channel(sourceID: SensorNodeIdentity.agent, payload: object,
                                                        identifier: sensorNodeSlice(SensorNodeIdentity.channel))
         precondition(sendSensorOperation(operation, runtime: &runtime, carrier: capabilities.carrier,
-                                         topic: &topic, topicCapacity: 128, nowMS: 6))
+                                         topic: &topic, topicCapacity: 128, nowMS: 6) == .sent)
     }
     let channel = objectPayload(id: SensorNodeIdentity.object, type: "axoloty.sensor.Node", reading: reading)
     precondition(publications.map(\.payload) == [channel] && runtime.actionCount == 0)

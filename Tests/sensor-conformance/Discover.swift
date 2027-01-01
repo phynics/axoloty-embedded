@@ -117,7 +117,7 @@ private func runDiscover(_ capabilities: EmbeddedCapabilities) {
             Frame(topic: frame.topic, payload: sensorPayload()).withSlices { _, object in
                 let operation = ProtocolLocalOperation.advertise(sourceID: SensorNodeIdentity.agent, payload: object)
                 precondition(sendSensorOperation(operation, runtime: &firmware, carrier: capabilities.carrier,
-                                                 topic: &topic, topicCapacity: 128, nowMS: tick))
+                                                 topic: &topic, topicCapacity: 128, nowMS: tick) == .sent)
                 precondition(publications.count == 2)
                 precondition(observer.send(operation, nowMS: tick) == .accepted)
                 observer.drain { _ in }
@@ -147,7 +147,7 @@ private func runDiscover(_ capabilities: EmbeddedCapabilities) {
                 payload: &payload, payloadLength: frame.payload.count, payloadCapacity: 512,
                 name: sensorNodeSlice("probe"), platform: capabilities.platform, carrier: capabilities.carrier,
                 runtime: &firmware, counters: &counters, nowMS: tick
-            ))
+            ) != .failed)
         }
         precondition(firmware.actionCount == 0 && observer.actionCount == 0)
         report(["admitted": admitted, "outcome": outcome, "deliveries": deliveries,
@@ -163,6 +163,7 @@ enum SensorConformance {
         case "discover": withCarrier(runDiscover)
         case "boundaries": withCarrier(runBoundaries)
         case "encoding": withCarrier(runEncoding)
+        case "publishing": runPublishing()
         default: preconditionFailure("unknown sensor probe")
         }
     }

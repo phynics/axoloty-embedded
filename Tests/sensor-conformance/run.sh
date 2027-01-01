@@ -22,7 +22,7 @@ plugin=$(node -p 'const m = require(process.argv[1]).staticRuntimeMacro; m.execu
 # The startup macro generates an ABI entry we never call. Keep the actual
 # profile selection, runtime and frame handler, including file-private access.
 sed '/^@EmbeddedApplication$/d' "$app/SensorNodeApplication.swift" > "$work/Application.swift"
-cat "$app/SensorNodeSession.swift" "$here/Discover.swift" "$here/Boundaries.swift" "$here/Encoding.swift" > "$work/Session.swift"
+cat "$app/SensorNodeSession.swift" "$here/Discover.swift" "$here/Boundaries.swift" "$here/Encoding.swift" "$here/Publishing.swift" > "$work/Session.swift"
 python3 Tools/validate-composition.py --repo-root "$PWD" --app-manifest "$app/../app.json" \
     --emit-requirements "$work/Requirements.swift" >&2
 for transport in zenoh mqtt; do
@@ -53,6 +53,7 @@ for transport in zenoh mqtt; do
         Sources/EmbeddedCapabilities/{EmbeddedCapabilities,EmbeddedApplicationDefinition,EmbeddedRequirements}.swift \
         "${validator%/*}/DiscoverInterest.swift" "$work"/*.swift "$app"/SensorNode{Messages,Metrics}.swift "$out"/*.o -o "$out/probe"
     "$out/probe" "$transport" encoding >&2
+    "$out/probe" "$transport" publishing >&2
 done
 if [[ ${1:-} == --encoding ]]; then exit 0; fi
 node "$here/check.mjs" --run "$work" "$report"

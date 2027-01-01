@@ -31,3 +31,8 @@
 // passes a short wait and treats false as "no router is connected".
 bool axoloty_transport_lock_within(const z_loaned_session_t *session, uint32_t wait_ms);
 void axoloty_transport_unlock(const z_loaned_session_t *session);
+
+#ifdef AXOLOTY_BACKGROUND_PUBLISH
+// A worker must discard offers queued before or during a reopen attempt.
+unsigned axoloty_transport_generation(void);
+#endif

@@ -18,7 +18,7 @@
 #
 # This is a host check. It is not a device result.
 #
-# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only]
+# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only | --try-publish-only]
 #
 # Exit status: 0 passed, 1 failed, 69 required tool or input missing.
 
@@ -31,14 +31,14 @@ transport_main="$repo_root/Transports/zenoh-pico/main"
 component="$repo_root/Platforms/esp32c6-idf/components/zenoh_pico"
 bounds_include="$repo_root/Tests/host-carrier-bounds/include"
 
-# After Core preparation, neither short form needs Swift or the host publisher.
-# --receive-only needs no router either.
+# After Core preparation, the focused checks need no Swift or the host publisher.
+# Only --reconnect-only needs a router among the focused checks.
 only=$*
 case "$only" in
     "") extra_tools="swift curl unzip pkg-config" ;;
-    --receive-only) extra_tools="" ;;
+    --receive-only|--try-publish-only) extra_tools="" ;;
     --reconnect-only) extra_tools="curl unzip" ;;
-    *) echo "usage: $0 [--receive-only | --reconnect-only]" >&2; exit 64 ;;
+    *) echo "usage: $0 [--receive-only | --reconnect-only | --try-publish-only]" >&2; exit 64 ;;
 esac
 for tool in clang cmake node python3 git tar $extra_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
@@ -208,6 +208,17 @@ compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
 # The redirected calls in the library need this one in every program.
 compile transport-lock.o -c "$component/transport_lock.c"
+if [ -z "$only" ] || [ "$only" = --try-publish-only ]; then
+    compile try-publish "$harness/try-publish.c" "$transport_main/zenoh_try_publish.c" \
+        -I "$repo_root/Interop" -DAXOLOTY_TRY_PUBLISH=1 -DAXOLOTY_BACKGROUND_PUBLISH=1 \
+        "$transport_main/axoloty_carrier_v1.c" \
+        "$component/transport_lock.c" -Wl,--wrap=_z_send_n_msg,--wrap=_z_link_send_wbuf \
+        -Wl,--wrap=send,--wrap=_z_new_transport,--wrap=axoloty_transport_lock_within \
+        "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
+        "$pico_library" -lpthread -lrt -lm
+    "$backend/try-publish"
+    [ "$only" != --try-publish-only ] || exit 0
+fi
 # Drive the callback directly so the failed allocation can only belong to
 # the conversion. Leave the shared library and the other tests untouched.
 compile receive-sample "$harness/receive-sample.c" -Wl,--wrap=z_malloc \

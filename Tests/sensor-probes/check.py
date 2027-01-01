@@ -12,7 +12,8 @@ if sys.argv[1] == "zenoh":
     assert reserved["framesAdmitted"] == 6 and reserved["framesDropped"] == 2
     admitted, dropped, oversized = 6, 2, 1
 else:
-    admitted, dropped, oversized = 9, 1, 4
+    # The MQTT loopback test also queues two mismatches and the matching echo.
+    admitted, dropped, oversized = 12, 1, 4
 
 sample, end, restart, failed = records
 for row in records:

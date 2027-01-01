@@ -34,6 +34,14 @@ void axoloty_transport_unlock(const z_loaned_session_t *session) {
     _z_session_transport_mutex_unlock(_Z_RC_IN_VAL(session));
 }
 
+#ifdef AXOLOTY_BACKGROUND_PUBLISH
+static unsigned generation;
+
+unsigned axoloty_transport_generation(void) {
+    return __atomic_load_n(&generation, __ATOMIC_ACQUIRE);
+}
+#endif
+
 // One reopen attempt: the open, the replay and the cleanup after a failed
 // replay. zenoh-pico locks the open only, and retries a failed replay at once.
 // On a single core that starves every task of lower priority.
@@ -43,6 +51,9 @@ _z_fut_fn_result_t axoloty_transport_reopen(void *transport, _z_executor_t *exec
     if (_Z_RC_IS_NULL(&session)) return _z_fut_fn_result_ready();
     _z_session_transport_mutex_lock(_Z_RC_IN_VAL(&session));
     _z_fut_fn_result_t result = _z_client_reopen_task_fn(transport, executor);
+#ifdef AXOLOTY_BACKGROUND_PUBLISH
+    __atomic_fetch_add(&generation, 1, __ATOMIC_RELEASE);
+#endif
     _z_session_transport_mutex_unlock(_Z_RC_IN_VAL(&session));
     _z_session_rc_drop(&session);
     return result._status == _Z_FUT_STATUS_RUNNING ? _z_fut_fn_result_wake_up_after(REOPEN_RETRY_MS) : result;

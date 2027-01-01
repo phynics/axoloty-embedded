@@ -94,7 +94,7 @@ mkdir -p "$build_dir" "$evidence_dir" "$proof_root"
 # generated ESP-IDF project. Clearing them prevents a failed retry from being
 # mistaken for a successful build.
 rm -f "$evidence_dir/build-provenance.json" "$evidence_dir/axoloty-swift.bin" \
-    "$evidence_dir/release-manifest.json" \
+    "$evidence_dir/release-manifest.json" "$evidence_dir/experimental-publishing.txt" \
     "$evidence_dir/linked-static-storage-budget.json" \
     "$evidence_dir/static-storage-policy.json"
 rm -rf "$build_project_dir"
@@ -218,6 +218,11 @@ case "$qualification_scenario" in
     *) echo "error: AXOLOTY_QUALIFICATION_CARRIER_SCENARIO must be a boolean" >&2; exit 64 ;;
 esac
 
+export AXOLOTY_EXPERIMENTAL_PUBLISHING=${AXOLOTY_EXPERIMENTAL_PUBLISHING:-off}
+case "$AXOLOTY_EXPERIMENTAL_PUBLISHING" in
+    off|direct|both) ;;
+    *) echo "error: AXOLOTY_EXPERIMENTAL_PUBLISHING must be off, direct or both" >&2; exit 64 ;;
+esac
 heap_trace_calibration=${AXOLOTY_HEAP_TRACE_CALIBRATION:-0}
 case "$heap_trace_calibration" in
     1|ON|on|TRUE|true) heap_trace_calibration=ON ;;
@@ -241,6 +246,7 @@ if [ ! -f "$build_dir/CMakeCache.txt" ] ||
         -D AXOLOTY_REPOSITORY_ROOT="$AXOLOTY_REPOSITORY_ROOT" \
         -D AXOLOTY_PROFILE_DIR="$AXOLOTY_PROFILE_DIR" \
         -D AXOLOTY_QUALIFICATION_CARRIER_SCENARIO="$qualification_scenario" \
+        -D AXOLOTY_EXPERIMENTAL_PUBLISHING="$AXOLOTY_EXPERIMENTAL_PUBLISHING" \
         -D AXOLOTY_HEAP_TRACE_CALIBRATION="$heap_trace_calibration" \
         -D AXOLOTY_EMBEDDED_MACRO_PLUGIN="$AXOLOTY_EMBEDDED_MACRO_PLUGIN" \
         -D AXOLOTY_REPOSITORY_ROOT="$AXOLOTY_REPOSITORY_ROOT" \
@@ -264,6 +270,7 @@ idf.py -B "$build_dir" -D SDKCONFIG="$sdkconfig" \
     -D AXOLOTY_REPOSITORY_ROOT="$AXOLOTY_REPOSITORY_ROOT" \
     -D AXOLOTY_PROFILE_DIR="$AXOLOTY_PROFILE_DIR" \
     -D AXOLOTY_QUALIFICATION_CARRIER_SCENARIO="$qualification_scenario" \
+    -D AXOLOTY_EXPERIMENTAL_PUBLISHING="$AXOLOTY_EXPERIMENTAL_PUBLISHING" \
     -D AXOLOTY_HEAP_TRACE_CALIBRATION="$heap_trace_calibration" \
     -D AXOLOTY_EMBEDDED_MACRO_PLUGIN="$AXOLOTY_EMBEDDED_MACRO_PLUGIN" \
     -D AXOLOTY_REPOSITORY_ROOT="$AXOLOTY_REPOSITORY_ROOT" \
@@ -310,6 +317,21 @@ if [ "$wire_profile" = axoloty1CBOR ]; then
     echo "wire profile axoloty1CBOR: the linked image carries no _JSONCore"
 fi
 
+# Refuse a stale configuration when reusing the same build directory.
+grep -qx "AXOLOTY_EXPERIMENTAL_PUBLISHING:STRING=$AXOLOTY_EXPERIMENTAL_PUBLISHING" "$build_dir/CMakeCache.txt" || {
+    echo "error: AXOLOTY_EXPERIMENTAL_PUBLISHING cache mismatch" >&2
+    exit 1
+}
+if [ "$AXOLOTY_EXPERIMENTAL_PUBLISHING" != off ]; then
+    printf '%s\n' "$AXOLOTY_EXPERIMENTAL_PUBLISHING" > "$evidence_dir/experimental-publishing.txt"
+    symbols=$(riscv32-esp-elf-nm "$build_dir/axoloty-swift.elf")
+    for hook in axoloty_transport_reopen __wrap__z_send_n_msg __wrap__z_link_send_wbuf; do
+        printf '%s\n' "$symbols" | grep -q " T ${hook}$" || {
+            echo "error: missing experimental publish hook for $hook" >&2
+            exit 1
+        }
+    done
+fi
 cp "$artifact" "$evidence_dir/axoloty-swift.bin"
 
 # Report the linked image's sizes beside the artifact, where the release
@@ -319,6 +341,11 @@ cp "$artifact" "$evidence_dir/axoloty-swift.bin"
 node "$script_dir/write-size-report.mjs" "$build_dir/axoloty-swift.elf" "$artifact" \
     "$platform_dir/partitions.csv" "$AXOLOTY_PROFILE_DIR/profile.json" \
     "$evidence_dir/static-storage-policy.json" "$report" "$sdkconfig" "$AXOLOTY_NETWORK_STATE" "$build_dir/size.json"
+
+if [ "$AXOLOTY_EXPERIMENTAL_PUBLISHING" != off ]; then
+    echo "Experimental publishing ($AXOLOTY_EXPERIMENTAL_PUBLISHING). No release provenance or manifest."
+    exit 0
+fi
 
 node "$script_dir/write-provenance.mjs" \
     "$report" "$artifact" "$evidence_dir/build-provenance.json" \
