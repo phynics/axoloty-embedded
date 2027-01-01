@@ -11,8 +11,9 @@ on a board, and
 [#237](https://github.com/phynics/axoloty-embedded/issues/237) moved its rig
 into this repository.
 
-Every result of this trial is engineering evidence. The trial writes no
-evidence record under `docs/evidence/` and qualifies no release.
+The rig measures a probe image. It writes no release evidence record.
+The Zenoh sensor's [recovery check](#qualify-the-zenoh-sensor) requires
+both a complete replay and a separate run on the release image.
 
 ## Status of #204
 
@@ -34,11 +35,10 @@ time and experimental publishing off. The router trace has SHA-256
 [#204 evidence record](evidence/sensor-trial-204.md) links the normalized
 traces and gives their checksums and replay commands.
 
-The persistent-observer trial is the claim for 100 router outages. The
-release check `sensor-node-recovery-cycles` still runs the older
-[recovery script](../Tests/embedded/run-sensor-node.sh), and it emits no
-trace that the judge accepts. The series measured the teardown path of that
-commit. A change of that path needs a new series.
+The historical series measured the teardown path at that commit. Its
+normalized trace lacks the tracked rig's declaration and independent
+subscriber journal. It cannot satisfy `sensor-node-recovery-cycles` for a
+new candidate. The pilot below cannot satisfy the 100-cycle claim either.
 
 ## Tracked rig pilot
 
@@ -96,8 +96,9 @@ board --Wi-Fi--> access point --> host: evidence gate --> zenohd (loopback)
   for the subscriber before reopening the gate. This wait counts against
   the recovery deadline. The live run fails if any admitted request lacks
   a subscriber sample with the same source and correlation ID, or a sample
-  lacks a wire capture. Replay checks the wire trace alone. Keep the live
-  report and request ledger with the trace.
+  lacks a wire capture. Plain trace replay checks the wire trace alone.
+  Qualification also reads the subscriber journal and checks the live
+  report and request ledger.
 - **Observers.** [Observer](../Tests/sensor-trial-observer/Sources/Observer/Observer.swift)
   is a Core 1.10.0 host that watches the sensor and writes one JSON line per
   event. A runs for the whole trial. The driver starts a new B after each
@@ -225,6 +226,71 @@ To stop a run early, send `SIGINT` once or create the file that
 | `verdict.json`, `requests.json` | the verdict of the saved trace and the request accounting |
 | `report.json` | the summary, with `qualification: false` and the trace digest |
 
+## Qualify the Zenoh sensor
+
+Use one clean Embedded commit and its locked Core for the rig, the probe
+build and the release build. Use the same physical board for both runs.
+The current check covers synchronous publishing and session teardown.
+A change of firmware revision needs a new series, even if the binary
+happens to be identical.
+
+1. Run the full router series above. Require exit 0 and verified flash
+   restoration. Retain the entire output directory privately. Preserve
+   the probe build directory and its sibling `working-evidence` **before**
+   a release build can overwrite them. Use separate scratch directories or
+   copy the proof directory to private storage. Preserve `tools.json` and
+   the exact four files it names. You can relocate the paths in a copy of
+   `tools.json` without modifying the binaries or wrapper.
+2. At capture time, record the digest below in your independent run log.
+   Use the actual output and probe proof directories. The digest binds
+   the live report (including both trace and journal digests), rig pins,
+   board, image and build provenance. Keep these files byte-for-byte.
+   A checksum detects substitution against that log. It cannot authenticate
+   the operator or a newly assembled bundle.
+
+    ```bash
+    set -o pipefail
+    out=NEW_DIRECTORY
+    proof="${AXOLOTY_SCRATCH:-.axoloty}/firmware-esp32c6-sensor-node-zenoh"
+    cat "$out/trial/report.json" "$out/trial/manifest.json" \
+        "$out/board/original.json" "$out/image.sha256" \
+        "$proof/working-evidence/build-provenance.json" | sha256sum
+    ```
+
+3. From the clean candidate root, export the following values for the
+   offline check and keep them set for qualification. Use the six-byte
+   base MAC that `trial.py` checked. Supply the recorded digest from step 2.
+
+    ```bash
+    export SENSOR_TRIAL_RUN=/private/series
+    export SENSOR_TRIAL_PROOF=/private/probe-proof
+    export SENSOR_TRIAL_TOOLS=/private/rig/tools.json
+    export SENSOR_TRIAL_SHA256='<64 lowercase hex digits from the run log>'
+    export SENSOR_EXPECTED_MAC='<six pairs separated by colons>'
+    heavy node Tests/embedded/sensor-trial/qualify.mjs
+    ```
+
+   This command prints a replay summary and touches no board. It checks the
+   build and rig pins, replays the full declared router claim with
+   `judgeTrial`, compares the saved verdict, checks the boot and attachments,
+   and rebuilds the request ledger from the journal. Every admitted Discover,
+   including startup and unanswered requests, needs a matching relay capture
+   and subscriber sample with the same source and correlation in that window.
+   Missing inputs, a failed live run or a disagreement fail the check.
+   For a historical audit, invoke the checker by absolute path from a clean
+   checkout of the measured commit. That audit writes no evidence record.
+
+4. Unset `AXOLOTY_SENSOR_PROBES` and use the normal
+   [sensor qualification environment](../Tests/embedded/qualify-sensor-node.sh).
+   The [release runner](../Tests/embedded/run-sensor-node.mjs) repeats the
+   replay before flashing for its 100-cycle check. It still requires the
+   release image to pass every legacy outage, observer and heap check.
+   Only a passing pair records `persistentTrial` alongside the release
+   measurements. The two image hashes stay separate. The manifest writer
+   and validator require that summary and its binding to the release run.
+   They read the tracked record, so keep the private inputs for independent
+   replay. Never commit the journal, board backup or build directory.
+
 ## Judge a saved trace
 
 The judge decides a declared claim: a fault kind and a cycle count. The
@@ -258,7 +324,7 @@ board.
 | Check | Command | Covers |
 |---|---|---|
 | `build:sensor-trial-controls` | `Tests/embedded/run-sensor-trial-controls.sh` | concurrent capture, 96 controls and saved trace replay |
-| `build:sensor-trial` | `Tests/embedded/sensor-trial/check.sh` | declared claims and the rig's trace assembly, serial adapter, port reader, access point cut and flash save and restore |
+| `build:sensor-trial` | `Tests/embedded/sensor-trial/check.sh` | declared claims, qualification replay, the rig's trace assembly, serial adapter, port reader, access point cut and flash save and restore |
 | `build:sensor-probes` | `Tests/sensor-probes/check.sh` | the [probe build option](../Tests/sensor-probes/README.md) |
 | `build:sensor-trial-rehearsal` | `Tests/embedded/sensor-trial/rig/rehearse.sh` | one rehearsed cycle |
 
@@ -426,4 +492,4 @@ device. Only a run on a board measures recovery, and that run covers one
 board, one topology and one image. The trial asserts no lossless delivery.
 The power cut remains open. The [#202 application comparison](https://github.com/phynics/axoloty-embedded/pull/235)
 met its one-reader target on the host with the experimental Core preview.
-Keep this engineering evidence separate from release checks.
+The host comparison supplies no device evidence.

@@ -759,6 +759,12 @@ writeEvidenceRecord(record, output, { withheldDir: output + ".withheld" });
                     write_json(recovery, data)
 
                 write_recovery([270000] * 90 + [268976] * 10)
+                trial = {"fault": "router", "cycles": 100, "admitted": 201, "device": "unit-0",
+                         "firmwareRevision": REVISION, "coreRevision": LOCK["revision"], "releaseSHA256": image,
+                         "probeSHA256": "1" * 64, "bundleSHA256": "2" * 64, "traceSHA256": "3" * 64,
+                         "eventsSHA256": "4" * 64}
+                legacy = json.loads(recovery.read_text(encoding="utf-8"))
+                write_json(recovery, {**legacy, "persistentTrial": trial})
             qualified = sensor_manifest()
             write_json(published, qualified)
             require(run(repo, published, "--require-qualified"), 0, "%s: three passed records on the release image were refused" % profile)
@@ -780,6 +786,20 @@ writeEvidenceRecord(record, output, { withheldDir: output + ".withheld" });
 
             if transport == "zenoh-pico":
                 valid = recovery.read_text(encoding="utf-8")
+                for change in (None, {"fault": "wifi"}, {"cycles": 1}, {"device": "other"}, {"admitted": 200},
+                               {"firmwareRevision": OLD_REVISION}, {"coreRevision": OLD_REVISION},
+                               {"probeSHA256": image}, {"releaseSHA256": "e" * 64}, {"eventsSHA256": None}):
+                    write_json(recovery, legacy if change is None else {**legacy, "persistentTrial": {**trial, **change}})
+                    refuse(forged(), "invalid persistent trial was accepted", "matching persistent router trial")
+                write_json(recovery, {**legacy, "firmwareRevision": OLD_REVISION,
+                                      "persistentTrial": {**trial, "firmwareRevision": OLD_REVISION}})
+                refuse(forged(), "earlier trial with identical release bytes passed", "matching persistent router trial")
+                recovery.write_text(valid, encoding="utf-8")
+                changed = sensor_manifest()
+                for entry in changed["qualification"]["evidence"]:
+                    if entry["check"] == "sensor-node-recovery-cycles":
+                        entry["persistentTrial"]["traceSHA256"] = "5" * 64
+                refuse(changed, "different replay cited by manifest", "matching persistent router trial")
                 for values in ([270000] * 6, [270000] * 90 + [268975] * 10, [None] * 100):
                     write_recovery(values)
                     refuse(forged(), "invalid recovery measurements were accepted", "100 recoveries")

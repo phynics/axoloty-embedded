@@ -310,6 +310,21 @@ def recovery_heap_passes(metrics):
             and statistics.median(values[:10]) - statistics.median(values[-10:]) <= 1024)
 
 
+def persistent_trial_matches(record, revision):
+    """The probe series supplements the release run on the same unit and commit."""
+    trial = record.get("persistentTrial")
+    return (isinstance(trial, dict) and trial.get("fault") == "router"
+            and type(trial.get("cycles")) is int and trial["cycles"] == 100
+            and type(trial.get("admitted")) is int and 201 <= trial["admitted"] <= 2**53 - 1
+            and trial.get("device") == record.get("device")
+            and trial.get("firmwareRevision") == record.get("firmwareRevision") == revision
+            and trial.get("coreRevision") == record.get("coreRevision")
+            and trial.get("releaseSHA256") == record.get("firmwareSHA256")
+            and trial.get("probeSHA256") != record.get("firmwareSHA256")
+            and all(isinstance(trial.get(key), str) and HEX64.fullmatch(trial[key])
+                    for key in ("probeSHA256", "bundleSHA256", "traceSHA256", "eventsSHA256")))
+
+
 def validate_evidence(record, path):
     """Return a list of problems, mirroring docs/evidence.md."""
     problems = []
@@ -701,9 +716,12 @@ def validate(repo_root, manifest_path, require_qualified, allow_revoked):
             continue
         record = load(candidate)
         if (status == "qualified" and profile_name == "esp32c6-sensor-node-zenoh"
-                and record.get("check") == "sensor-node-recovery-cycles"
-                and not recovery_heap_passes(record.get("runtimeResourceMetrics"))):
-            problems.append("%s needs 100 recoveries in one boot with at most 1024 B of heap loss" % relative)
+                and record.get("check") == "sensor-node-recovery-cycles"):
+            if not recovery_heap_passes(record.get("runtimeResourceMetrics")):
+                problems.append("%s needs 100 recoveries in one boot with at most 1024 B of heap loss" % relative)
+            if (not persistent_trial_matches(record, embedded.get("sha"))
+                    or entry.get("persistentTrial") != record.get("persistentTrial")):
+                problems.append("%s needs a matching persistent router trial" % relative)
         for problem in validate_evidence(record, relative):
             problems.append(problem)
         # docs/evidence.md: only a device record carries the compatibility

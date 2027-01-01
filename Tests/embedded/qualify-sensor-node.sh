@@ -16,6 +16,8 @@
 #   AXOLOTY_WIFI_SSID, AXOLOTY_WIFI_PASSWORD, and AXOLOTY_ZENOH_HOST or
 #   AXOLOTY_MQTT_HOST            the network settings to write to the board.
 #   ZENOH_C_DIR                  a zenoh-c install, for a Zenoh profile.
+#   SENSOR_TRIAL_RUN, SENSOR_TRIAL_PROOF, SENSOR_TRIAL_TOOLS, SENSOR_TRIAL_SHA256
+#                                Zenoh only, see docs/sensor-trial.md.
 #   AXOLOTY_SCRATCH              optional.
 #
 # Exit status: 0 all passed, 1 a check failed, 64 bad usage, 69 a capability is

@@ -17,6 +17,7 @@ node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)
     exit 69
 }
 node "$here/test-declared.mjs"
+node "$here/test-qualify.mjs"
 node "$here/rig/test-trace.mjs"
 node --test "$here/rig/test-serial.mjs"
 node "$here/rig/test-wifi.mjs"
