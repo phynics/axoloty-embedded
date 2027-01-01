@@ -254,7 +254,14 @@ if [ ! -f "$build_dir/CMakeCache.txt" ] ||
         -D AXOLOTY_APPLICATION_DIR="$AXOLOTY_APPLICATION_DIR" \
         -D AXOLOTY_TRANSPORT_DIR="$AXOLOTY_TRANSPORT_DIR" \
         -D AXOLOTY_PREPARATION_REPORT="$report" \
-        set-target esp32c6 >> "$evidence_dir/build.log" 2>&1
+        set-target esp32c6 >> "$evidence_dir/build.log" 2>&1 || {
+        # A configure error lands in the log file only. Print it, or the build
+        # fails here with no reason on the console.
+        configure_status=$?
+        cat "$evidence_dir/build.log"
+        echo "error: ESP-IDF configuration failed; see $evidence_dir/build.log" >&2
+        exit "$configure_status"
+    }
 fi
 
 # Record the selection once the directory holds a CMake cache: IDF refuses to
