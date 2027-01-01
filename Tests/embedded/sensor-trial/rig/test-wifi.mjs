@@ -24,6 +24,21 @@ for (const fail of [false,true]) {
   }
   assert.deepEqual(calls,['down','up']);
 }
+// A down request can fail after taking effect. A failed up must be
+// retried, and a failed retry must not cause an unbounded loop.
+for (const fail of ['down','up','both-ups']) {
+  const calls = [];
+  let n = 10;
+  const env = { now:() => n, log() {}, limits, check() {} };
+  const request = async action => {
+    calls.push(action);
+    if ((action === fail && calls.length <= 2) || (action === 'up' && fail === 'both-ups'))
+      throw Error('control failed');
+  };
+  await assert.rejects(wifiFault(env,{},{ exitCode:null,signalCode:null },{ audit:() => ({ open:true }) },
+    request,async ms => { n += ms; }),/control failed/);
+  assert.deepEqual(calls,fail === 'down' ? ['down','up'] : ['down','up','up']);
+}
 // A stopped router or a closed gate is not an access point cut.
 for (const broken of [{ exitCode:1,signalCode:null },{ exitCode:null,signalCode:'SIGTERM' }]) {
   const calls = [];

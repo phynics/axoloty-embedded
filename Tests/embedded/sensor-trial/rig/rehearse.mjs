@@ -114,6 +114,8 @@ assert.deepEqual(trace.declared,declared);
 assert.equal(verdict.passed,true,JSON.stringify(verdict));
 assert.equal(verdict.cycles.length,1);
 assert.deepEqual(requests.missing,[]);
+assert.deepEqual(requests.unobserved,[]);
+assert.deepEqual(requests.unmatchedSamples,[]);
 assert.equal(judgeTrial(trace).reason,'declaration');
 console.log('loopback rehearsal passed: one router cycle, A '+verdict.worst.A.elapsed+' ms, B '+verdict.worst.B.elapsed+
   ' ms; real driver, observers, zenohd and judge; synthetic device, no device evidence');

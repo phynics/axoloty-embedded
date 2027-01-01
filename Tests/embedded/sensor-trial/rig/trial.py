@@ -212,9 +212,12 @@ class Board:
     def identify(self):
         """Refuses any board but the declared one, before every write."""
         text = self.tool("flash_id")
-        if self.mac.lower() not in text.lower() or "ESP32-C6" not in text:
+        # The C6 also prints an eight-byte MAC. Only a complete six-byte
+        # MAC line can identify the board, never a prefix of the longer one.
+        matches = re.findall(r"(?im)^(?:BASE )?MAC:[ \t]*((?:[0-9a-f]{2}:){5}[0-9a-f]{2})[ \t]*\r?$", text)
+        if len(matches) != 1 or matches[0].lower() != self.mac.lower() or "ESP32-C6" not in text:
             raise Refusal("the connected board is not the ESP32-C6 that AXOLOTY_TRIAL_BOARD_MAC names")
-        return text
+        return {"chip": "ESP32-C6", "mac": matches[0].lower(), "span": self.span}
 
     def read(self, path):
         path.unlink(missing_ok=True)
@@ -225,12 +228,13 @@ class Board:
         return data
 
     def save(self):
-        (self.work / "identity.txt").write_text(self.identify(), encoding="utf-8")
         if self.backup.exists():
             raise Refusal("a saved flash already exists; run `trial.py restore` first")
+        identity = self.identify()
         partial = self.work / "original.partial"
         data = self.read(partial)
-        (self.work / "original.sha256").write_text(sha256(data) + "\n", encoding="utf-8")
+        record = {"board": identity, "sha256": sha256(data)}
+        (self.work / "original.json").write_text(json.dumps(record) + "\n", encoding="utf-8")
         partial.rename(self.backup)
         return data
 
@@ -251,19 +255,20 @@ class Board:
         """Writes the saved flash back. Deletes the copy only after a full match."""
         if not self.backup.is_file():
             raise NotRestored("no saved flash in %s" % self.work)
-        original = self.backup.read_bytes()
-        recorded = (self.work / "original.sha256").read_text(encoding="utf-8").strip()
-        if len(original) != self.span or sha256(original) != recorded:
-            raise NotRestored("the saved flash in %s is damaged; do not delete it" % self.work)
         try:
-            self.identify()
+            original = self.backup.read_bytes()
+            record = json.loads((self.work / "original.json").read_text(encoding="utf-8"))
+            if not isinstance(record, dict) or len(original) != self.span or sha256(original) != record.get("sha256"):
+                raise Refusal("the saved flash or its record is damaged")
+            if self.identify() != record.get("board"):
+                raise Refusal("the saved flash belongs to another board or flash span")
             self.tool("write_flash", "0", self.backup, timeout=600)
             readback = self.work / "readback.bin"
             try:
                 same = self.read(readback) == original
             finally:
                 readback.unlink(missing_ok=True)
-        except (RuntimeError, Refusal, subprocess.TimeoutExpired, OSError) as error:
+        except (RuntimeError, Refusal, subprocess.TimeoutExpired, OSError, ValueError) as error:
             raise NotRestored("%s; the saved flash stays in %s" % (error, self.backup)) from error
         if not same:
             raise NotRestored("the readback differs; the saved flash stays in %s" % self.backup)
@@ -303,10 +308,11 @@ def drive(values, cycles, fault, out, sizes_path):
         return 1
     finally:
         if process.poll() is None:
-            # The driver closes its observers and the router on SIGTERM.
+            # Allow an in-flight AP command and a cleanup attempt (30 s
+            # each), then the driver closes its observers and router.
             process.terminate()
             try:
-                process.wait(timeout=30)
+                process.wait(timeout=90 if fault == "wifi" else 30)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)

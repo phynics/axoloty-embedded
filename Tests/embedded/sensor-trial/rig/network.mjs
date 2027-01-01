@@ -164,7 +164,7 @@ export async function launch({ port, router, start, wait, log }) {
   return p;
 }
 
-export async function outage(env, w, prior, gate) {
+export async function outage(env, w, prior, gate, beforeRelease) {
   const { now, stop, log, check, port, limits } = env;
   w.stop = now();
   const exiting = stop(prior); // issues SIGTERM synchronously to the owned PID
@@ -184,6 +184,9 @@ export async function outage(env, w, prior, gate) {
   log('start', { start:w.start });
   const router = await launch(env);
   w.t0 = now();
+  // Charge subscriber startup to the recovery budget. A may reconnect
+  // immediately on release, so start capturing before opening the gate.
+  await beforeRelease?.();
   Object.assign(w, gate.release(), { startSucceeded:true });
   log('released', { ...w, ...gate.audit() });
   return router;

@@ -11,7 +11,7 @@ const run = promisify(execFile);
 
 export function accessPoint(command) {
   if (!command) throw Error('AXOLOTY_TRIAL_AP_CONTROL names no access point control');
-  return action => run(command,[action],{ timeout:30000 });
+  return action => run(command,[action],{ timeout:30000,killSignal:'SIGKILL' });
 }
 
 export async function wifiFault(env, w, router, gate, request, sleep = pause) {
@@ -26,11 +26,11 @@ export async function wifiFault(env, w, router, gate, request, sleep = pause) {
   w.fault = 'wifi';
   w.stop = now();
   log('wifi-stop',{ at:w.stop });
-  let restoring = false;
-  await request('down');
-  w.down = now();
-  log('wifi-down',{ at:w.down });
+  let restored = false;
   try {
+    await request('down');
+    w.down = now();
+    log('wifi-down',{ at:w.down });
     while (now() <= w.down+hold) {
       live();
       await sleep(Math.min(500,Math.max(1,w.down+hold+1-now())));
@@ -38,8 +38,8 @@ export async function wifiFault(env, w, router, gate, request, sleep = pause) {
     live();
     w.start = now();
     log('wifi-start',{ at:w.start });
-    restoring = true;
     await request('up');
+    restored = true;
     w.t0 = now();
     w.earliestRestoration = w.start;
     w.latestRestoration = w.t0;
@@ -49,7 +49,8 @@ export async function wifiFault(env, w, router, gate, request, sleep = pause) {
     if (w.t0 >= w.deadline) throw Error('Wi-Fi activation exceeded observation budget');
     return router;
   } finally {
-    // A failed cut must not leave the access point down.
-    if (!restoring) await request('up');
+    // A timed-out command may have changed the AP. Try once more to
+    // restore it, while keeping the original cut a failed trial.
+    if (!restored) await request('up');
   }
 }

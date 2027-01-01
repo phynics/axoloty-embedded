@@ -25,7 +25,8 @@ function declaredBy(options) {
   const declared = { ...routerSeries };
   for (let i = 0; i < options.length; i += 2) {
     if (options[i] === "--fault" && faults.includes(options[i + 1])) declared.fault = options[i + 1];
-    else if (options[i] === "--cycles" && /^[1-9][0-9]{0,2}$/.test(options[i + 1])) declared.cycles = Number(options[i + 1]);
+    else if (options[i] === "--cycles" && /^[1-9][0-9]*$/.test(options[i + 1]) &&
+             Number(options[i + 1]) <= limits.cycles) declared.cycles = Number(options[i + 1]);
     else {
       // Keep a bad claim apart from a rejected trace, which exits 1.
       console.error(usage);

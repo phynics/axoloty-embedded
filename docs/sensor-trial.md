@@ -92,7 +92,12 @@ board --Wi-Fi--> access point --> host: evidence gate --> zenohd (loopback)
   stop until zenohd has started, and it records the release time. Its batch
   tap captures each Discover request that an observer sends to the board.
   A read-only [subscriber](../Tests/embedded/zenoh-frame-io.c) captures the
-  same requests a second time.
+  same requests a second time. After a router restart, the driver waits
+  for the subscriber before reopening the gate. This wait counts against
+  the recovery deadline. The live run fails if any admitted request lacks
+  a subscriber sample with the same source and correlation ID, or a sample
+  lacks a wire capture. Replay checks the wire trace alone. Keep the live
+  report and request ledger with the trace.
 - **Observers.** [Observer](../Tests/sensor-trial-observer/Sources/Observer/Observer.swift)
   is a Core 1.10.0 host that watches the sensor and writes one JSON line per
   event. A runs for the whole trial. The driver starts a new B after each
@@ -109,12 +114,16 @@ board --Wi-Fi--> access point --> host: evidence gate --> zenohd (loopback)
   used a NetworkManager hotspot on a second Wi-Fi adapter of the host, with
   a command that ran `nmcli connection down` and `nmcli connection up` and
   then checked the device state. The router, the gate and A stay live
-  during the cut.
+  during the cut. If either command fails, the driver makes one cleanup
+  attempt with `up`. The command must tolerate an already active access
+  point. Check the access point manually if cleanup fails.
 - **Flash.** [trial.py](../Tests/embedded/sensor-trial/rig/trial.py)
   identifies the board by its MAC address and saves the first 2 MiB of its
   flash. It writes the probe image and a settings partition, runs the
   driver, writes the saved flash back, and compares a full readback with the
-  saved copy. It restores the flash also when the trial fails.
+  saved copy. Even after an interrupted run, restore requires the chip,
+  base MAC, saved length and image digest to match the private backup
+  record in `board/original.json`.
 
 `tcp-relay.py` in `Tests/embedded` is the network fault adapter for bench
 faults on a connection: it can refuse, drop, stall or stay silent. The
@@ -195,7 +204,8 @@ To run one access point cut, add `--fault wifi` to the pilot command.
 restored, and 1 when the trial failed and the flash is restored. Exit 64
 names a missing value and 69 a missing tool. Exit 70 means that the flash
 is not restored. The saved copy is then still in `NEW_DIRECTORY/board`.
-Run the following command until it succeeds.
+Keep both `original.bin` and `original.json` private and together. Reconnect
+the original board, check the configured MAC and port, then retry with
 
 ```bash
 Tests/embedded/sensor-trial/rig/trial.py restore --out NEW_DIRECTORY

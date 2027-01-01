@@ -88,8 +88,11 @@ struct Observer {
         let before = now(), dispatchMS = DispatchTime.now().uptimeNanoseconds / 1_000_000
         guard before <= dispatchMS, dispatchMS <= now() else { fail("Core clock mismatch") }
         Task.detached {
-            try? await Task.sleep(for: .seconds(21_600))
-            fail("six-hour observer watchdog")
+            // The driver allows 27,000 seconds for 100 Wi-Fi cuts.
+            // Only the persistent observer spans the entire series.
+            let seconds = args[1] == "A" ? 28_800 : 21_600
+            try? await Task.sleep(for: .seconds(seconds))
+            fail("observer watchdog")
         }
         do {
             let binding = try Binding(endpoint, source: source)

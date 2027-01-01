@@ -114,6 +114,7 @@ try {
   assert.equal(replay(wifi, ["--fault", "wifi", "--cycles", "1"], 0).passed, true);
   assert.equal(replay(wifi, ["--cycles", "1"], 1).reason, "fault kind");
   replay(one, ["--cycles", "0"], 64);
+  replay(one, ["--cycles", "101"], 64);
   replay(one, ["--fault", "power"], 64);
 } finally {
   rmSync(scratch, { recursive: true, force: true });

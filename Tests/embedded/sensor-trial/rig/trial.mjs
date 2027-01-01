@@ -87,6 +87,10 @@ export async function runTrial(options) {
       });
     return peer;
   }
+  async function startAudit(index) {
+    audit = auditPeer(index);
+    await wait(() => audit.ready,12000,'subscriber '+index);
+  }
   async function until(end, predicate = () => false) {
     await wait(() => now() >= end || predicate(),Math.max(1,end-now())+1000,'window');
   }
@@ -110,8 +114,7 @@ export async function runTrial(options) {
     gate = await makeGate(env);
     router = await launch(env);
     log('initial-release',gate.release());
-    audit = auditPeer(0);
-    await wait(() => audit.ready,12000,'initial subscriber');
+    await startAudit(0);
     persistent = observe('A',A,0);
     await wait(() => A.attached,20000,'observer A');
     closeTTY = await options.boot({ sensor, booted:() => data.serial.some(r => r.kind === 'boot'),
@@ -138,10 +141,9 @@ export async function runTrial(options) {
       data.windows.push(w);
       const before = A.events.length;
       router = fault === 'wifi' ? await wifiFault(env,w,router,gate,options.accessPoint)
-        : await outage(env,w,router,gate);
+        : await outage(env,w,router,gate,() => startAudit(index));
       const B = w.B = { events:[],resources:[] };
       const late = observe('B',B,index);
-      if (fault !== 'wifi') audit = auditPeer(index);
       const floor = A.events.findLast(e => e.kind === 'reading' && e.received < w.t0)?.sequence ?? -1;
       // An access point cut is judged from the start of the restoration.
       const deadline = w.deadline ?? w.t0+limits.deadline;
@@ -155,7 +157,6 @@ export async function runTrial(options) {
       if (!B.closed) problem('missing B close '+index);
       const end = w.t0+limits.settle;
       await until(end+100);
-      if (!audit.ready) problem('missing subscriber readiness '+index);
       if (!seal(w,previous+1,end) || problems.length) return;
       previous = end;
     }

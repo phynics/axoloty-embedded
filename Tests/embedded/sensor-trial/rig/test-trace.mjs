@@ -65,6 +65,17 @@ for (const control of controls()) {
     assert.ok(progress(d.A,w.t0,'A',limits));
     assert.ok(progress(w.B,w.t0,'B',limits));
     assert.equal(gaps(t,[]).missing.length,0);
+    assert.deepEqual(gaps(t,d.captures).unobserved,[]);
+    const [first,...rest] = d.captures;
+    assert.deepEqual(gaps(t,rest).unobserved,[first.id]);
+    const wrong = { ...first,source:'wrong' };
+    const report = gaps(t,[wrong,...rest]);
+    assert.deepEqual(report.unobserved,[first.id]);
+    assert.deepEqual(report.unmatchedSamples,[wrong]);
+    for (const field of ['earliestRestoration','latestRestoration','deadline']) {
+      w[field] = d.origin+123;
+      assert.equal(assemble(d).cycles[0][field],123);
+    }
     d.captures.shift();
     assert.equal(gaps(assemble(d),[]).missing.length,1);
     d.publications.shift();

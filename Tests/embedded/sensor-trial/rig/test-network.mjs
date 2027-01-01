@@ -53,7 +53,11 @@ try {
   const a = await traffic('A');
   await env.stop(sub);
   const w = { index:1 };
-  const restart = outage(env,w,r,gate);
+  const restart = outage(env,w,r,gate,async () => {
+    assert.equal(gate.audit().open,false);
+    await peer(endpoint,'axoloty/1/axoloty-embedded/**');
+    assert.equal(gate.audit().open,false);
+  });
   await sleep(250);
   for (const endpoint of Object.values(gate.endpoints)) {
     const c = net.connect(+endpoint.split(':').at(-1),'127.0.0.1');
@@ -63,7 +67,6 @@ try {
   assert.ok(w.start-w.down >= 10000 && w.release >= w.t0 && w.t0 >= w.start);
   assert.equal(journal.filter(x => x.event === 'refused').length >= 3,true);
   assert.ok(w.gateClosed && r.finished && r.pid !== next.pid);
-  await peer(endpoint,'axoloty/1/axoloty-embedded/**');
   await traffic('B');
   assert.equal(tx.length,2);
   const decoded = [];

@@ -27,7 +27,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "--chip":
     flash = Path(state["flash"])
     status = 0
     if command == "flash_id":
-        print("Chip is ESP32-C6 (QFN40)\nMAC: %s\nDetected flash size: 4MB" % state["mac"])
+        print("Chip is ESP32-C6 (QFN40)\nMAC: 02:00:00:00:00:02:00:03\nBASE MAC: %s\nDetected flash size: 4MB" % state["mac"])
     elif command == "read_flash":
         offset, size = int(rest[0], 0), int(rest[1], 0)
         Path(rest[2]).write_bytes(flash.read_bytes()[offset:offset + size])
@@ -154,6 +154,33 @@ with tempfile.TemporaryDirectory() as scratch:
     device.restore()
     assert flash(directory) == original and not device.backup.exists()
 
+    # Configuring a second board cannot redirect an interrupted restore.
+    device, original, directory = board(case("redirect"))
+    device.save()
+    state_path = directory / "state.json"
+    state = json.loads(state_path.read_text())
+    state["mac"] = "02:00:00:00:00:02"
+    state_path.write_text(json.dumps(state))
+    other = trial.Board(__file__, "fake-port", state["mac"], device.work, SPAN)
+    try:
+        other.save()
+        raise AssertionError("another save overwrote the original identity")
+    except trial.Refusal:
+        pass
+    try:
+        other.restore()
+        raise AssertionError("a backup was restored to a different board")
+    except trial.NotRestored as error:
+        assert "another board" in str(error)
+    assert "write_flash" not in log(directory) and device.backup.read_bytes() == original
+    (device.work / "original.json").unlink()
+    try:
+        other.restore()
+        raise AssertionError("a backup without a record was accepted")
+    except trial.NotRestored:
+        pass
+    assert "write_flash" not in log(directory) and device.backup.read_bytes() == original
+
     # A damaged copy is never written back.
     device, original, directory = board(case("damaged"))
     device.save()
@@ -217,4 +244,4 @@ with tempfile.TemporaryDirectory() as scratch:
 
 (nvs_offset, nvs_size), span = trial.layout()
 assert (nvs_offset, nvs_size, span) == (0x9000, 0x6000, SPAN)
-print("trial flash save, restore and settings: 9 board cases passed")
+print("trial flash save, restore and settings: 10 board cases passed")

@@ -10,7 +10,8 @@ function relative(row, fields, origin) {
 }
 const hostFields = ['at','arrival'];
 const eventFields = ['received','committed','applied','arrival'];
-const windowFields = ['stop','down','start','t0','release','settled','end'];
+const windowFields = ['stop','down','start','t0','release','settled','end',
+  'earliestRestoration','latestRestoration','deadline'];
 
 export function assemble({ origin, declared, sizes, windows, A, serial, publications, captures }) {
   const sent = new Map();
@@ -97,6 +98,9 @@ export function progress(reader, t0, role, limits, startup = false, floor = -1) 
 
 export function gaps(trace, samples) {
   const attempts = [], orphan = [], unmatchedSamples = [];
+  const key = request => request.source+'/'+request.id;
+  const counts = new Map();
+  for (const s of samples) counts.set(key(s),(counts.get(key(s)) ?? 0)+1);
   for (const w of [trace.initial,...trace.cycles]) {
     const captures = new Map();
     for (const c of w.captures) {
@@ -110,15 +114,16 @@ export function gaps(trace, samples) {
         const wire = captures.get(e.id) ?? [];
         const answers = events.filter(r => r.kind === 'resolve' && r.id === e.id);
         attempts.push({ cycle:w.index, role, ...e, wire, answers,
-          observedBySubscriber:samples.filter(s => s.id === e.id).length });
+          observedBySubscriber:counts.get(key({ source:w[role].source, id:e.id })) ?? 0 });
         captures.delete(e.id);
       }
     }
     orphan.push(...[...captures.values()].flat());
   }
-  const ids = new Set([...attempts.flatMap(a => a.wire),...orphan].map(c => c.id));
-  for (const s of samples) if (!ids.has(s.id)) unmatchedSamples.push(s);
+  const ids = new Set([...attempts.flatMap(a => a.wire),...orphan].map(key));
+  for (const s of samples) if (!ids.has(key(s))) unmatchedSamples.push(s);
   return { attempts, orphan, unmatchedSamples,
+    unobserved:attempts.filter(a => a.admitted && !a.observedBySubscriber).map(a => a.id),
     missing:attempts.filter(a => a.admitted && !a.wire.length).map(a => a.id),
     unanswered:attempts.filter(a => a.admitted && !a.answers.length).map(a => a.id) };
 }

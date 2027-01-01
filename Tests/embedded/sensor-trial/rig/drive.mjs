@@ -124,12 +124,13 @@ const requests = gaps(saved,result.subscriber);
 json('requests.json',requests);
 const { problems } = result;
 if (requests.unmatchedSamples.length) problems.push('subscriber Discover without matching relay capture');
+if (requests.unobserved.length) problems.push('admitted Discover without subscriber evidence');
 const ok = !problems.length && verdict.passed;
 const report = { kind, qualification:false, declared, completed:verdict.cycles.length, ok,
   verdictPassed:verdict.passed, failedAt:verdict.cycle, reason:verdict.reason, observer:verdict.observer,
   problems, origin:result.data.origin,
   attempts:requests.attempts.length, missing:requests.missing, unanswered:requests.unanswered,
-  unmatchedSamples:requests.unmatchedSamples.length, traceSHA256:sha(bytes),
+  unobserved:requests.unobserved.length, unmatchedSamples:requests.unmatchedSamples.length, traceSHA256:sha(bytes),
   eventsSHA256:sha(fs.readFileSync(join(out,'events.ndjson'))) };
 json('report.json',report);
 console.log(JSON.stringify(report));
