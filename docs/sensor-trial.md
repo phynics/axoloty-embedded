@@ -1,10 +1,230 @@
-# Offline sensor recovery verdict
+# Sensor recovery trial
 
-[Embedded #203](https://github.com/phynics/axoloty-embedded/issues/203)
-checks the router series in the
+The trial measures how one ESP32-C6 sensor node recovers from a network
+fault. Observer A keeps one watch on one sensor boot. A fresh observer B
+joins in every cycle. An offline judge reads the saved trace and decides the
+claim. [Embedded #203](https://github.com/phynics/axoloty-embedded/issues/203)
+added the judge for the router series of the
 [pinned trial](https://github.com/phynics/axoloty/blob/78a6d85c8b9629e0e73ac764a878ecf903a03551/docs/proposals/v2-sensor-trial.md).
-The engineering runner uses Node 24 and writes only to a new directory.
-It has no device, release-record or qualification mode.
+[#204](https://github.com/phynics/axoloty-embedded/issues/204) ran the trial
+on a board, and
+[#237](https://github.com/phynics/axoloty-embedded/issues/237) moved its rig
+into this repository.
+
+Every result of this trial is engineering evidence. The trial writes no
+evidence record under `docs/evidence/` and qualifies no release.
+
+## Status of #204
+
+The results below are from 1 January 2027. The rig that produced them was
+outside the repository. The tracked rig has passed its host rehearsal only.
+Its first run on a board is the pilot of #237.
+
+| Claim | Result |
+|---|---|
+| 100 consecutive router outages | Passed. The router was down for 10,001 to 10,005 ms. Both observers recovered in every cycle. The slowest exchange took 11,302 ms for A (cycle 21) and 11,049 ms for B (cycle 64). A stayed live for 120 s in every cycle. |
+| One 90 s access point cut | Passed. The access point was down for 90,001 ms. Both observers had their own reply and three new readings 12,747 ms after the access point returned. |
+| One power cut | Not measured. Switching off the hub port did not cut the board's power. The case needs a physical power switch. |
+
+The board was an ESP32-C6 rev 0.0 with the `esp32c6-sensor-node-zenoh`
+profile at Embedded `a15dabe`, Core 1.10.0 `0c266148`, Swift 6.4.4,
+ESP-IDF 5.4 and Zenoh 1.10.2. The image had the engineering probes of that
+time and experimental publishing off. The router trace has SHA-256
+`93c89a802231e27dfa7bd0df3b0bd284f32b8a3f944441fdd638f37124c77c86`. The
+trace bundle is not stored in this repository. The issue holds the full
+accounting.
+
+The persistent-observer trial is the claim for 100 router outages. The
+release check `sensor-node-recovery-cycles` still runs the older
+[recovery script](../Tests/embedded/run-sensor-node.sh), and it emits no
+trace that the judge accepts. The series measured the teardown path of that
+commit. A change of that path needs a new series.
+
+## The rig
+
+The rig is one Linux host, one board and one Wi-Fi network.
+
+```text
+board --Wi-Fi--> access point --> host: evidence gate --> zenohd (loopback)
+  |                                         |                |
+  +--USB serial--> serial adapter     batch tap        observers A and B,
+                                                       read-only subscriber
+```
+
+- **Router control.** The [driver](../Tests/embedded/sensor-trial/rig/trial.mjs)
+  starts zenohd 1.10.2 on a loopback port and owns the process. For a router
+  fault the driver stops zenohd, verifies that the port refuses connections
+  for 10 s, and starts zenohd again. The board never reaches zenohd directly.
+- **Evidence gate.** The board connects to the
+  [gate](../Tests/embedded/sensor-trial/rig/network.mjs) on the host's lab
+  address, and the gate forwards to zenohd. The gate stays closed from the
+  stop until zenohd has started, and it records the release time. Its batch
+  tap captures each Discover request that an observer sends to the board.
+  A read-only [subscriber](../Tests/embedded/zenoh-frame-io.c) captures the
+  same requests a second time.
+- **Observers.** [Observer](../Tests/sensor-trial-observer/Sources/Observer/Observer.swift)
+  is a Core 1.10.0 host that watches the sensor and writes one JSON line per
+  event. A runs for the whole trial. The driver starts a new B after each
+  fault.
+- **Serial.** The board's USB Serial/JTAG port carries the probe records.
+  The [port reader](../Tests/embedded/sensor-trial/rig/tty.mjs) keeps only
+  sensor-node records and drops all other console output. It sends one clock
+  challenge at a time, and the
+  [serial adapter](../Tests/embedded/sensor-trial/rig/serial.mjs) bounds the
+  device clock offset from the replies.
+- **Access point control.** Only the Wi-Fi fault needs it. The rig calls the
+  command in `AXOLOTY_TRIAL_AP_CONTROL` with `down` and, 90 s later, with
+  `up`. The command returns when the access point is in that state. #204
+  used a NetworkManager hotspot on a second Wi-Fi adapter of the host, with
+  a command that ran `nmcli connection down` and `nmcli connection up` and
+  then checked the device state. The router, the gate and A stay live
+  during the cut.
+- **Flash.** [trial.py](../Tests/embedded/sensor-trial/rig/trial.py)
+  identifies the board by its MAC address and saves the first 2 MiB of its
+  flash. It writes the probe image and a settings partition, runs the
+  driver, writes the saved flash back, and compares a full readback with the
+  saved copy. It restores the flash also when the trial fails.
+
+`tcp-relay.py` in `Tests/embedded` is the network fault adapter for bench
+faults on a connection: it can refuse, drop, stall or stay silent. The
+trial does not use it. The trial's fault is the router process, and the
+gate only proves when the board could reach it.
+
+## What you provide
+
+- One ESP32-C6 on USB. The rig overwrites its flash and restores it.
+- A Linux x86_64 host with Node 22 or later, Python 3, Swift 6.4, clang and
+  ESP-IDF 5.4. The `axoloty-embedded-dev` image of
+  [container builds](container-builds.md) has all of them. In a container,
+  also pass the serial device and use the host network, so that the board
+  can reach the gate.
+- A 2.4 GHz access point made for the test, which the board joins and on
+  which the host has an address. Never use a network whose password you
+  cannot publish to the board's flash for the length of the run.
+- For the Wi-Fi fault, an access point control command.
+- The operator values. Copy
+  [settings.example.env](../Tests/embedded/sensor-trial/rig/settings.example.env)
+  to `.axoloty/sensor-trial.env`, run `chmod 600` on the copy and replace
+  each placeholder. A value in the environment replaces the file's value.
+
+| Value | Meaning |
+|---|---|
+| `AXOLOTY_DEVICE_PORT` | the board's serial device |
+| `AXOLOTY_TRIAL_BOARD_MAC` | the MAC address that `esptool.py flash_id` prints; the rig writes to no other board |
+| `AXOLOTY_WIFI_SSID`, `AXOLOTY_WIFI_PASSWORD` | the test network |
+| `AXOLOTY_ZENOH_HOST`, `AXOLOTY_ZENOH_PORT` | how the board reaches the host; the port defaults to 7447 |
+| `AXOLOTY_TRIAL_LISTEN_HOST` | the host's address on the test network, needed when `AXOLOTY_ZENOH_HOST` is a name |
+| `AXOLOTY_TRIAL_AP_CONTROL` | the access point control command, for `--fault wifi` only |
+
+The settings file and the output directory are private. The output
+directory holds the saved flash, which can contain the board's earlier
+network settings, and the serial journal. Never commit either.
+
+## Run the trial
+
+Run every command in one environment, because `tools.json` records absolute
+paths. Start at the repository root with the ESP-IDF environment loaded.
+
+1. Build the host tools. The first run downloads the pinned zenohd and
+   zenoh-c archives and builds the observer against the locked Core.
+
+    ```bash
+    heavy Tests/embedded/sensor-trial/rig/prepare.sh
+    ```
+
+2. Build the probe image.
+
+    ```bash
+    AXOLOTY_SENSOR_PROBES=1 heavy Profiles/esp32c6-sensor-node-zenoh/build.sh
+    ```
+
+3. Check the operator values, the tools and the image. This command touches
+   no board and prints no value.
+
+    ```bash
+    Tests/embedded/sensor-trial/rig/trial.py check
+    ```
+
+4. Run the one-cycle pilot. It takes about five minutes.
+
+    ```bash
+    Tests/embedded/sensor-trial/rig/trial.py run --cycles 1 --out NEW_DIRECTORY
+    ```
+
+5. Run the series with the same command and `--cycles 100`. It takes about
+   four hours. A cycle is a 10 s outage and a 120 s window.
+
+    ```bash
+    Tests/embedded/sensor-trial/rig/trial.py run --cycles 100 --out NEW_DIRECTORY
+    ```
+
+To run one access point cut, add `--fault wifi` to the pilot command.
+
+`trial.py run` exits 0 when the declared claim passed and the flash is
+restored, and 1 when the trial failed and the flash is restored. Exit 64
+names a missing value and 69 a missing tool. Exit 70 means that the flash
+is not restored. The saved copy is then still in `NEW_DIRECTORY/board`.
+Run the following command until it succeeds.
+
+```bash
+Tests/embedded/sensor-trial/rig/trial.py restore --out NEW_DIRECTORY
+```
+
+To stop a run early, send `SIGINT` once or create the file that
+`AXOLOTY_TRIAL_STOP_FILE` names. The rig then restores the flash.
+
+`NEW_DIRECTORY/trial` holds the results.
+
+| File | Content |
+|---|---|
+| `manifest.json` | the declared claim, versions, limits, image sizes and the digests of the rig's sources and tools |
+| `events.ndjson` | the journal of every host and serial event |
+| `window-NNN.json.gz` | one checkpoint per window with the verdict so far |
+| `trace.json.gz` | the trace that the judge reads |
+| `verdict.json`, `requests.json` | the verdict of the saved trace and the request accounting |
+| `report.json` | the summary, with `qualification: false` and the trace digest |
+
+## Judge a saved trace
+
+The judge decides a declared claim: a fault kind and a cycle count. The
+caller declares it. A trace records the claim it was captured for, and the
+judge rejects a trace whose recorded claim differs from the caller's
+(`reason: "declaration"`). A one-cycle trace therefore cannot pass as the
+series.
+
+```bash
+trial=Tests/embedded/sensor-trial
+node "$trial/run.mjs" replay trace.json.gz                          # 100 router outages
+node "$trial/run.mjs" replay trace.json.gz --cycles 1               # the pilot
+node "$trial/run.mjs" replay trace.json.gz --fault wifi --cycles 1  # one access point cut
+```
+
+Without options the claim is the series of 100 router outages, as before.
+Every rule of the series applies to each declared cycle. The heap trend
+needs the full series, so `heapLoss` is `null` for a shorter claim. For
+`wifi`, the access point must be down for at least 90 s, and both observers
+must qualify within 90 s of the `up` request. The activation time of the
+access point counts against the observers. The gate stays open, so a `wifi`
+cycle has no forwarding boundary. Every other rule of a router cycle
+applies. The judge has no `power` kind, because no passing power trace
+exists.
+
+## Host checks
+
+`Tools/verify.sh` runs three build-tier checks for the trial. None needs a
+board.
+
+| Check | Command | Covers |
+|---|---|---|
+| `build:sensor-trial` | `Tests/embedded/sensor-trial/check.sh` | the judge, its controls and declared claims, and the rig's trace assembly, serial adapter, port reader, access point cut and flash save and restore |
+| `build:sensor-probes` | `Tests/sensor-probes/check.sh` | the [probe build option](../Tests/sensor-probes/README.md) |
+| `build:sensor-trial-rehearsal` | `Tests/embedded/sensor-trial/rig/rehearse.sh` | one rehearsed cycle |
+
+The rehearsal runs the real driver, both real observers, zenohd 1.10.2, the
+gate, the tap and the judge on loopback. The device is synthetic: a line
+client publishes the sensor's frames and the test writes its serial
+records. The rehearsal takes about four minutes, because the windows keep
+their real lengths. It is no device result.
 
 ```bash
 out=$(mktemp -d)
@@ -129,20 +349,38 @@ verification of the independent captures.
   if an interruption discards earlier readings. Compare local ordinals on a tie. A later interruption
   clears partial progress without moving the shared deadline.
 
-## Physical trial
+## Probe build and queue concurrency
 
-**Status `unexecuted`.** The fixture supplies decoded inputs, watch ordering,
-clock alignment, gate times, sender records, sizes and metrics. It exercises
-no physical router, device, transport or dashboard. A successful replay
-cannot qualify a candidate.
+The trial needs the engineering probes, which the build option
+`AXOLOTY_SENSOR_PROBES` compiles in. The
+[probe guide](../Tests/sensor-probes/README.md) describes the option and
+its records. With the option off, the hooks compile to nothing.
 
-The live adapter still needs complete independent captures, a bounded
-clock alignment, an observed forwarding boundary and proof of each
-publication's boot, session and time. Firmware logs alone cannot date a
-Channel publication. Record the board, candidate pins, versions, image
-digest and flags. Measure poll gaps including blocked calls, admission
-peaks, residuals, attempts, transport observations, accepted messages and
-carrier diagnostics, including conversion failures where available.
-The #202 application comparison, the real 100-cycle series and the separate
-Wi-Fi and power cuts with per-boot accounting remain open. Keep this
+The image of #204 was built from `Tests/sensor-probes/firmware.patch` and a
+second, untracked patch. That patch wrapped the claim of the Zenoh receive
+queue in a critical section, so the measured image did not have the
+lock-free admission of a release image. The build option removes this
+difference. The queue code is the same with and without the probes, and a
+hook runs after the claim and after the release.
+
+The measurements differ in return.
+
+- `queuePeak` was exact in #204. It is now the occupancy that decided the
+  claim, which is an upper bound and never exceeds the capacity.
+- `queueBytesPeak` and `queueKeyBytesPeak` were exact in #204. They can
+  now include one frame that the consumer released between the claim and
+  the hook.
+- The executor task registered at task entry in #204. It now registers at
+  its first spin, so the worker counters start there.
+
+The #204 peaks of two frames and 276 bytes are exact values from the image
+with the critical section. Compare a new series with them as upper bounds.
+
+## Limits of this evidence
+
+A replay of the fixture supplies decoded inputs and exercises no router,
+device or transport. The rehearsal adds the real host side and still has no
+device. Only a run on a board measures recovery, and that run covers one
+board, one topology and one image. The trial asserts no lossless delivery.
+The power cut and the #202 application comparison remain open. Keep this
 engineering evidence separate from release checks.
