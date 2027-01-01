@@ -13,7 +13,7 @@ extension Loopback {
 }
 
 extension OrderedTrial {
-    enum Exit: CaseIterable { case scope, cancel, retry, race, stop, close, ingress }
+    enum Exit: CaseIterable { case scope, cancel, timed, retry, race, stop, close, ingress }
 
     static func teardown(_ runtime: AxolotyRuntime, _ peer: LinkedPeer, _ cause: Exit) async throws(ControlFailure) {
         let ready = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(1))
@@ -42,6 +42,12 @@ extension OrderedTrial {
                 ready.continuation.yield(id)
                 ready.continuation.finish()
                 if cause == .scope { return (reader, nil) }
+                if cause == .timed {
+                    guard case .end = try await reader.next(untilMS: reader.nowMS + 60_000) else {
+                        fatalError("a cancelled timed read must end the reader")
+                    }
+                    return (reader, nil)
+                }
                 return (reader, try await reader.next()?.change)
             }
         }
@@ -55,6 +61,9 @@ extension OrderedTrial {
             switch cause {
             case .scope: break
             case .retry: task.cancel()
+            case .timed:
+                while await runtime.orderedReaderSnapshot().timedReads == 0 { await Task.yield() }
+                task.cancel()
             case .cancel:
                 var links = await runtime.linkCounts().makeAsyncIterator()
                 let initial = await links.next()
@@ -72,7 +81,7 @@ extension OrderedTrial {
             }
             let (reader, result) = try await task.value
             switch cause {
-            case .scope, .cancel: precondition(result == nil)
+            case .scope, .cancel, .timed: precondition(result == nil)
             case .retry:
                 guard case .terminated = ticks.continuation.yield(5_000) else { fatalError("retry clock still attached") }
                 precondition(result == nil)
@@ -90,11 +99,12 @@ extension OrderedTrial {
             }
             let end = try await reader.next()
             precondition(end == nil)
+            await runtime.orderedReaderSnapshot().expectEmpty()
             let stats = await runtime.diagnosticsSnapshot()
             let sends = await peer.count
             let state = await runtime.state()
             precondition(stats.pendingRequests == 0 && stats.acceptedRequests == 1)
-            if cause == .cancel || cause == .retry { precondition(stats.cancelledRequests == 1) }
+            if cause == .cancel || cause == .timed || cause == .retry { precondition(stats.cancelledRequests == 1) }
             // A link report can race cancellation. A repeat already sent
             // must reuse the wire ID. A quiet interval cannot prove release.
             if cause == .cancel && sends == 2 {

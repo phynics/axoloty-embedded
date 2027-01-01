@@ -44,19 +44,19 @@ enum ResourceTrial {
     /// Create, discover, lose the connection, discover again and cancel with
     /// that request open, many times on one runtime that keeps running.
     static func runCycles(_ kind: DashboardKind, _ definition: RuntimeDefinition) async throws(ControlFailure) {
-        let peer = Loopback()
-        let runtime = AxolotyRuntime(definition: definition, transport: peer)
+        let peer = Loopback(), time = ScriptedTime()
+        let runtime = kind.host(definition, peer, time)
         do {
             try await runtime.withRunning(
                 reconnect: .backoff(initial: .milliseconds(1), maximum: .milliseconds(1))
             ) { runtime in
                 var requests = await peer.takeRequests().makeAsyncIterator()
-                for _ in 0..<cycles / 2 { try await cycle(kind, runtime, peer, &requests) }
+                for _ in 0..<cycles / 2 { try await cycle(kind, runtime, peer, time, &requests) }
                 try await Task.sleep(for: quiet)
                 let baseline = await LiveMemory.settled()
-                let attached = try await cycle(kind, runtime, peer, &requests, measures: true) - baseline
+                let attached = try await cycle(kind, runtime, peer, time, &requests, measures: true) - baseline
                 await checkCounter()
-                for _ in 1..<cycles { try await cycle(kind, runtime, peer, &requests) }
+                for _ in 1..<cycles { try await cycle(kind, runtime, peer, time, &requests) }
                 let cancelled = await LiveMemory.settled() - baseline
                 try await Task.sleep(for: quiet)
                 let final = await LiveMemory.settled() - baseline
@@ -76,10 +76,10 @@ enum ResourceTrial {
     /// Returns the heap while the dashboard shows a present, fresh sensor.
     @discardableResult
     private static func cycle(
-        _ kind: DashboardKind, _ runtime: AxolotyRuntime, _ peer: Loopback, _ requests: inout AsyncStream<String>.Iterator,
-        measures: Bool = false, stops: Bool = false
+        _ kind: DashboardKind, _ runtime: AxolotyRuntime, _ peer: Loopback, _ time: ScriptedTime,
+        _ requests: inout AsyncStream<String>.Iterator, measures: Bool = false, stops: Bool = false
     ) async throws(ControlFailure) -> LiveMemory {
-        let time = ScriptedTime(), screen = Screen()
+        let screen = Screen()
         let dashboard = kind.start(DashboardModel(clock: time.clock, screen: screen), runtime)
         guard let first = await requests.next() else { fatalError("missing Discover") }
         await peer.resolve(first)
@@ -90,13 +90,14 @@ enum ResourceTrial {
         await peer.cut(runtime)
         await peer.restore(runtime)
         if kind.hasNotices { await screen.until { $1.interruptions == 1 && $1.isConnected } }
-        time.advance(to: 5_000)
+        time.advance(to: time.now + 5_000)
         guard await requests.next() != nil else { fatalError("missing second Discover") }
         if stops { await runtime.stop() } else { dashboard.cancel() }
         if let failure = await dashboard.value { throw failure }
         await peer.forgetRequests()
         let stats = await runtime.diagnosticsSnapshot()
         precondition(stats.pendingRequests == 0)
+        await kind.check(runtime, false)
         return attached
     }
 
@@ -118,14 +119,14 @@ enum ResourceTrial {
     private static func lifetime(
         _ kind: DashboardKind, _ definition: RuntimeDefinition, stops: Bool
     ) async throws(ControlFailure) {
-        let peer = Loopback()
-        let runtime = AxolotyRuntime(definition: definition, transport: peer)
+        let peer = Loopback(), time = ScriptedTime()
+        let runtime = kind.host(definition, peer, time)
         do {
             try await runtime.withRunning(
                 reconnect: .backoff(initial: .milliseconds(1), maximum: .milliseconds(1))
             ) { runtime in
                 var requests = await peer.takeRequests().makeAsyncIterator()
-                _ = try await cycle(kind, runtime, peer, &requests, stops: stops)
+                _ = try await cycle(kind, runtime, peer, time, &requests, stops: stops)
             }
         } catch {
             throw ControlFailure(detail: "lifetime \(kind.name): \(error)")
