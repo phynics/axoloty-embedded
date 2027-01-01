@@ -95,13 +95,13 @@ run() {
 expect() {
     local case="$1" output="$2" want="$3" forbid="$4" line
     line="$(printf '%s\n' "$output" | grep -E '\[lock-tag\]' || true)"
-    if ! printf '%s\n' "$line" | grep -Fq "$want"; then
+    if ! grep -Fq "$want" <<<"$line"; then
         printf 'FAIL [%s] expected the lock-tag line to contain:\n  %s\nobserved:\n%s\n' \
             "$case" "$want" "${line:-<no lock-tag line>}" >&2
         failures=$((failures + 1))
         return
     fi
-    if [ -n "$forbid" ] && printf '%s\n' "$line" | grep -Fq "$forbid"; then
+    if [ -n "$forbid" ] && grep -Fq "$forbid" <<<"$line"; then
         printf 'FAIL [%s] the lock-tag line must not contain %s:\n%s\n' \
             "$case" "$forbid" "$line" >&2
         failures=$((failures + 1))

@@ -64,7 +64,7 @@ if [ -z "${AXOLOTY_DEVICE_PORT:-}" ] || [ -z "${EMBEDDED_DEVICE_B:-}" ]; then
     echo "run-broker-restart-test: AXOLOTY_DEVICE_PORT and EMBEDDED_DEVICE_B must name two boards" >&2
     exit 69
 fi
-require_network_env
+require_network_env esp32c6-mqtt
 if [ ! -x "$mosquitto_bin" ]; then
     echo "run-broker-restart-test: managed broker binary not found at $mosquitto_bin" >&2
     exit 69

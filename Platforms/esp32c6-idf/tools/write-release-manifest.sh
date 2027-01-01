@@ -16,7 +16,6 @@
 set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-platform_dir=$(CDPATH='' cd -- "$script_dir/.." && pwd)
 repo_root=$(git -C "$script_dir" rev-parse --show-toplevel)
 profile_dir=${1:-}
 

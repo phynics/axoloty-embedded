@@ -23,6 +23,7 @@ fi
 
 # Keep this compiler repro tied to the production CMake wiring, which assigns
 # OBJECT_DEPENDS to the actual selected translation units.
+# shellcheck disable=SC2016  # literal CMake text searched for in the production file
 for production_dependency in \
     'PROPERTIES OBJECT_DEPENDS "${AXOLOTY_NETWORK_CONFIG_HEADER}"' \
     '"${CMAKE_CURRENT_LIST_DIR}/network_bootstrap.c"' \
@@ -177,6 +178,7 @@ echo "network config cache check: original staging reproduced stale bootstrap an
 # The production CMake component uses OBJECT_DEPENDS for these same three
 # consumers. Model that explicit input here while retaining compiler depfiles.
 source_mtime_before=$(stat -c '%y' "$fixture_source/main/network_bootstrap.c")
+# shellcheck disable=SC2016  # a Make variable reference, expanded by make
 write_makefile '$(PLATFORM)/axoloty_network_config.h'
 stage_source
 compile_objects

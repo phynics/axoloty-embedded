@@ -1,0 +1,4 @@
+# Follow `.` and `source` so a sourced helper is checked with its callers.
+# Paths in `# shellcheck source=` directives are relative to the script.
+external-sources=true
+source-path=SCRIPTDIR

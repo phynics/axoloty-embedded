@@ -218,7 +218,7 @@ case "$qualification_scenario" in
     *) echo "error: AXOLOTY_QUALIFICATION_CARRIER_SCENARIO must be a boolean" >&2; exit 64 ;;
 esac
 
-export AXOLOTY_EXPERIMENTAL_PUBLISHING=${AXOLOTY_EXPERIMENTAL_PUBLISHING:-off}
+export AXOLOTY_EXPERIMENTAL_PUBLISHING="${AXOLOTY_EXPERIMENTAL_PUBLISHING:-off}"
 case "$AXOLOTY_EXPERIMENTAL_PUBLISHING" in
     off|direct|both) ;;
     *) echo "error: AXOLOTY_EXPERIMENTAL_PUBLISHING must be off, direct or both" >&2; exit 64 ;;

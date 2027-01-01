@@ -28,8 +28,8 @@ if [ -z "${AXOLOTY_DEVICE_PORT:-}" ] || [ -z "${EMBEDDED_DEVICE_B:-}" ]; then
     echo "run-last-will-test: AXOLOTY_DEVICE_PORT and EMBEDDED_DEVICE_B must name two boards" >&2
     exit 69
 fi
-require_network_env
-require_broker_reachable
+require_network_env esp32c6-mqtt
+require_broker_reachable esp32c6-mqtt
 
 device_a=$AXOLOTY_DEVICE_PORT
 device_b=$EMBEDDED_DEVICE_B

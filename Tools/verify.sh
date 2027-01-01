@@ -435,7 +435,7 @@ printf '\n---- verify summary ----\n%s' "$summary"
 # lives in a container, so a bare host almost always skips everything below the
 # repo tier. Say so here, where the reader actually is, rather than letting them
 # conclude the work is unverifiable.
-if printf '%s' "$summary" | grep -q '^SKIP'; then
+if grep -q '^SKIP' <<<"$summary"; then
     printf '\nA tier skipped. Before concluding anything is unverifiable, run\n'
     printf '"docker images" and read docs/container-builds.md: axoloty-embedded-dev,\n'
     printf 'built from .devcontainer/Dockerfile, carries Swift and ESP-IDF, and the\n'

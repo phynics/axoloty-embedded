@@ -11,7 +11,7 @@ esac
 
 # Use the preparation contract for both profiles, including explicit previews.
 export AXOLOTY_SCRATCH=${AXOLOTY_SCRATCH:-"$PWD/.axoloty"}
-AXOLOTY_WIRE_PROFILE= AXOLOTY_STRICT_CORE=1 Tools/prepare-core.sh >&2
+AXOLOTY_WIRE_PROFILE='' AXOLOTY_STRICT_CORE=1 Tools/prepare-core.sh >&2
 report="$AXOLOTY_SCRATCH/core-preparation.json"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

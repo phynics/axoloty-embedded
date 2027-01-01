@@ -6,7 +6,7 @@ trace=$(realpath "$1")
 cd "$(dirname "$0")/../.."
 here=Tests/sensor-conformance
 export AXOLOTY_SCRATCH=${AXOLOTY_SCRATCH:-"$PWD/.axoloty"}
-AXOLOTY_WIRE_PROFILE= AXOLOTY_STRICT_CORE=1 Tools/prepare-core.sh >&2
+AXOLOTY_WIRE_PROFILE='' AXOLOTY_STRICT_CORE=1 Tools/prepare-core.sh >&2
 report="$AXOLOTY_SCRATCH/core-preparation.json"
 core=$(node -p 'require(process.argv[1]).core.sourceDir' "$report")
 export AXOLOTY_SOURCE_DIR="$core"

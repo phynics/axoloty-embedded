@@ -12,7 +12,7 @@ scratch=${AXOLOTY_SCRATCH:-"$root/.axoloty"}
 report=$scratch/core-preparation.json
 if [ ! -f "$report" ]; then
     # The shared report also serves the JSON host checks.
-    AXOLOTY_WIRE_PROFILE= "$root/Tools/prepare-core.sh"
+    AXOLOTY_WIRE_PROFILE='' "$root/Tools/prepare-core.sh"
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
