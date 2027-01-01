@@ -36,7 +36,14 @@ must be positive. Neither capacity may exceed the profile limit.
 
 `copy_probe_topic` and `copy_probe_payload` read the configured network
 probe bytes. Neither call waits for a peer. Both require a destination and
-a length pointer. The topic buffer must have room for at least one byte.
+a length pointer. Topic capacity zero returns `INVALID_ARGUMENT`. For a
+positive capacity, Zenoh needs the topic length in bytes. MQTT requires one
+extra byte, although it copies only the topic bytes. A short topic buffer
+returns `FAILED`.
+
+On both carriers a short probe payload buffer returns **`OK` with length
+zero** and copies no bytes. A zero length therefore cannot distinguish an
+empty probe payload from a short buffer.
 
 ## Calls while Zenoh reopens a link
 
@@ -66,17 +73,18 @@ The names below omit the `AXOLOTY_ABI_STATUS_` prefix from
 
 | Status | Meaning at the table |
 | --- | --- |
-| `OK` | The operation succeeded locally. A poll copied one complete frame. Publish success gives no receipt from a peer. |
+| `OK` | A poll copied one complete frame. Publish succeeded locally without a receipt from a peer. A probe payload copy can report zero bytes. |
 | `NO_EVENT` | This poll returned no frame, or the worker had no completion to consume. |
 | `CLOSED` | Zenoh reports a disconnected carrier or a backend that is no longer open. MQTT also reports a lost broker link. |
-| `BUFFER_TOO_SMALL` | Zenoh holds the pending frame for the next poll. A larger buffer within the profile limit can retrieve it. Probe copies can also report this status. |
+| `BUFFER_TOO_SMALL` | Zenoh holds the pending frame for the next poll. A larger buffer within the profile limit can retrieve it. Neither carrier returns this status for probe copies. |
 | `INVALID_ARGUMENT` | The ABI wrapper rejected an argument, such as a missing output pointer. |
 | `FAILED` | The call failed. Causes include a wrong phase, invalid key, unsupported operation or transport failure. A failed synchronous publish can have effects. |
 | `TRACE_OVERFLOW` | Reserved for platform heap tracing. Carrier queue drops use separate diagnostics. |
 
-## Experimental publishing
+## Experimental Zenoh publishing
 
-The optional `publisher` field can be absent from older tables.
+Only Zenoh builds with experimental publishing enabled provide these calls.
+The MQTT table has a null `publisher`. Older tables can omit the field.
 `axoloty_carrier_publisher_v1` checks the version, field extent and publish
 capability. Each operation also needs a non-null function pointer.
 
@@ -98,6 +106,9 @@ and disconnect return `FAILED`. Polling remains available.
 | Behaviour | Zenoh | MQTT |
 | --- | --- | --- |
 | Receive slots | Four per subscription | Four shared |
+| Subscription slots | Eight | Four |
+| Duplicate live subscription | Succeeds immediately | Reuses the slot but submits another subscribe and waits for acknowledgement |
+| Synchronous publish with zero payload length | Allows a null payload pointer | A null payload pointer returns `INVALID_ARGUMENT` |
 | Queue overflow | Counts drops and continues polling | One failed poll for a pending overflow flag |
 | Frame exceeds caller capacity | Retains the frame | Dequeues the frame and returns `FAILED` |
 | Key checks | Rejects empty chunks, NUL, `#`, `?` and wildcards in publication keys | No Zenoh key checks |
