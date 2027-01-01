@@ -242,6 +242,7 @@ list(APPEND AXOLOTY_ZENOH_PICO_SOURCES
     "${AXOLOTY_ZENOH_PICO_DIR}/src/link/transport/upper/tls_stream.c"
     "${CMAKE_CURRENT_LIST_DIR}/executor_task.c"
     "${CMAKE_CURRENT_LIST_DIR}/transport_lock.c"
+    "${CMAKE_CURRENT_LIST_DIR}/tcp_deadline.c"
     # cmake/platforms/espidf.cmake
     "${AXOLOTY_ZENOH_PICO_DIR}/src/system/espidf/system.c"
     "${AXOLOTY_ZENOH_PICO_DIR}/src/system/socket/esp32.c"

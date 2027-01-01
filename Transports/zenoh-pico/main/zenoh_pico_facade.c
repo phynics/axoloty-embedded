@@ -33,6 +33,7 @@
 #include "axoloty_zenoh.h"
 #include "carrier_diagnostics.h"
 #include "transport_lock.h"
+#include "tcp_deadline.h"
 #include "zenoh_checksum.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_sample_validation.h"
@@ -40,12 +41,7 @@
 #include "zenoh_publish.h"
 #endif
 
-// The facade contract bounds a single unicast link open. zenoh-pico's stable
-// API exposes no open-timeout configuration key in this feature profile, so
-// the deadline is enforced as an acceptance check: an open that did not return
-// within it is closed and reported as a transport error, and no session is ever
-// handed back after it. See docs/zenoh-embedded.md.
-#define ZENOH_PICO_OPEN_DEADLINE_MS 5000u
+_Static_assert(AXOLOTY_TCP_OPEN_SLOTS == AXOLOTY_ZENOH_MAX_SESSIONS, "one TCP open per session");
 
 // How long a publish or a router count waits for the transport lock. A reopen
 // attempt can hold it for many seconds, and the caller is the application's only
@@ -399,18 +395,8 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     if (session_index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (session->state != AXOLOTY_ZENOH_SESSION_OPEN) return AXOLOTY_ZENOH_NOT_OPEN;
 #ifdef AXOLOTY_BACKGROUND_PUBLISH
-    // A poll can drive an application-side keep-alive. Leave link access to
-    // the worker during a handoff. Receive polling can still drain its FIFO.
+    // Leave link access to the worker during a handoff.
     if (zenoh_publish_pending()) return AXOLOTY_ZENOH_TRANSPORT_ERROR;
-#endif
-#ifdef AXOLOTY_TRY_PUBLISH
-    if (zenoh_publish_polling()) {
-        if (axoloty_transport_lock_within(session_loan(session_index), 0)) {
-            zenoh_publish_keep_alive(_Z_RC_IN_VAL(session_loan(session_index)), out_count);
-            axoloty_transport_unlock(session_loan(session_index));
-        }
-        return AXOLOTY_ZENOH_OK;
-    }
 #endif
     // No router is connected until a reopen has replayed every declaration.
     if (!axoloty_transport_lock_within(session_loan(session_index), ZENOH_PICO_TRANSPORT_WAIT_MS)) {

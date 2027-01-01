@@ -70,7 +70,7 @@ private struct EmbeddedZenohHostTest {
         carrierComposedBounds()
         willIsUnsupported()
         reconnectObservation()
-        idleKeepAlive()
+        idlePoll()
         schedulerTickConversion()
         carrierDiagnostics()
         probeRecords()
@@ -687,19 +687,15 @@ private struct EmbeddedZenohHostTest {
         check(host_zenoh_fake_time_us() == closedStartUS, "closed session never waits out a deadline")
     }
 
-    // MARK: - Idle keep-alive
-
-    /// A polled session that stays silent sends a keep-alive itself, because the
-    /// router closes one that is quiet for a full lease (#56). Time moves only
-    /// through vTaskDelay, so the interval is exact.
-    static func idleKeepAlive() {
+    // Only the executor sends periodic keep-alives, even on a long idle poll.
+    static func idlePoll() {
         host_zenoh_reset()
         var carrier = ZenohCarrier()
-        check(carrier.connect(deadlineMS: 5_000), "open for keep-alive")
+        check(carrier.connect(deadlineMS: 5_000), "open for idle poll")
         let key = Array("sample/key".utf8)
         check(withSpan(key, count: key.count) {
             carrier.subscribe(topic: $0, deadlineMS: 1_000)
-        }, "subscribe for keep-alive")
+        }, "subscribe for idle poll")
         var outKey = [UInt8](repeating: 0, count: EmbeddedCarrierBounds.maxTopicLength)
         var outPayload = [UInt8](repeating: 0, count: EmbeddedCarrierBounds.maxPayloadSize)
         var keyLength: Int32 = 0
@@ -717,16 +713,10 @@ private struct EmbeddedZenohHostTest {
         vTaskDelay(10_000)
         let before = host_zenoh_router_total_queries()
         poll()
-        check(host_zenoh_router_total_queries() == before + 1, "a silent session is kept alive")
+        vTaskDelay(10_000)
         poll()
-        check(host_zenoh_router_total_queries() == before + 1, "a second poll does not repeat it")
-        vTaskDelay(UInt32(ZenohCarrier.keepAliveIntervalMS) - 1)
-        poll()
-        check(host_zenoh_router_total_queries() == before + 1, "nothing is sent before the interval")
-        vTaskDelay(1)
-        poll()
-        check(host_zenoh_router_total_queries() == before + 2, "the next keep-alive follows the interval")
-        check(carrier.disconnect(), "keep-alive teardown")
+        check(host_zenoh_router_total_queries() == before, "poll never probes the router")
+        check(carrier.disconnect(), "idle poll teardown")
     }
 
     // MARK: - Scheduler tick conversion

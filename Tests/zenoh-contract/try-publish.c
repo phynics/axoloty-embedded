@@ -147,11 +147,9 @@ int32_t axoloty_zenoh_v1_subscribe(void *c, const uint8_t *k, uint32_t n, uint32
 int32_t axoloty_zenoh_v1_unsubscribe(void *c, const uint8_t *k, uint32_t n, uint32_t ms) {
     (void)c; (void)k; (void)n; (void)ms; abort();
 }
-// The Swift poll drives its keep-alive through the router count.
 int32_t axoloty_zenoh_v1_poll(void *c, uint8_t *k, uint32_t n, uint32_t *a, uint8_t *p, uint32_t m, uint32_t *b) {
-    (void)c; (void)k; (void)n; (void)p; (void)m; (void)b;
-    return axoloty_zenoh_connected_router_count(session, a) == AXOLOTY_ZENOH_OK
-        ? AXOLOTY_ABI_STATUS_NO_EVENT : AXOLOTY_ABI_STATUS_FAILED;
+    (void)c; (void)k; (void)n; (void)a; (void)p; (void)m; (void)b;
+    return AXOLOTY_ABI_STATUS_NO_EVENT;
 }
 int axoloty_network_copy_topic(unsigned char *p, int n) { (void)p; (void)n; abort(); }
 int axoloty_network_copy_payload(unsigned char *p, int n) { (void)p; (void)n; abort(); }
@@ -220,49 +218,6 @@ static void *contended(void *arg) {
     return NULL;
 }
 
-static uint32_t poll_routers(void) {
-    uint32_t routers = 99;
-    assert(axoloty_carrier_get_v1()->poll_one_event(NULL, NULL, 0, &routers, NULL, 0, NULL) ==
-           AXOLOTY_ABI_STATUS_NO_EVENT);
-    return routers;
-}
-
-static void *contended_poll(void *expected) {
-    assert(poll_routers() == *(uint32_t *)expected);
-    return NULL;
-}
-
-// The poll's keep-alive returns at once for each lock another task can hold.
-static void check_busy_poll(pthread_mutex_t *mutex, uint32_t expected) {
-    pthread_t caller;
-    unsigned before = calls;
-    assert(!pthread_mutex_lock(mutex));
-    assert(!pthread_create(&caller, NULL, contended_poll, &expected));
-    assert(!pthread_join(caller, NULL));
-    assert(!pthread_mutex_unlock(mutex));
-    assert(calls == before);
-}
-
-static void check_poll_keep_alive(_z_transport_common_t *tx) {
-    unsigned ordinary = controls, before = calls;
-    _z_zint_t reliable = tx->_sn_tx_reliable, best_effort = tx->_sn_tx_best_effort;
-    tx->_transmitted = false;
-    assert(poll_routers() == 1 && calls == before + 1 && tx->_transmitted);
-    check_busy_poll(&tx->_mutex_tx, 1);
-    check_busy_poll(&client._mutex_transport, 0);
-    // A full socket already holds bytes for the router. Nothing is broken.
-    tx->_transmitted = false;
-    block_at = calls + 1;
-    assert(poll_routers() == 1 && calls == block_at && !tx->_transmitted);
-    assert(poll_routers() == 1 && tx->_transmitted);
-    tx->_state = _Z_TRANSPORT_STATE_RECONNECTING;
-    before = calls;
-    assert(poll_routers() == 0 && calls == before);
-    tx->_state = _Z_TRANSPORT_STATE_OPEN;
-    // It takes no sequence number and never uses the writer that can wait.
-    assert(controls == ordinary && tx->_sn_tx_reliable == reliable && tx->_sn_tx_best_effort == best_effort);
-}
-
 static void check_busy(pthread_mutex_t *mutex) {
     pthread_t caller;
     assert(!pthread_mutex_lock(mutex));
@@ -306,7 +261,8 @@ int main(void) {
     assert(publish(13) == AXOLOTY_PUBLISH_ACCEPTED && calls == 2);
     assert(publish(AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES) == AXOLOTY_PUBLISH_ACCEPTED && calls >= 5);
 
-    check_poll_keep_alive(tx);
+    // Poll never needs a transport lock or send policy, including during handoff.
+    assert(axoloty_carrier_get_v1()->poll_one_event == axoloty_zenoh_v1_poll);
     assert(publish(13) == AXOLOTY_PUBLISH_ACCEPTED);
 
     // A positive short write leaves an incomplete length-prefixed batch.
@@ -315,7 +271,6 @@ int main(void) {
     assert(publish(13) == AXOLOTY_PUBLISH_INDETERMINATE && calls == short_at);
     assert(publish(13) == AXOLOTY_PUBLISH_REFUSED && calls == short_at);
     assert(_zp_unicast_send_keep_alive(unicast) < 0 && controls == 1);
-    assert(poll_routers() == 0 && calls == short_at);
 
     // A replacement link may use the identical descriptor number. Also
     // exercise refusal after a whole fragment of a larger publication.
@@ -335,11 +290,6 @@ int main(void) {
     route_error_at = calls + 1;
     assert(publish(13) == AXOLOTY_PUBLISH_INDETERMINATE && calls == route_error_at);
     assert(_zp_unicast_send_keep_alive(unicast) < 0 && controls == 1);
-    // A keep-alive can be cut short as well, and must stop the stream too.
-    replacement._write_f = control_write;
-    short_at = calls + 1;
-    assert(poll_routers() == 0 && calls == short_at);
-    assert(publish(13) == AXOLOTY_PUBLISH_REFUSED && calls == short_at);
     replacement._write_f = control_write;
     background_tests();
     close(sockets[0]);
@@ -348,5 +298,5 @@ int main(void) {
     _z_mutex_drop(&tx->_mutex_tx);
     _z_mutex_rec_drop(&client._mutex_transport);
     zenoh_pico_session_release(session);
-    puts("PASS direct publish, backpressure, fragments, poll keep-alive, worker ownership, completion and replay cleanup");
+    puts("PASS direct publish, backpressure, fragments, receive poll, worker ownership, completion and replay cleanup");
 }

@@ -108,10 +108,9 @@ unchanged. Heap locks, scheduling and the network stack can delay the caller.
 Neither mode sets a deadline on the application loop. The private linker
 hooks depend on zenoh-pico 1.10.2.
 
-The receive poll sends a keep-alive every three seconds. In these builds it
-uses the same non-waiting path and skips a turn when a lock is held or the
-socket is full. A partly written keep-alive retires the stream, as a partial
-publish does. Direct builds without a poll in progress keep the ordinary call.
+The executor sends periodic keep-alives. Receive polling only drains the
+queue, so it can continue while a worker owns a send or a reconnect holds
+the transport lock.
 
 A message that needs more than one batch is sent batch by batch. If a later
 batch does not fit, the result is indeterminate and the stream is retired. Keep
@@ -132,8 +131,8 @@ evidence and do not qualify a profile.
 Run `Tests/embedded/run-publish-policy-test.sh` for Swift table compatibility
 and result handling. Run `Tests/embedded/run-zenoh-contract-suite.sh --try-publish-only`
 for the C table, pinned encoder, controlled socket errors and worker handoff.
-The latter uses a host thread and a simulated wakeup. It covers the poll's
-keep-alive against held locks and a full socket.
+The latter uses a host thread and a simulated wakeup. It checks that the
+experimental table uses the ordinary receive poll.
 `Tests/sensor-conformance/run.sh --encoding` runs the real sensor session loop
 on a simulated clock through refusals, an outage and recovery. None of them
 exercises the board scheduler.

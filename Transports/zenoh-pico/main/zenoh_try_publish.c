@@ -7,7 +7,6 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include "zenoh-pico.h"
-#include "zenoh-pico/protocol/codec/transport.h"
 #include "zenoh-pico/session/utils.h"
 #include "zenoh-pico/transport/common/tx.h"
 #include "zenoh-pico/transport/utils.h"
@@ -24,7 +23,6 @@
 extern __typeof__(_z_send_n_msg) __real__z_send_n_msg;
 extern __typeof__(_z_link_send_wbuf) __real__z_link_send_wbuf;
 extern int32_t axoloty_zenoh_v1_publish(void *, const uint8_t *, uint32_t, const uint8_t *, uint32_t);
-extern int32_t axoloty_zenoh_v1_poll(void *, uint8_t *, uint32_t, uint32_t *, uint8_t *, uint32_t, uint32_t *);
 
 // The Swift carrier still validates the subscription and concrete key. A
 // synchronous request scope reaches the C backend without changing Core's ABI.
@@ -277,46 +275,4 @@ z_result_t __wrap__z_link_send_wbuf(const _z_link_t *link, const _z_wbuf_t *buff
         *next = _z_sn_decrement(tx->_sn_res, *next);
     }
     return _Z_ERR_TRANSPORT_TX_FAILED;
-}
-
-// Only the application task polls, and the executor never enters the facade.
-static bool polling;
-
-bool zenoh_publish_polling(void) {
-    return polling;
-}
-
-int32_t zenoh_publish_poll(void *context, uint8_t *key, uint32_t key_capacity, uint32_t *key_length,
-                           uint8_t *payload, uint32_t payload_capacity, uint32_t *payload_length) {
-    polling = true;
-    int32_t status = axoloty_zenoh_v1_poll(context, key, key_capacity, key_length,
-                                           payload, payload_capacity, payload_length);
-    polling = false;
-    return status;
-}
-
-// The Swift carrier counts routers every three seconds to keep the session
-// alive (#112). Ordinarily that waits for _mutex_tx and for socket space, so
-// a stalled peer would stop the application here instead of in publish.
-// Skipping is safe when either is busy: bytes are already waiting to go out.
-void zenoh_publish_keep_alive(void *context, uint32_t *routers) {
-    _z_session_t *session = context;
-    _z_transport_common_t *tx = open_tcp(session);
-    if (tx && tx->_link->_write_f != reject_write) {
-        *routers = 1;
-        if (_z_transport_tx_mutex_lock(tx, false) == _Z_RES_OK) {
-            _z_transport_message_t message = _z_t_msg_make_keep_alive();
-            __unsafe_z_prepare_wbuf(&tx->_wbuf, tx->_link->_cap._flow);
-            if (_z_transport_message_encode(&tx->_wbuf, &message) == _Z_RES_OK) {
-                __unsafe_z_finalize_wbuf(&tx->_wbuf, tx->_link->_cap._flow);
-                SendResult sent = try_send(tx->_link, &tx->_wbuf);
-                if (sent == SEND_DONE) tx->_transmitted = true;
-                if (sent == SEND_UNCERTAIN) {
-                    tx->_link->_write_f = reject_write;
-                    *routers = 0;
-                }
-            }
-            _z_transport_tx_mutex_unlock(tx);
-        }
-    }
 }
