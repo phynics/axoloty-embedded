@@ -24,8 +24,10 @@
 #                                       let one named check of a required tier
 #                                       skip; it is still reported as SKIP
 #   Tools/verify.sh --profile <name>    limit build and device tiers
-#   Tools/verify.sh --part host         run only the host checks of the build
-#   Tools/verify.sh --part image        tier, or only its image checks
+#   Tools/verify.sh --part host         run one part of the build tier: the host
+#   Tools/verify.sh --part macro        checks that need a prepared Core, the
+#   Tools/verify.sh --part image        macro fixture that needs none, or the
+#                                       image checks
 #   Tools/verify.sh --list-profiles     print the profiles the build tier builds
 #
 # The build tier's check list lives in this file and nowhere else. A caller
@@ -55,14 +57,14 @@ while [ $# -gt 0 ]; do
         --profile) profile_filter="${2:-}"; shift 2 || exit 3 ;;
         --part) build_part="${2:-}"; shift 2 || exit 3 ;;
         --list-profiles) list_profiles=1; shift ;;
-        -h|--help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "verify: unknown argument: $1" >&2; exit 3 ;;
     esac
 done
 
 case "$build_part" in
-    ''|host|image) ;;
-    *) echo "verify: --part takes host or image, not: $build_part" >&2; exit 3 ;;
+    ''|host|macro|image) ;;
+    *) echo "verify: --part takes host, macro or image, not: $build_part" >&2; exit 3 ;;
 esac
 
 failed=0
@@ -111,7 +113,7 @@ wanted() {
     [ -z "$requested_tier" ] || [ "$requested_tier" = "$1" ]
 }
 
-# Whether the build tier runs this part. Without --part it runs both.
+# Whether the build tier runs this part. Without --part it runs every part.
 build_part_wanted() {
     [ -z "$build_part" ] || [ "$build_part" = "$1" ]
 }
@@ -347,12 +349,6 @@ if wanted build && build_part_wanted host; then
     check_script host-smoke \
         'swiftc, a host C compiler, or the prepared Core is not available for the host smoke check' \
         Tests/embedded/run-host-smoke-test.sh
-    # This host-only macro fixture builds the pinned SwiftSyntax plugin from
-    # its Package.resolved lock and exercises entry ordering without Core,
-    # Docker, an SDK, or the RISC-V Embedded Swift target.
-    check_script macro-first-init \
-        'swift, swiftc, clang, python3, or the locked macro dependencies are unavailable' \
-        Tools/EmbeddedApplicationMacros/check-first-init-unit.sh
 
     # The sensor trial verdict is judged offline from saved traces. This runs
     # the capture test and all scripted controls through the public runner, so
@@ -366,6 +362,16 @@ if wanted build && build_part_wanted host; then
     check_script sensor-conformance \
         'node, python3, clang, swift, or a prepared Core is not available for the sensor conformance checks' \
         Tests/sensor-conformance/check.sh
+fi
+
+# This host-only macro fixture builds the pinned SwiftSyntax plugin from its
+# Package.resolved lock and exercises entry ordering without Core, Docker, an
+# SDK, or the RISC-V Embedded Swift target. It is a part of its own because CI
+# can run this expensive fixture alongside Core preparation.
+if wanted build && build_part_wanted macro; then
+    check_script macro-first-init \
+        'swift, swiftc, clang, python3, or the locked macro dependencies are unavailable' \
+        Tools/EmbeddedApplicationMacros/check-first-init-unit.sh
 fi
 
 if wanted build && build_part_wanted image; then

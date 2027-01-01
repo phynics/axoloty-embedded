@@ -23,8 +23,9 @@ prints a summary. Paste that summary into the issue or PR unedited.
 Tools/verify.sh --tier repo          # only the hardware-free invariants
 Tools/verify.sh --require core       # fail unless Core preparation can run
 Tools/verify.sh --profile esp32c6-mqtt
-Tools/verify.sh --tier build --part host    # the build tier's host checks only
-Tools/verify.sh --tier build --part image   # its image checks only
+Tools/verify.sh --tier build --part host    # the build tier's host checks that need a prepared Core
+Tools/verify.sh --tier build --part macro   # its macro fixture, which needs none
+Tools/verify.sh --tier build --part image   # its image checks
 ```
 
 ## Capability tiers
@@ -53,9 +54,11 @@ after the first one runs in the published development image.
 |---|---|---|
 | Repository invariants | the `repo` tier, and shellcheck over every tracked `.sh` file (`Tools/check-scripts.sh`) | yes |
 | Locked Core preparation | the `core` tier, once; the later jobs continue from its scratch tree | yes |
-| Firmware host checks | `--tier build --part host --require build`, then the `broker` tier | through the last job |
+| Firmware host checks | `--tier build --part host --require build` | through the last job |
+| Firmware macro fixture | `--tier build --part macro --require build`; it needs no prepared Core and runs beside the Core job | through the last job |
+| Broker-only checks | `--tier broker --require broker` | through the last job |
 | Firmware image (`<profile>`) | `--tier build --part image --profile <profile> --require build`, one job per profile | through the last job |
-| Firmware host checks and image | passes only when the host checks and every image job passed | yes |
+| Firmware host checks and image | passes only when the four rows above it passed | yes |
 
 `Tools/verify.sh` owns the list of build checks. CI names no check: it passes
 `--require build`, which turns every `build:<check>` that cannot run into a

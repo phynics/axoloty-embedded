@@ -22,9 +22,9 @@ env:
 
 # Three checks are meant to be required on `main`: "Repository invariants",
 # "Locked Core preparation", and "Firmware host checks and image". The third
-# one is the last job of this file. It passes only when the host checks and
-# every profile's image job passed, so its name stays the same when a profile
-# is added.
+# one is the last job of this file. It passes only when the host checks, the
+# macro fixture, the broker checks and every profile's image job passed, so its
+# name stays the same when a profile or a job is added.
 
 jobs:
   repo:
@@ -198,10 +198,58 @@ jobs:
       # `build:<check>` entry, so a check that cannot run here fails the job
       # instead of reporting SKIP in a green run.
       - name: Host firmware checks
+        env:
+          AXOLOTY_REUSE_HOST_CORE: "1"
         run: Tools/verify.sh --tier build --part host --require build
 
-      # The broker tier self-provisions an ephemeral in-process broker when no
-      # operator broker is configured. It needs no board or container broker.
+  # The macro fixture builds the SwiftSyntax plugin a second time, from the
+  # locked dependencies in an empty scratch directory. That takes about seven
+  # minutes and needs no prepared Core, so it runs beside the Core job instead
+  # of after it.
+  macro:
+    name: Firmware macro fixture
+    runs-on: ubuntu-latest
+    needs: repo
+    timeout-minutes: 45
+    container: ${{ needs.repo.outputs.image }}
+    env:
+      AXOLOTY_DEVCONTAINER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trust the checked-out repository in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Macro first-initialization fixture
+        run: Tools/verify.sh --tier build --part macro --require build
+
+  # The broker tier self-provisions an ephemeral in-process broker when no
+  # operator broker is configured. It needs no board or container broker. It
+  # is a job of its own so that it runs beside the host checks.
+  broker:
+    name: Broker-only checks
+    runs-on: ubuntu-latest
+    needs: [repo, core]
+    timeout-minutes: 45
+    container: ${{ needs.repo.outputs.image }}
+    env:
+      AXOLOTY_DEVCONTAINER: "1"
+      AXOLOTY_EMBEDDED_MACRO_PLUGIN: ${{ needs.core.outputs.macro-plugin }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trust the checked-out repository in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Fetch the prepared scratch tree
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-scratch
+          path: ${{ runner.temp }}
+
+      - name: Unpack the prepared scratch tree
+        run: mkdir -p "$AXOLOTY_SCRATCH" && tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH"
+
       - name: Broker-only checks
         run: Tools/verify.sh --tier broker --require broker
 
@@ -268,17 +316,22 @@ jobs:
   build:
     name: Firmware host checks and image
     runs-on: ubuntu-latest
-    needs: [repo, core, host, image]
+    needs: [repo, core, host, macro, broker, image]
     if: always()
     steps:
-      - name: Require the host checks and every image job
+      - name: Require the host checks, the macro fixture, the broker checks and every image job
         env:
           HOST_RESULT: ${{ needs.host.result }}
+          MACRO_RESULT: ${{ needs.macro.result }}
+          BROKER_RESULT: ${{ needs.broker.result }}
           IMAGE_RESULT: ${{ needs.image.result }}
         run: |
           echo "Firmware host checks: $HOST_RESULT"
+          echo "Firmware macro fixture: $MACRO_RESULT"
+          echo "Broker-only checks: $BROKER_RESULT"
           echo "Firmware image jobs: $IMAGE_RESULT"
-          [ "$HOST_RESULT" = success ] && [ "$IMAGE_RESULT" = success ]
+          [ "$HOST_RESULT" = success ] && [ "$MACRO_RESULT" = success ] &&
+            [ "$BROKER_RESULT" = success ] && [ "$IMAGE_RESULT" = success ]
 
 # The device tier is deliberately absent. Qualification needs a board, runs on
 # a bench, and is recorded as an evidence record under docs/evidence/. CI never
