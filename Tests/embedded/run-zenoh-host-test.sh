@@ -251,6 +251,7 @@ swift_sources() {
 
 # String comparison in Embedded Swift needs these tables, linked by hand as in
 # Platforms/esp32c6-idf/main/CMakeLists.txt.
+# shellcheck disable=SC2016  # a JavaScript program; the shell must not expand it
 unicode_tables=$(swiftc -print-target-info | node -e '
 const info = JSON.parse(require("fs").readFileSync(0, "utf8"));
 process.stdout.write(`${info.paths.runtimeResourcePath}/embedded/${info.target.moduleTriple}/libswiftUnicodeDataTables.a`);
@@ -262,16 +263,19 @@ process.stdout.write(`${info.paths.runtimeResourcePath}/embedded/${info.target.m
 
 # Embedded Swift, as in the firmware. Core's Zenoh module gives an ordinary Swift
 # build a different session and frame storage, which a device never runs.
+# shellcheck disable=SC2046  # a source file list, split on purpose; see swift_sources()
 swiftc -swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -package-name IkigaJSON -parse-as-library -wmo \
     -module-name _JSONCore \
     -emit-module -emit-module-path "$tmp/_JSONCore.swiftmodule" \
     -c $(swift_sources "$json_core_dir") $(swift_sources "$json_core_dir/Parser") $(swift_sources "$json_core_dir/SIMD") \
     -o "$tmp/_JSONCore.o"
+# shellcheck disable=SC2046  # a source file list, split on purpose; see swift_sources()
 swiftc -swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -parse-as-library -wmo \
     -module-name AxolotyWire \
     -I "$tmp" \
     -emit-module -emit-module-path "$tmp/AxolotyWire.swiftmodule" \
     -c $(swift_sources "$wire_dir") -o "$tmp/AxolotyWire.o"
+# shellcheck disable=SC2046  # a source file list, split on purpose; see swift_sources()
 swiftc -swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -parse-as-library -wmo \
     -module-name AxolotyZenohCore \
     -I "$tmp" \

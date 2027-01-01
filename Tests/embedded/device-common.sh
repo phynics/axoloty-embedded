@@ -10,6 +10,9 @@
 # Functions exit the runner on failure with the documented status: 69 when an
 # operator capability is absent, 1 when a board cannot be queried.
 
+: "${device_runner_name:?set device_runner_name before sourcing device-common.sh}"
+: "${repo_root:?set repo_root before sourcing device-common.sh}"
+
 # Fails with 69 unless the private network configuration is named. Wi-Fi
 # credentials and the broker are never guessed.
 require_network_env() {
@@ -17,7 +20,8 @@ require_network_env() {
         echo "$device_runner_name: AXOLOTY_WIFI_SSID and AXOLOTY_WIFI_PASSWORD are required; they are never guessed" >&2
         exit 69
     fi
-    case "${1:-esp32c6-mqtt}" in
+    network_env_profile=${1:-esp32c6-mqtt}
+    case "$network_env_profile" in
         esp32c6-mqtt)
             if [ -z "${AXOLOTY_MQTT_HOST:-}" ]; then
                 echo "$device_runner_name: AXOLOTY_MQTT_HOST is required; the broker is never guessed" >&2
@@ -31,7 +35,7 @@ require_network_env() {
             fi
             ;;
         *)
-            echo "$device_runner_name: unsupported profile '$1'" >&2
+            echo "$device_runner_name: unsupported profile '$network_env_profile'" >&2
             exit 64
             ;;
     esac
@@ -42,13 +46,14 @@ require_network_env() {
 # device connect step, after a full build and flash. `profile` is
 # esp32c6-mqtt (default) or esp32c6-zenoh.
 require_broker_reachable() {
-    case "${1:-esp32c6-mqtt}" in
+    broker_profile=${1:-esp32c6-mqtt}
+    case "$broker_profile" in
         esp32c6-mqtt) broker_host=${AXOLOTY_MQTT_HOST:-}; broker_port=${AXOLOTY_MQTT_PORT:-1883} ;;
         esp32c6-zenoh) broker_host=${AXOLOTY_ZENOH_HOST:-}; broker_port=${AXOLOTY_ZENOH_PORT:-7447} ;;
-        *) echo "$device_runner_name: unsupported profile '$1'" >&2; exit 64 ;;
+        *) echo "$device_runner_name: unsupported profile '$broker_profile'" >&2; exit 64 ;;
     esac
     if [ -z "$broker_host" ]; then
-        echo "$device_runner_name: no broker host is configured for $1" >&2
+        echo "$device_runner_name: no broker host is configured for $broker_profile" >&2
         exit 69
     fi
     if ! BROKER_HOST="$broker_host" BROKER_PORT="$broker_port" node -e '

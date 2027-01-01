@@ -83,6 +83,8 @@ extension OrderedTrial {
                 // Resolve. Neither reply in L5 can supply sensor knowledge.
                 await carrier.reading(4)
                 if full {
+                    let notice = try await reader.read()
+                    precondition(notice.change == .repeatCacheFull && notice.round == start.ordinal && notice.event == nil)
                     var entries = Set<Reader.Key>()
                     for _ in 0..<2 {
                         let answer = try await reader.read()
@@ -91,10 +93,14 @@ extension OrderedTrial {
                         entries.insert(key)
                     }
                     precondition(entries.count == 1)
+                } else {
+                    let notice = try await reader.read()
+                    guard case .repeatSuppressed(let key) = notice.change else { fatalError("unexpected \(notice.change)") }
+                    precondition(key.sourceID == sender && key.objectID == sensor && notice.round == start.ordinal)
                 }
                 let barrier = try await reader.read()
                 guard case .reading = barrier.change else { fatalError("suppressed answer became evidence") }
-                precondition(barrier.ordinal == (full ? 4 : 2) && barrier.round == start.ordinal)
+                precondition(barrier.ordinal == (full ? 5 : 3) && barrier.round == start.ordinal)
                 try await reader.complete(start)
                 if !full {
                     let fresh = try await reader.startWindow()
@@ -110,8 +116,8 @@ extension OrderedTrial {
             let sends = await peer.count
             let stats = await runtime.diagnosticsSnapshot()
             precondition(sends == (full ? 2 : 3) && stats.acceptedRequests == (full ? 1 : 2) && stats.pendingRequests == 0)
-            print(full ? "Ordered L4 257 keys, two deliveries, one sensor entry, sends=2 rounds=1."
-                       : "Ordered L5 suppressed valid repeat, fresh answer, sends=3 rounds=2.")
+            print(full ? "Ordered L4 257 keys, one cache notice, two deliveries, one sensor entry, sends=2 rounds=1."
+                       : "Ordered L5 suppressed valid repeat with notice, fresh answer, sends=3 rounds=2.")
         } catch {
             throw ControlFailure(detail: "ordered repeats: \(error)")
         }

@@ -20,9 +20,17 @@ struct DashboardKind: Sendable {
     let name: String
     /// Sees an interruption at once instead of at its next timer.
     let hasNotices: Bool
+    /// Creates the runtime. Only the reader lets Core run on the script's clock.
+    let host: @Sendable (RuntimeDefinition, Loopback, ScriptedTime) -> AxolotyRuntime
+    /// Checks what Core holds for an attached dashboard or for none.
+    let check: @Sendable (AxolotyRuntime, _ isAttached: Bool) async -> Void
     let run: @Sendable (DashboardModel, AxolotyRuntime) async throws(ControlFailure) -> Void
 
-    static let scopes = Self(name: "scopes", hasNotices: false) { model, runtime async throws(ControlFailure) in
+    static let scopes = Self(
+        name: "scopes", hasNotices: false,
+        host: { definition, peer, _ in AxolotyRuntime(definition: definition, transport: peer) },
+        check: { _, _ in }
+    ) { model, runtime async throws(ControlFailure) in
         try await ScopeDashboard(model).run(runtime)
     }
 
@@ -54,6 +62,7 @@ final class PersistentScript {
         /// Readings shown after the loss that a stalled application caused.
         var shownAfterLoss = 0
         var saturationLosses = 0
+        var applicationWaits = 0
         var activity = Activity()
         var present = Duration.zero
         var fresh = Duration.zero
@@ -82,20 +91,26 @@ final class PersistentScript {
         requests = await peer.takeRequests().makeAsyncIterator()
     }
 
-    static func run(_ kind: DashboardKind, _ definition: RuntimeDefinition) async throws(ControlFailure) -> Outcome {
-        let peer = Loopback()
-        let runtime = AxolotyRuntime(definition: definition, transport: peer)
+    /// `unseen` replaces the long script with a peer that leaves before the
+    /// dashboard has heard from it.
+    static func run(
+        _ kind: DashboardKind, _ definition: RuntimeDefinition, unseen: Bool = false
+    ) async throws(ControlFailure) -> Outcome {
+        let peer = Loopback(), time = ScriptedTime()
+        let runtime = kind.host(definition, peer, time)
         do {
             return try await runtime.withRunning(
                 reconnect: .backoff(initial: .milliseconds(1), maximum: .milliseconds(5))
             ) { runtime in
-                let time = ScriptedTime(), screen = Screen()
+                let screen = Screen()
                 let script = await PersistentScript(kind, runtime, peer, time, screen)
                 let begin = ContinuousClock.now
                 let dashboard = kind.start(DashboardModel(clock: time.clock, screen: screen), runtime)
-                try await script.play(since: begin)
+                if unseen { await script.unseenDeparture() } else { try await script.play(since: begin) }
+                script.outcome.applicationWaits = time.applicationWaits
                 dashboard.cancel()
                 if let failure = await dashboard.value { throw failure }
+                await kind.check(runtime, false)
                 let stats = await runtime.diagnosticsSnapshot()
                 precondition(stats.pendingRequests == 0 && stats.lifecycleState == .running)
                 precondition(stats.acceptedRequests == UInt64(script.outcome.starts.count) && stats.ingressSaturation == 0)
@@ -133,6 +148,27 @@ final class PersistentScript {
         await restore()
         await reading()
         await run(until: 380)
+        outcome.activity = screen.activity
+    }
+
+    /// The last will arrives during the third round, then an answer from
+    /// before it. Nothing else has named the sensor.
+    private func unseenDeparture() async {
+        await screen.until { $1.services == 1 }
+        isSending = false
+        isAnswering = false
+        await run(until: 11)
+        precondition(screen.view == SensorView())
+        await withdraw()
+        if kind.hasNotices { await peer.resolve(request) } else { await answer() }
+        // A stale reading follows the answer and changes nothing.
+        await reading(age: 8_000)
+        precondition(screen.view.presence == .gone && !screen.view.isFresh)
+        await run(until: 15)
+        precondition(screen.view.presence == .gone)
+        isAnswering = true
+        await run(until: 17)
+        precondition(screen.view.presence == .present && !screen.view.isFresh)
         outcome.activity = screen.activity
     }
 
@@ -290,6 +326,7 @@ final class PersistentScript {
                 }
             }
             outcome.samples.append(.init(second: second, view: screen.view))
+            await kind.check(runtime, true)
             second += 1
         }
     }
@@ -383,15 +420,23 @@ enum PersistentTrial {
         // interruption each cost extra rounds.
         precondition(scopes.starts == common + [340, 345, 350, 355, 360, 365, 371, 376], "\(scopes.starts)")
         precondition(scopes.shownAfterLoss == 4 && scopes.saturationLosses == 5)
+        precondition(scopes.applicationWaits >= scopes.samples.count)
+        try await unseen(.scopes)
         #if ORDERED_READER
         try await compare(scopes, definition())
         #endif
+    }
+
+    static func unseen(_ kind: DashboardKind) async throws(ControlFailure) {
+        let outcome = try await PersistentScript.run(kind, definition(), unseen: true)
+        precondition(outcome.starts == [0, 5, 10, 15] && outcome.activity.departures == 1, "\(outcome.starts)")
+        print("Persistent \(kind.name) never-seen peer left, late answer refused, the round at 15 confirms it.")
     }
 
     static func report(_ name: String, _ outcome: PersistentScript.Outcome) {
         let activity = outcome.activity
         print("Persistent \(name) seconds=\(outcome.samples.count) rounds=\(activity.rounds) exhausted=\(activity.exhausted) "
             + "interruptions=\(activity.interruptions) losses=\(activity.losses) underPressure=\(outcome.saturationLosses) "
-            + "shownAfterLoss=\(outcome.shownAfterLoss) present=\(outcome.present) fresh=\(outcome.fresh)")
+            + "shownAfterLoss=\(outcome.shownAfterLoss) ownTimerWaits=\(outcome.applicationWaits) present=\(outcome.present) fresh=\(outcome.fresh)")
     }
 }

@@ -42,7 +42,7 @@ enum OrderedTrial {
                 try await membership(runtime, peer, replaced: false)
                 try await recovery(runtime, peer)
                 try await silentDeadline(runtime, peer)
-                try await unseenDeparture(runtime, peer)
+                for id: UInt8 in [1, 2] { try await unseenDeparture(runtime, peer, naming: id) }
             }
             let managed = try RuntimeBuilder(
                 sourceID: builder.sourceID, namespace: builder.namespace, capacities: builder.capacities,
@@ -54,6 +54,8 @@ enum OrderedTrial {
             try await membership(leased, owner, replaced: true)
             try await renew(leased, owner)
             await leased.close()
+            try await sameTick(managed.finish())
+            try await commitTimes(builder.finish())
             let carrier = Loopback()
             let hosted = AxolotyRuntime(definition: try shared.finish(), transport: carrier)
             try await hosted.start()

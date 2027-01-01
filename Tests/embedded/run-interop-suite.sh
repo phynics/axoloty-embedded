@@ -48,7 +48,7 @@ if [ -z "${AXOLOTY_DEVICE_PORT:-}" ] || [ -z "${EMBEDDED_DEVICE_B:-}" ]; then
     echo "run-interop-suite: AXOLOTY_DEVICE_PORT and EMBEDDED_DEVICE_B must name two boards" >&2
     exit 69
 fi
-require_network_env
+require_network_env esp32c6-mqtt
 
 scratch=${AXOLOTY_SCRATCH:-"$repo_root/.axoloty"}
 suite_root="$scratch/interop-suite"
@@ -99,6 +99,7 @@ for step in $steps; do
 done
 
 count() {
+    # shellcheck disable=SC2086  # split the list into one name per line
     printf '%s\n' $1 | grep -c . || true
 }
 

@@ -16,7 +16,7 @@ root=$(cd "$here/../.." && pwd)
 out=$1
 zenoh_c=$(realpath -e -- "$2")
 export AXOLOTY_SCRATCH=${AXOLOTY_SCRATCH:-"$root/.axoloty"}
-AXOLOTY_WIRE_PROFILE= AXOLOTY_STRICT_CORE=1 "$root/Tools/prepare-core.sh" >&2
+AXOLOTY_WIRE_PROFILE='' AXOLOTY_STRICT_CORE=1 "$root/Tools/prepare-core.sh" >&2
 report="$AXOLOTY_SCRATCH/core-preparation.json"
 core=$(python3 - "$report" "$root/axoloty-core.lock.json" <<'PY'
 import json, sys

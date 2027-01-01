@@ -113,6 +113,7 @@ AXOLOTY_SCRATCH="$scratch/unit-b-build" \
 # The image installs the toolchain under /opt/esp but adds it to PATH only when
 # the IDF environment is exported.
 if ! command -v riscv32-esp-elf-gcc >/dev/null 2>&1 && [ -f /opt/esp/idf/export.sh ]; then
+    # shellcheck source=/dev/null
     . /opt/esp/idf/export.sh >/dev/null 2>&1
 fi
 target_cc="$(command -v riscv32-esp-elf-gcc)" || {

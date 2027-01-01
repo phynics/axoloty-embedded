@@ -67,6 +67,7 @@ sources() {
 
 # The portable packages are compiled in place from the prepared Core checkout,
 # as the host, not as Embedded Swift.
+# shellcheck disable=SC2046  # a source file list, split on purpose; see sources()
 swiftc -swift-version 6 -enable-experimental-feature Lifetimes -package-name IkigaJSON -parse-as-library -wmo \
     -module-name _JSONCore \
     -emit-module -emit-module-path "$work/_JSONCore.swiftmodule" \
@@ -77,6 +78,7 @@ compile_module() {
     module_name=$1
     module_dir=$2
     if [ "$module_name" = AxolotyStaticRuntime ]; then
+        # shellcheck disable=SC2046  # a source file list, split on purpose; see sources()
         swiftc -swift-version 6 -enable-experimental-feature Lifetimes -parse-as-library -wmo \
             -module-name "$module_name" \
             -load-plugin-executable "$macro_tool#$macro_plugin" \
@@ -84,6 +86,7 @@ compile_module() {
             -emit-module -emit-module-path "$work/$module_name.swiftmodule" \
             -c $(sources "$module_dir") -o "$work/$module_name.o"
     else
+        # shellcheck disable=SC2046  # a source file list, split on purpose; see sources()
         swiftc -swift-version 6 -enable-experimental-feature Lifetimes -parse-as-library -wmo \
             -module-name "$module_name" \
             -I "$work" \
@@ -126,7 +129,15 @@ clang -std=c11 -O2 -Wall -Wextra -Werror -I "$repo_root/Interop" \
 
 # Requirements come from the application manifest; the macro plugin expands the
 # application's pure-Swift entry exactly as the firmware build does.
-plugin=$(sh "$repo_root/Tools/build-embedded-macro.sh")
+# A caller that already built the plugin names it, as the platform build accepts.
+plugin=${AXOLOTY_EMBEDDED_MACRO_PLUGIN:-}
+if [ -z "$plugin" ]; then
+    plugin=$(sh "$repo_root/Tools/build-embedded-macro.sh")
+fi
+if [ ! -x "$plugin" ]; then
+    echo "host smoke: the macro plugin is not an executable: $plugin" >&2
+    exit 1
+fi
 python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
     --app-manifest "$repo_root/Applications/device-smoke-agent/app.json" \
     --emit-requirements "$work/ApplicationRequirements.swift"
@@ -138,6 +149,7 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
 compile_host_app() {
     output=$1
     exchange_define=$2
+    # shellcheck disable=SC2046,SC2086  # a source file list and an optional -D flag, both split on purpose
     swiftc -swift-version 5 -enable-experimental-feature Lifetimes \
         -D EMBEDDED_MQTT_HOST_TEST \
         $exchange_define \

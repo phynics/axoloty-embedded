@@ -4,8 +4,9 @@
 @_spi(AxolotyExperimental) import Axoloty
 import AxolotyWire
 
-/// One long-lived dashboard on the experimental ordered reader. The reader
-/// joins all inputs. A second task has to service the timers.
+/// One long-lived dashboard on the experimental ordered reader. One task reads
+/// all inputs and services the policy whenever a read reaches its time limit.
+/// The policy and the runtime must use the same clock.
 actor ReaderDashboard {
     private var model: DashboardModel
     /// A round must start after this ordinal to confirm the sensor.
@@ -19,8 +20,7 @@ actor ReaderDashboard {
             while try await runtime.withOrderedReader(
                 objectTypes: ["axoloty.sensor.Node"], sourceID: sensorSource, objectID: sensorID,
                 channel: "sensor-readings", limits: .init(keys: 1, batches: 8, changes: 8, bytes: 8192), { reader in
-                    async let _ = self.recover(reader)
-                    return try await self.follow(reader)
+                    try await self.follow(reader)
                 }
             ) { model.lost() }
         } catch is CancellationError {
@@ -29,10 +29,26 @@ actor ReaderDashboard {
         }
     }
 
-    /// Returns whether the reader lost input.
+    /// Services the policy once per second between the batches. Returns whether
+    /// the reader lost input.
     private func follow(_ reader: Reader) async throws(Reader.Failure) -> Bool {
         cut = 0
-        while let batch = try await reader.next() {
+        var due = reader.nowMS, open: UInt64 = 0
+        while true {
+            let batch: Reader.Batch
+            switch try await reader.next(untilMS: due) {
+            case .batch(let next): batch = next
+            case .end: return false
+            case .deadline:
+                due += 1_000
+                guard model.service() != nil else { continue }
+                // Core starts its window after the policy does, so the last
+                // round can still be open. A refused round counts as an
+                // attempt. The next one is due later.
+                await reader.finish(round: open)
+                open = (try? await reader.discover(payload: discover, timeoutMS: 5_000)) ?? 0
+                continue
+            }
             switch batch.change {
             case .reading:
                 if let event = batch.event, model.reading(event.value, event.context) { cut = batch.ordinal }
@@ -48,23 +64,8 @@ actor ReaderDashboard {
             case .gap: return true
             case .failed, .stopped: return false
             case .started: model.started()
-            case .ended, .renewed, .displaced: continue
+            case .ended, .renewed, .displaced, .repeatCacheFull, .repeatSuppressed: continue
             }
-        }
-        return false
-    }
-
-    /// Services the policy once per second. A read that races a timer ends
-    /// the attachment, so this cannot share the reading task.
-    private func recover(_ reader: Reader) async {
-        var due = model.clock.now(), open: UInt64 = 0
-        while await model.clock.wait(due) {
-            due += 1_000
-            guard model.service() != nil else { continue }
-            // The two clocks differ, so the last round can still be open. A
-            // refused round counts as an attempt. The next one is due later.
-            await reader.finish(round: open)
-            open = (try? await reader.discover(payload: discover, timeoutMS: 5_000)) ?? 0
         }
     }
 }

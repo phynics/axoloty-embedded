@@ -23,7 +23,8 @@ mkdir -p "$stage"
 
 zenohd_dir=${AXOLOTY_TRIAL_ZENOHD_DIR:-$("$embedded/provision-zenohd.sh" "$AXOLOTY_SCRATCH/zenohd")}
 zenoh_c=${AXOLOTY_TRIAL_ZENOH_C_DIR:-$("$embedded/provision-zenoh-c.sh" "$AXOLOTY_SCRATCH/zenoh-host")}
-"$zenohd_dir/zenohd" --version | grep -q 'zenohd v1\.10\.2' || {
+version=$("$zenohd_dir/zenohd" --version)
+grep -q 'zenohd v1\.10\.2' <<< "$version" || {
     echo "error: $zenohd_dir/zenohd is not zenohd 1.10.2" >&2
     exit 1
 }

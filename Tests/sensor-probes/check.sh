@@ -67,7 +67,8 @@ bounds() {
 # lost its guard fails here, before any image build.
 unprobed() {
     "$cc" "${host[@]}" "$@" -c -o unprobed.o
-    if nm unprobed.o | grep -q 'sensor_probe'; then
+    nm unprobed.o > unprobed.symbols
+    if grep -q 'sensor_probe' unprobed.symbols; then
         echo "error: ${*: -1} references a probe without AXOLOTY_SENSOR_PROBES" >&2
         exit 1
     fi

@@ -8,7 +8,7 @@ stage="$scratch/sensor-watch"
 preview=""
 flags=()
 if [[ $# == 1 && $1 == --ordered-reader ]]; then
-    preview=fb5530baf98abb8c9b139462b66f79a40578a53d
+    preview=a156df8ea2b8501bc7e17356ee31cafee1f114ad
     stage="$scratch/sensor-watch-ordered"
     flags=(-Xswiftc -DORDERED_READER)
 elif [[ $# != 0 ]]; then

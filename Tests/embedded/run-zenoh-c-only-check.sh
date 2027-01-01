@@ -158,6 +158,7 @@ node "$script_dir/validate-carrier-runner.mjs" "$stream" > "$tmp/validation.json
     exit 1
 }
 
+# shellcheck disable=SC2016  # a JavaScript program; the shell must not expand it
 echo "C-only carrier scenario: $(node -e '
 const fs = require("fs");
 const record = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));

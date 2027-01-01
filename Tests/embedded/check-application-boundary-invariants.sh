@@ -13,6 +13,7 @@ mkdir -p "$fixture/Tools" "$fixture/Applications/demo/main" "$fixture/Platforms/
 cp "$repo_root/Tools/check-invariants.sh" "$fixture/Tools/check-invariants.sh"
 git -C "$fixture" init -q
 printf '%s\n' 'let selected = "AXOLOTY_APPLICATION_DIR"' > "$fixture/Applications/demo/main/App.swift"
+# shellcheck disable=SC2016  # literal CMake text; the shell must not expand it
 printf '%s\n' 'set(SELECTED_APPLICATION "$ENV{AXOLOTY_APPLICATION_DIR}")' > "$fixture/Platforms/demo/CMakeLists.txt"
 git -C "$fixture" add .
 
