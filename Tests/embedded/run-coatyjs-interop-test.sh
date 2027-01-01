@@ -46,8 +46,8 @@ if [ -z "${AXOLOTY_DEVICE_PORT:-}" ]; then
     echo "run-coatyjs-interop-test: AXOLOTY_DEVICE_PORT must name a board" >&2
     exit 69
 fi
-require_network_env
-require_broker_reachable
+require_network_env esp32c6-mqtt
+require_broker_reachable esp32c6-mqtt
 
 agent_dir=${COATYJS_AGENT_DIR:-/coatyjs-agent}
 runner="$agent_dir/embedded-interoperability-runner.js"

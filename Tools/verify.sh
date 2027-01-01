@@ -20,7 +20,19 @@
 #   Tools/verify.sh                     run every available tier
 #   Tools/verify.sh --tier repo         run one tier
 #   Tools/verify.sh --require core      fail if that tier cannot run
+#   Tools/verify.sh --allow-skip build:static-storage:<profile>
+#                                       let one named check of a required tier
+#                                       skip; it is still reported as SKIP
 #   Tools/verify.sh --profile <name>    limit build and device tiers
+#   Tools/verify.sh --part host         run one part of the build tier: the host
+#   Tools/verify.sh --part macro        checks that need a prepared Core, the
+#   Tools/verify.sh --part image        macro fixture that needs none, or the
+#                                       image checks
+#   Tools/verify.sh --list-profiles     print the profiles the build tier builds
+#
+# The build tier's check list lives in this file and nowhere else. A caller
+# that must not accept a skipped check passes `--require build`, which covers
+# every `build:<check>` entry, and names each exception with `--allow-skip`.
 #
 # Exit status: 0 every attempted tier passed, 1 a tier failed, 2 a required
 # tier was unavailable, 3 bad usage.
@@ -32,17 +44,28 @@ cd "$repo_root" || exit 3
 
 requested_tier=''
 required_tiers=''
+allowed_skips=''
 profile_filter=''
+build_part=''
+list_profiles=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --tier) requested_tier="${2:-}"; shift 2 || exit 3 ;;
         --require) required_tiers="$required_tiers ${2:-}"; shift 2 || exit 3 ;;
+        --allow-skip) allowed_skips="$allowed_skips ${2:-}"; shift 2 || exit 3 ;;
         --profile) profile_filter="${2:-}"; shift 2 || exit 3 ;;
-        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --part) build_part="${2:-}"; shift 2 || exit 3 ;;
+        --list-profiles) list_profiles=1; shift ;;
+        -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "verify: unknown argument: $1" >&2; exit 3 ;;
     esac
 done
+
+case "$build_part" in
+    ''|host|macro|image) ;;
+    *) echo "verify: --part takes host, macro or image, not: $build_part" >&2; exit 3 ;;
+esac
 
 failed=0
 missing_required=0
@@ -64,9 +87,19 @@ is_required() {
     return 1
 }
 
+# `--allow-skip` names one check exactly. It never covers a whole tier, so a
+# caller cannot excuse checks it did not name.
+may_skip() {
+    local word
+    for word in $allowed_skips; do
+        [ "$1" = "$word" ] && return 0
+    done
+    return 1
+}
+
 unavailable() {
     local tier="$1" reason="$2"
-    if is_required "$tier"; then
+    if is_required "$tier" && ! may_skip "$tier"; then
         printf '\n== %s: UNAVAILABLE but required: %s\n' "$tier" "$reason" >&2
         record REQUIRED "$tier" "$reason"
         missing_required=1
@@ -79,6 +112,31 @@ unavailable() {
 wanted() {
     [ -z "$requested_tier" ] || [ "$requested_tier" = "$1" ]
 }
+
+# Whether the build tier runs this part. Without --part it runs every part.
+build_part_wanted() {
+    [ -z "$build_part" ] || [ "$build_part" = "$1" ]
+}
+
+# The profiles the build and device tiers cover: every Profiles/<name> that
+# declares a profile.json, or the one --profile names.
+profiles() {
+    local found
+    found="$(find Profiles -mindepth 2 -maxdepth 2 -name profile.json 2>/dev/null |
+             sed 's|^Profiles/||; s|/profile.json$||' | sort)"
+    if [ -n "$profile_filter" ]; then
+        echo "$found" | grep -Fx "$profile_filter" || true
+    else
+        echo "$found"
+    fi
+}
+
+# CI builds one profile per job. It reads the list from here, so a new profile
+# is built without a second list to update.
+if [ "$list_profiles" -eq 1 ]; then
+    profiles
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # repo
@@ -156,17 +214,6 @@ fi
 # need the platform toolchain and produce the firmware image. A check that
 # needs a board is never here; it is in `device`.
 
-profiles() {
-    local found
-    found="$(find Profiles -mindepth 2 -maxdepth 2 -name profile.json 2>/dev/null |
-             sed 's|^Profiles/||; s|/profile.json$||' | sort)"
-    if [ -n "$profile_filter" ]; then
-        echo "$found" | grep -Fx "$profile_filter" || true
-    else
-        echo "$found"
-    fi
-}
-
 # Run a check script. Exit 69 from the script means its capability is absent.
 # This script does not run under `set -e`, so a failing check is captured here
 # instead of aborting the run before the summary.
@@ -183,7 +230,7 @@ check_script() {
     esac
 }
 
-if wanted build; then
+if wanted build && build_part_wanted host; then
     check_script generated-corpus-first-touch \
         'Node, Swift 6.4, or a supported RISC-V object/symbol dumper is unavailable for the generated corpus first-touch fixture' \
         node Tests/embedded/test-generated-corpus-first-touch.mjs
@@ -302,16 +349,39 @@ if wanted build; then
     check_script host-smoke \
         'swiftc, a host C compiler, or the prepared Core is not available for the host smoke check' \
         Tests/embedded/run-host-smoke-test.sh
-    # This host-only macro fixture builds the pinned SwiftSyntax plugin from
-    # its Package.resolved lock and exercises entry ordering without Core,
-    # Docker, an SDK, or the RISC-V Embedded Swift target.
+
+    # The sensor trial verdict is judged offline from saved traces. This runs
+    # the capture test and all scripted controls through the public runner, so
+    # a verdict that accepts a failing trace is observed without a board.
+    check_script sensor-trial-controls \
+        'node or git is not available for the sensor trial controls' \
+        Tests/embedded/run-sensor-trial-controls.sh
+    # The sensor conformance drivers compile the real sensor session against
+    # the prepared Core for both transports and compare every observation with
+    # its fixture, then replay the trace through the hosted runtime.
+    check_script sensor-conformance \
+        'node, python3, clang, swift, or a prepared Core is not available for the sensor conformance checks' \
+        Tests/sensor-conformance/check.sh
+fi
+
+# This host-only macro fixture builds the pinned SwiftSyntax plugin from its
+# Package.resolved lock and exercises entry ordering without Core, Docker, an
+# SDK, or the RISC-V Embedded Swift target. It is a part of its own because CI
+# can run this expensive fixture alongside Core preparation.
+if wanted build && build_part_wanted macro; then
     check_script macro-first-init \
         'swift, swiftc, clang, python3, or the locked macro dependencies are unavailable' \
         Tools/EmbeddedApplicationMacros/check-first-init-unit.sh
+fi
 
+if wanted build && build_part_wanted image; then
     available_profiles="$(profiles)"
     if [ -z "$available_profiles" ]; then
-        unavailable build 'no profile declares a build yet'
+        if [ -n "$profile_filter" ]; then
+            unavailable build "no profile is named $profile_filter"
+        else
+            unavailable build 'no profile declares a build yet'
+        fi
     elif ! command -v idf.py >/dev/null 2>&1; then
         unavailable build 'idf.py is not on PATH, so no firmware image can be produced'
     else
@@ -320,6 +390,20 @@ if wanted build; then
             if [ -x "Profiles/$profile/build.sh" ]; then
                 if "Profiles/$profile/build.sh"; then
                     record PASS "build:$profile" 'image built'
+                    # The build runs its post-link gates itself and fails on a
+                    # violation. A gate that does not apply ends quietly inside
+                    # a passing build, so each one is reported from the
+                    # evidence that build left: a profile that loses its
+                    # budget shows as a SKIP here, not as a green build.
+                    check_script "size-budget:$profile" \
+                        'the profile declares no build budget that applies to this image' \
+                        Tests/embedded/check-image-gates.sh size-budget "$profile"
+                    check_script "state-limit:$profile" \
+                        'python3 is not available to read the linked image' \
+                        Tests/embedded/check-image-gates.sh state-limit "$profile"
+                    check_script "static-storage:$profile" \
+                        'the application declares no applicationStaticStorageBytes, so no static-storage budget is enforced' \
+                        Tests/embedded/check-image-gates.sh static-storage "$profile"
                 else
                     record FAIL "build:$profile" 'build failed'
                     failed=1
@@ -435,7 +519,7 @@ printf '\n---- verify summary ----\n%s' "$summary"
 # lives in a container, so a bare host almost always skips everything below the
 # repo tier. Say so here, where the reader actually is, rather than letting them
 # conclude the work is unverifiable.
-if printf '%s' "$summary" | grep -q '^SKIP'; then
+if grep -q '^SKIP' <<<"$summary"; then
     printf '\nA tier skipped. Before concluding anything is unverifiable, run\n'
     printf '"docker images" and read docs/container-builds.md: axoloty-embedded-dev,\n'
     printf 'built from .devcontainer/Dockerfile, carries Swift and ESP-IDF, and the\n'

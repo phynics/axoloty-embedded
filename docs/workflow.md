@@ -23,6 +23,9 @@ prints a summary. Paste that summary into the issue or PR unedited.
 Tools/verify.sh --tier repo          # only the hardware-free invariants
 Tools/verify.sh --require core       # fail unless Core preparation can run
 Tools/verify.sh --profile esp32c6-mqtt
+Tools/verify.sh --tier build --part host    # the build tier's host checks that need a prepared Core
+Tools/verify.sh --tier build --part macro   # its macro fixture, which needs none
+Tools/verify.sh --tier build --part image   # its image checks
 ```
 
 ## Capability tiers
@@ -41,6 +44,33 @@ reported as `SKIP`, never as a pass.
 firmware builds" when `build` reported `SKIP` is a false claim about the
 product, and it is the single failure this workflow exists to prevent. If you
 did not run a tier, write that you did not run it, and say why.
+
+## What CI runs
+
+`.github/workflows/ci.yml` runs on every pull request and on `main`. Every job
+after the first one runs in the published development image.
+
+| Job | Runs | Required on `main` |
+|---|---|---|
+| Repository invariants | the `repo` tier, and shellcheck over every tracked `.sh` file (`Tools/check-scripts.sh`) | yes |
+| Locked Core preparation | the `core` tier, once; the later jobs continue from its scratch tree | yes |
+| Firmware host checks | `--tier build --part host --require build` | through the last job |
+| Firmware macro fixture | `--tier build --part macro --require build`; it needs no prepared Core and runs beside the Core job | through the last job |
+| Broker-only checks | `--tier broker --require broker` | through the last job |
+| Firmware image (`<profile>`) | `--tier build --part image --profile <profile> --require build`, one job per profile | through the last job |
+| Firmware host checks and image | passes only when the four rows above it passed | yes |
+
+`Tools/verify.sh` owns the list of build checks. CI names no check: it passes
+`--require build`, which turns every `build:<check>` that cannot run into a
+failure. A check that may skip is named with `--allow-skip <check>` and the
+reason beside it in the workflow. It still prints `SKIP`. Today that is
+`build:static-storage:<profile>` for the two sensor-node profiles, because the
+sensor-node application declares no `applicationStaticStorageBytes`.
+
+Each image job configures, builds, and links one profile. It then reports the
+size budget, the application State limit, and the static-storage budget of that
+image as separate checks, and runs the reproducible-build and Swift linker
+checks.
 
 ## What `repo` enforces
 

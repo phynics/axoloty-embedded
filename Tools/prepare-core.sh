@@ -11,6 +11,7 @@
 #   AXOLOTY_SCRATCH      Scratch root. Default: <repo>/.axoloty
 #   AXOLOTY_STRICT_CORE  1 requires the selected revision and a clean checkout.
 #                        Defaults to 1 when CI is set, otherwise 0.
+#   AXOLOTY_REUSE_HOST_CORE  1 validates the shared full report in the CI host job.
 #   AXOLOTY_PREVIEW_CORE_REVISION  A 40-character Axoloty candidate SHA to
 #                        prepare instead of the lock. This is the explicit
 #                        compatibility-preview mode: it still requires a clean
@@ -142,33 +143,42 @@ for scratch_dir in "$tools_scratch" "$tooling_build"; do
         die "scratch directory is not writable by $(id -un 2>/dev/null || id -u): $scratch_dir. A previous run under a different user probably owns it; remove it or set AXOLOTY_SCRATCH to a fresh path. See docs/container-builds.md"
 done
 
-if [ -n "$preview_revision" ]; then
-    echo "prepare-core: preparing Axoloty preview candidate $expected_revision through the supported consumer contract"
+# CI host checks share the full report from this run's locked Core job.
+# Keep the checkout and report checks on this path. Firmware builds still
+# need a transport-specific report, including the CBOR-only dependency check.
+if [ "${AXOLOTY_REUSE_HOST_CORE:-}" = 1 ] && [ -z "${AXOLOTY_WIRE_PROFILE:-}" ]; then
+    [ "$strict" = 1 ] || die "reusing a host report requires strict mode"
+    is_dirty "$core_dir" && die "shared Core checkout is dirty"
+    echo "prepare-core: validating the shared host report"
 else
-    # Axoloty's tooling selects its execution context from AXOLOTY_DEVCONTAINER.
-# Unset, it chooses the host path on Linux and its internal git calls never
-# run, so preparation fails with "AXOLOTY_SOURCE_DIR must be the canonical Git
-# checkout root" no matter how canonical the checkout is. Detect that here,
-# because the message the tool produces points at the wrong thing entirely.
-if [ -z "${AXOLOTY_DEVCONTAINER:-}" ] && [ ! -d /System ]; then
-    die "AXOLOTY_DEVCONTAINER=1 is required on Linux; the Core tool otherwise selects its host execution path and reports a misleading canonical-checkout error. See docs/container-builds.md"
-fi
+    if [ -n "$preview_revision" ]; then
+        echo "prepare-core: preparing Axoloty preview candidate $expected_revision through the supported consumer contract"
+    else
+        # Axoloty's tooling selects its execution context from AXOLOTY_DEVCONTAINER.
+        # Unset, it chooses the host path on Linux and its internal git calls never
+        # run, so preparation fails with "AXOLOTY_SOURCE_DIR must be the canonical Git
+        # checkout root" no matter how canonical the checkout is. Detect that here,
+        # because the message the tool produces points at the wrong thing entirely.
+        if [ -z "${AXOLOTY_DEVCONTAINER:-}" ] && [ ! -d /System ]; then
+            die "AXOLOTY_DEVCONTAINER=1 is required on Linux; the Core tool otherwise selects its host execution path and reports a misleading canonical-checkout error. See docs/container-builds.md"
+        fi
 
-echo "prepare-core: preparing Axoloty $core_version through the supported consumer contract"
+        echo "prepare-core: preparing Axoloty $core_version through the supported consumer contract"
+    fi
+    # A transport declares exactly one wire profile. When the caller names it, Core
+    # prepares only that profile, so a CBOR-only selection never fetches _JSONCore.
+    profile_args=""
+    if [ -n "${AXOLOTY_WIRE_PROFILE:-}" ]; then
+        profile_args="--profile ${AXOLOTY_WIRE_PROFILE}"
+    fi
+    # shellcheck disable=SC2086
+    AXOLOTY_SOURCE_DIR="$core_dir" swift run \
+        --package-path "$core_dir/Tools" \
+        --scratch-path "$tooling_build" \
+        axoloty-tool embedded consumer prepare \
+        --scratch "$tools_scratch" \
+        --output "$report" $profile_args >/dev/null
 fi
-# A transport declares exactly one wire profile. When the caller names it, Core
-# prepares only that profile, so a CBOR-only selection never fetches _JSONCore.
-profile_args=""
-if [ -n "${AXOLOTY_WIRE_PROFILE:-}" ]; then
-    profile_args="--profile ${AXOLOTY_WIRE_PROFILE}"
-fi
-# shellcheck disable=SC2086
-AXOLOTY_SOURCE_DIR="$core_dir" swift run \
-    --package-path "$core_dir/Tools" \
-    --scratch-path "$tooling_build" \
-    axoloty-tool embedded consumer prepare \
-    --scratch "$tools_scratch" \
-    --output "$report" $profile_args >/dev/null
 
 [ -f "$report" ] || die "preparation report was not written: $report"
 
@@ -188,6 +198,9 @@ if strict == "1":
     if core["dirty"]:
         sys.exit("prepare-core: preparation reports a dirty Core checkout")
 wanted = os.environ.get("AXOLOTY_WIRE_PROFILE", "")
+if not wanted and os.environ.get("AXOLOTY_REUSE_HOST_CORE") == "1":
+    if not {"coaty3JSON", "axoloty1CBOR"}.issubset(report.get("selectedWireProfiles", [])):
+        sys.exit("prepare-core: shared host report must cover both wire profiles")
 if wanted:
     if report.get("selectedWireProfiles") != [wanted]:
         sys.exit("prepare-core: preparation selected %r, required [%r]" % (report.get("selectedWireProfiles"), wanted))

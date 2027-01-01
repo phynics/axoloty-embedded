@@ -19,7 +19,8 @@ read_field() {
         "$profile" "$1"
 }
 
-application=$(read_field application)
+# The profile must name an application; the selection itself is resolved below.
+read_field application >/dev/null
 platform=$(read_field platform)
 transport=$(read_field transport)
 

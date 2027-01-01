@@ -94,7 +94,6 @@ for (const field of ["application", "platform", "transport"]) {
         echo "error: $AXOLOTY_PROFILE_DIR/profile.json does not select an application, platform, and transport" >&2
         return 64
     }
-    application=$(printf '%s\n' "$selection" | sed -n '1p')
     platform=$(printf '%s\n' "$selection" | sed -n '2p')
     transport=$(printf '%s\n' "$selection" | sed -n '3p')
     repo_root=$(git -C "$AXOLOTY_PROFILE_DIR" rev-parse --show-toplevel 2>/dev/null) || {
@@ -185,6 +184,7 @@ axoloty_clear_stale_profile_cache() {
     return 0
 }
 
+# shellcheck disable=SC2034  # AXOLOTY_NETWORK_STATE is read by the sourcing build.sh
 axoloty_stage_network_config_header() {
     config_header=${1:-}
     project_dir=${2:-}

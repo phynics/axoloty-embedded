@@ -3,7 +3,7 @@
 [Embedded #203](https://github.com/phynics/axoloty-embedded/issues/203)
 checks the router series in the
 [pinned trial](https://github.com/phynics/axoloty/blob/78a6d85c8b9629e0e73ac764a878ecf903a03551/docs/proposals/v2-sensor-trial.md).
-The engineering runner uses Node 24 and writes only to a new directory.
+The engineering runner needs Node 22 or later and writes only to a new directory.
 It has no device, release-record or qualification mode.
 
 ```bash

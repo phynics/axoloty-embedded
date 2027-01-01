@@ -22,6 +22,7 @@ expect_bounds() {
         --profile "$repo_root/Profiles/$1/profile.json" \
         --emit-carrier-bounds-header "$out/bounds.h" --emit-carrier-bounds-swift "$out/Bounds.swift" \
         --emit-carrier-bounds-cmake "$out/bounds.cmake" >/dev/null
+    # shellcheck disable=SC2015  # the block runs when any grep of the chain fails
     grep -Fx "#define AXOLOTY_CARRIER_MAX_TOPIC_BYTES $2" "$out/bounds.h" >/dev/null &&
         grep -Fx "#define AXOLOTY_CARRIER_MAX_PAYLOAD_BYTES $3" "$out/bounds.h" >/dev/null &&
         grep -F "static let maxTopicLength = $2" "$out/Bounds.swift" >/dev/null &&
@@ -80,6 +81,7 @@ PY
 }
 for profile in esp32c6-sensor-node-mqtt esp32c6-sensor-node-zenoh; do
     for case in "maxPayloadSize 2049 2048" "maxTopicLength 257 256"; do
+        # shellcheck disable=SC2086  # split the case into its three fields
         set -- $case
         set_capacity "$1" "$2"
         if python3 "$repo_root/Tools/validate-composition.py" --repo-root "$ceiling_root" \
@@ -136,6 +138,7 @@ EOF
     [ "$(frag_size 512 128)" = 2048 ] || { echo "FAIL: FRAG_MAX_SIZE for 512/128 is not 2048" >&2; exit 1; }
     [ "$(frag_size 2048 256)" = 4096 ] || { echo "FAIL: FRAG_MAX_SIZE for 2048/256 is not zenoh-pico's 4096" >&2; exit 1; }
     for pair in "1 1" "512 128" "1000 100" "2048 256"; do
+        # shellcheck disable=SC2086  # split the pair into its two numbers
         set -- $pair
         # The largest frame plus 512 bytes of headers must fit.
         [ "$(frag_size "$1" "$2")" -ge $(($1 + $2 + 512)) ] || {

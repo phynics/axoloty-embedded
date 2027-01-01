@@ -73,6 +73,7 @@ if [ -n "${AXOLOTY_TRANSPORT_DIR:-}" ] && [ -f "$AXOLOTY_TRANSPORT_DIR/transport
 fi
 # The archive owner comes from the platform launcher. The selected member
 # comes only from the app's SDK-neutral storage inventory.
+# shellcheck disable=SC2086  # wire_profile_args is empty or one flag and its value
 python3 "$auditor" \
     --elf "$elf" \
     --map "$linker_map" \

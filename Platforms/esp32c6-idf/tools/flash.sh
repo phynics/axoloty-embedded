@@ -15,11 +15,9 @@
 set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-platform_dir=$(CDPATH='' cd -- "$script_dir/.." && pwd)
 repo_root=$(git -C "$script_dir" rev-parse --show-toplevel)
 
 scratch=${AXOLOTY_SCRATCH:-"$repo_root/.axoloty"}
-proof_run_id=${AXOLOTY_PROOF_RUN_ID:-manual}
 # shellcheck source=profile-build-env.sh
 . "$script_dir/profile-build-env.sh"
 default_proof_root=$(axoloty_default_proof_root "$scratch")

@@ -197,14 +197,18 @@ JS
 
 clang -std=c11 -Wall -Wextra -Werror -DAXOLOTY_HEAP_TRACE_CALIBRATION=0 \
     -I Interop -c Platforms/esp32c6-idf/main/Esp32c6AppMain.c -o "$work/app-off.o"
-if nm -u "$work/app-off.o" | grep -q axoloty_heap_trace_calibration_run; then
+# grep -q can exit before nm has written everything, and under pipefail the
+# resulting SIGPIPE fails the pipeline. Read the symbols first.
+undefined_symbols=$(nm -u "$work/app-off.o")
+if grep -q axoloty_heap_trace_calibration_run <<<"$undefined_symbols"; then
     echo "run-heap-trace-calibration-test: default-off app entry references calibration" >&2
     exit 1
 fi
 clang -std=c11 -Wall -Wextra -Werror -DAXOLOTY_HEAP_TRACE_CALIBRATION=1 \
     -I Interop -I Platforms/esp32c6-idf/main \
     -c Platforms/esp32c6-idf/main/Esp32c6AppMain.c -o "$work/app-on.o"
-nm -u "$work/app-on.o" | grep -q axoloty_heap_trace_calibration_run
+undefined_symbols=$(nm -u "$work/app-on.o")
+grep -q axoloty_heap_trace_calibration_run <<<"$undefined_symbols"
 
 python3 - <<'PY'
 from pathlib import Path

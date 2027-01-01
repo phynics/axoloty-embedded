@@ -13,10 +13,26 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Core is fetched into the scratch tree, and the build's provenance record
+  # refuses a Core checkout inside the firmware checkout. Every container job
+  # therefore uses one scratch path outside the workspace. It must be the same
+  # path in each job: the prepared tree holds absolute paths.
+  AXOLOTY_SCRATCH: /tmp/axoloty-scratch
+
+# Three checks are meant to be required on `main`: "Repository invariants",
+# "Locked Core preparation", and "Firmware host checks and image". The third
+# one is the last job of this file. It passes only when the host checks, the
+# macro fixture, the broker checks and every profile's image job passed, so its
+# name stays the same when a profile or a job is added.
+
 jobs:
   repo:
     name: Repository invariants
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
+      profiles: ${{ steps.profiles.outputs.json }}
     steps:
       - uses: actions/checkout@v4
 
@@ -25,19 +41,84 @@ jobs:
       - name: Check invariants
         run: Tools/verify.sh --tier repo --require repo
 
+      # Every tracked .sh file is checked and any finding fails the job. The
+      # release is pinned because a newer shellcheck reports new findings, and
+      # that must not fail an unrelated pull request.
       - name: Check scripts
+        env:
+          SHELLCHECK_VERSION: v0.12.0
+          SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          shellcheck Tools/*.sh Profiles/*/*.sh 2>/dev/null || shellcheck Tools/*.sh
+          set -euo pipefail
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_SHA256  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          PATH="$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION:$PATH" Tools/check-scripts.sh
+
+      # The other jobs run in the development image that
+      # .github/workflows/dev-image.yml publishes: Swift, ESP-IDF, and the
+      # CMake release the platform requires. The tag is keyed by the
+      # Dockerfile's content, so a job always runs in the image built from the
+      # recipe in its own checkout. A pull request that changes the Dockerfile
+      # uses the image that workflow publishes for the pull request.
+      # SWIFT_TAG must match the value in dev-image.yml.
+      - name: Resolve the development image
+        id: image
+        env:
+          IMAGE_BASE: ghcr.io/${{ github.repository_owner }}/axoloty-embedded-dev
+          SWIFT_TAG: swift-6.4
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          recipe_hash=$(sha256sum .devcontainer/Dockerfile | awk '{print $1}')
+          candidates="$IMAGE_BASE:$SWIFT_TAG-$recipe_hash"
+          if [ -n "$PR_NUMBER" ]; then
+            candidates="$candidates $IMAGE_BASE:$SWIFT_TAG-pr-$PR_NUMBER-$recipe_hash"
+          fi
+          for candidate in $candidates; do
+            # The package is public, so this needs no login. A registry error
+            # is printed: "not published" and "unreachable" need different fixes.
+            digest=$(docker buildx imagetools inspect "$candidate" --format '{{json .Manifest.Digest}}' 2>"$RUNNER_TEMP/inspect-error" | tr -d '"') || digest=''
+            [ -n "$digest" ] || { echo "not usable: $candidate"; cat "$RUNNER_TEMP/inspect-error"; }
+            case "$digest" in
+              sha256:*)
+                # Run by digest, so every job of this run uses one image even
+                # if the tag moves while the run is in progress.
+                echo "ref=$IMAGE_BASE@$digest" >> "$GITHUB_OUTPUT"
+                {
+                  echo "## Development image"
+                  echo
+                  echo "- Tag: \`$candidate\`"
+                  echo "- Digest: \`$digest\`"
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+            esac
+          done
+          echo "::error::No development image is published for .devcontainer/Dockerfile (SHA-256 $recipe_hash). The Development Container Image workflow publishes it; wait for that run and run this workflow again. A fork's recipe is published only after the merge."
+          exit 1
+
+      # One image job runs per profile. The list comes from verify.sh, so a
+      # new profile is built without a second list to update.
+      - name: List the profiles to build
+        id: profiles
+        run: |
+          set -euo pipefail
+          json=$(Tools/verify.sh --list-profiles | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().split()))')
+          [ "$json" != '[]' ] || { echo "::error::Tools/verify.sh lists no profile"; exit 1; }
+          echo "json=$json" >> "$GITHUB_OUTPUT"
+          echo "profiles: $json"
 
   core:
     name: Locked Core preparation
     runs-on: ubuntu-latest
     needs: repo
-    # The Core manifests are swift-tools-version 6.4, and the release list
-    # setup-swift bundles stops at 6.2.1. Run the job in the documented CI
-    # base instead, the same way a developer prepares Core locally.
-    container: swift:6.4-jammy
+    timeout-minutes: 45
+    container: ${{ needs.repo.outputs.image }}
+    outputs:
+      macro-plugin: ${{ steps.macro.outputs.path }}
     env:
       # Axoloty's tooling selects its Linux execution context from this
       # variable. Unset, it takes its host path and preparation fails with a
@@ -47,28 +128,91 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Trust the checked-out repository in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       # CI sets CI, so prepare-core.sh is strict by default: a dirty or
       # off-lock Core checkout is an error here, never a warning.
       - name: Prepare Core at the locked revision
         run: Tools/verify.sh --tier core --require core
+
+      # Every image build and the host smoke check load this SwiftSyntax
+      # plugin. Building it takes about five minutes, so it is built here once
+      # and travels with the prepared Core. The later jobs name the built
+      # plugin: SwiftPM does not treat an unpacked build tree as up to date
+      # and would compile SwiftSyntax again.
+      - name: Build the host macro plugin
+        id: macro
+        run: |
+          plugin=$(sh Tools/build-embedded-macro.sh)
+          echo "path=$plugin" >> "$GITHUB_OUTPUT"
+
+      # The later jobs continue from this scratch tree instead of preparing
+      # Core again. tar keeps the modes and timestamps that a plain artifact
+      # upload would drop.
+      - name: Pack the prepared scratch tree
+        run: tar -I 'gzip -1' -cf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH" .
+
+      - name: Share the prepared scratch tree
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepared-scratch
+          path: ${{ runner.temp }}/axoloty-scratch.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Publish the preparation report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: core-preparation
-          path: .axoloty/core-preparation.json
+          path: ${{ env.AXOLOTY_SCRATCH }}/core-preparation.json
           if-no-files-found: warn
 
-  build:
-    name: Firmware host checks and image
+  host:
+    name: Firmware host checks
     runs-on: ubuntu-latest
     needs: [repo, core]
-    container: swift:6.4-jammy
+    timeout-minutes: 60
+    container: ${{ needs.repo.outputs.image }}
     env:
-      # The build job prepares its own report because Core reports contain
-      # absolute paths in this job's workspace; the report artifact from the
-      # separate core job cannot be reused as a host-test input.
+      AXOLOTY_DEVCONTAINER: "1"
+      AXOLOTY_EMBEDDED_MACRO_PLUGIN: ${{ needs.core.outputs.macro-plugin }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trust the checked-out repository in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Fetch the prepared scratch tree
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-scratch
+          path: ${{ runner.temp }}
+
+      - name: Unpack the prepared scratch tree
+        run: mkdir -p "$AXOLOTY_SCRATCH" && tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH"
+
+      # verify.sh owns the list of build checks. `--require build` covers every
+      # `build:<check>` entry, so a check that cannot run here fails the job
+      # instead of reporting SKIP in a green run.
+      - name: Host firmware checks
+        env:
+          AXOLOTY_REUSE_HOST_CORE: "1"
+        run: Tools/verify.sh --tier build --part host --require build
+
+  # The macro fixture builds the SwiftSyntax plugin a second time, from the
+  # locked dependencies in an empty scratch directory. That takes about seven
+  # minutes and needs no prepared Core, so it runs beside the Core job instead
+  # of after it.
+  macro:
+    name: Firmware macro fixture
+    runs-on: ubuntu-latest
+    needs: repo
+    timeout-minutes: 45
+    container: ${{ needs.repo.outputs.image }}
+    env:
       AXOLOTY_DEVCONTAINER: "1"
     steps:
       - uses: actions/checkout@v4
@@ -76,64 +220,118 @@ jobs:
       - name: Trust the checked-out repository in the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Install host test dependencies
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq build-essential clang cmake ca-certificates curl llvm unzip pkg-config python3
-          curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
-          apt-get install -y -qq nodejs
+      - name: Macro first-initialization fixture
+        run: Tools/verify.sh --tier build --part macro --require build
 
-      # Prepare the locked Core checkout in this job. The host checks need the
-      # real generated module map and facade header, and those paths are local
-      # to this workspace rather than portable in the core-job artifact.
-      - name: Prepare Core for host checks
-        run: Tools/verify.sh --tier core --require core
+  # The broker tier self-provisions an ephemeral in-process broker when no
+  # operator broker is configured. It needs no board or container broker. It
+  # is a job of its own so that it runs beside the host checks.
+  broker:
+    name: Broker-only checks
+    runs-on: ubuntu-latest
+    needs: [repo, core]
+    timeout-minutes: 45
+    container: ${{ needs.repo.outputs.image }}
+    env:
+      AXOLOTY_DEVCONTAINER: "1"
+      AXOLOTY_EMBEDDED_MACRO_PLUGIN: ${{ needs.core.outputs.macro-plugin }}
+    steps:
+      - uses: actions/checkout@v4
 
-      # The build tier runs the hardware-free host firmware checks and then
-      # attempts each profile image build. This runner has no ESP-IDF image, so
-      # the image build reports UNAVAILABLE, which is honest and never a pass.
-      #
-      # Each host check below is named in --require. Without a requirement an
-      # absent toolchain turns a check into a SKIP and the run stays green, which
-      # is how this job reported success while the Zenoh seam, the report
-      # contract, the CMake escape check and the host smoke test had never run.
-      # `--require build` is deliberately absent: it would demand a firmware
-      # image, so the job could never be green on a runner without ESP-IDF. The
-      # image stays an explicit SKIP.
-      - name: Host firmware checks
-        run: >-
-          Tools/verify.sh --tier build
-          --require build:core-cmake-helper
-          --require build:network-config-cache
-          --require build:heap-trace-status
-          --require build:heap-trace-calibration
-          --require build:rom-console
-          --require build:application-entry-report
-          --require build:runtime-identity
-          --require build:shared-flags
-          --require build:network-cleanup
-          --require build:network-settings
-          --require build:flash-image
-          --require build:qualify-sensor-node
-          --require build:mqtt-host-seam
-          --require build:profile-isolation
-          --require build:unsupported-validator
-          --require build:sample-encoding
-          --require build:sensor-node-validator
-          --require build:manifest-generator
-          --require build:zenoh-host-seam
-          --require build:zenoh-c-only-scenario
-          --require build:zenoh-report-contract
-          --require build:zenoh-contract-suite
-          --require build:cmake-escape
-          --require build:host-smoke
-          --require build:macro-first-init
-          --require build:generated-corpus-first-touch
+      - name: Trust the checked-out repository in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # The broker tier self-provisions an ephemeral in-process broker when no
-      # operator broker is configured. It needs no board or container broker.
+      - name: Fetch the prepared scratch tree
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-scratch
+          path: ${{ runner.temp }}
+
+      - name: Unpack the prepared scratch tree
+        run: mkdir -p "$AXOLOTY_SCRATCH" && tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH"
+
       - name: Broker-only checks
-        run: Tools/verify.sh --tier broker
+        run: Tools/verify.sh --tier broker --require broker
+
+  image:
+    name: Firmware image (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    needs: [repo, core]
+    timeout-minutes: 90
+    strategy:
+      # A failure in one profile must not hide the result of another.
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(needs.repo.outputs.profiles) }}
+    container: ${{ needs.repo.outputs.image }}
+    env:
+      AXOLOTY_DEVCONTAINER: "1"
+      AXOLOTY_EMBEDDED_MACRO_PLUGIN: ${{ needs.core.outputs.macro-plugin }}
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trust the checked-out repository in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Fetch the prepared scratch tree
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-scratch
+          path: ${{ runner.temp }}
+
+      - name: Unpack the prepared scratch tree
+        run: mkdir -p "$AXOLOTY_SCRATCH" && tar -xzf "$RUNNER_TEMP/axoloty-scratch.tar.gz" -C "$AXOLOTY_SCRATCH"
+
+      # Configures, builds, and links the profile's image, then reports the
+      # size budget, the application State limit, and the static-storage
+      # budget from the evidence of that build, and runs the reproducible-build
+      # and Swift linker checks. Every one of them is required.
+      #
+      # One check may skip, and only for the two profiles named here: the
+      # sensor-node application declares no `applicationStaticStorageBytes`,
+      # so its images have no static-storage budget to enforce. The check
+      # still reports SKIP for them. It is required for every other profile.
+      - name: Build and check the image
+        run: >-
+          Tools/verify.sh --tier build --part image --profile "$PROFILE"
+          --require build
+          --allow-skip build:static-storage:esp32c6-sensor-node-mqtt
+          --allow-skip build:static-storage:esp32c6-sensor-node-zenoh
+
+      - name: Publish the image and its build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.profile }}
+          path: |
+            ${{ env.AXOLOTY_SCRATCH }}/firmware-${{ matrix.profile }}/working-evidence/
+            ${{ env.AXOLOTY_SCRATCH }}/firmware-${{ matrix.profile }}/build/size.json
+            ${{ env.AXOLOTY_SCRATCH }}/reproducible/
+          if-no-files-found: warn
+
+  # The one check that stands for the whole build tier. It runs even when an
+  # earlier job failed or was skipped, because a skipped required check counts
+  # as passed on GitHub.
+  build:
+    name: Firmware host checks and image
+    runs-on: ubuntu-latest
+    needs: [repo, core, host, macro, broker, image]
+    if: always()
+    steps:
+      - name: Require the host checks, the macro fixture, the broker checks and every image job
+        env:
+          HOST_RESULT: ${{ needs.host.result }}
+          MACRO_RESULT: ${{ needs.macro.result }}
+          BROKER_RESULT: ${{ needs.broker.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: |
+          echo "Firmware host checks: $HOST_RESULT"
+          echo "Firmware macro fixture: $MACRO_RESULT"
+          echo "Broker-only checks: $BROKER_RESULT"
+          echo "Firmware image jobs: $IMAGE_RESULT"
+          [ "$HOST_RESULT" = success ] && [ "$MACRO_RESULT" = success ] &&
+            [ "$BROKER_RESULT" = success ] && [ "$IMAGE_RESULT" = success ]
 
 # The device tier is deliberately absent. Qualification needs a board, runs on
 # a bench, and is recorded as an evidence record under docs/evidence/. CI never

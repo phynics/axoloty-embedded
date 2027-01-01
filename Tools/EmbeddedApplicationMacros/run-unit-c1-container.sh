@@ -309,6 +309,7 @@ assert all(re.search(rf"Disassembly of section \.text\.c1_empty_{field}:.*?li\s+
 PY
 (
     cd "$scratch/artifacts"
+    # shellcheck disable=SC2094  # find excludes the file the pipeline writes
     find . -maxdepth 1 -type f ! -name artifact-hashes.sha256 -print0 \
         | sort -z | xargs -0 sha256sum >artifact-hashes.sha256
     sha256sum -c artifact-hashes.sha256 >"$scratch/logs/container-artifact-hash-verification.txt"
