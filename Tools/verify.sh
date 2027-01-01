@@ -268,6 +268,18 @@ if wanted build; then
     check_script recovery-load \
         'node or python3 is not available for the load and relay checks' \
         sh -c 'node Tests/embedded/test-recovery-load.mjs && python3 Tests/embedded/test-tcp-relay.py'
+    # The recovery trial (docs/sensor-trial.md), without a board: the judge
+    # and the rig's host tests, the probe build option, and one rehearsed cycle
+    # with the real observers and router against a synthetic device.
+    check_script sensor-trial \
+        'Node 22 or later, python3 or stty is not available for the sensor trial checks' \
+        Tests/embedded/sensor-trial/check.sh
+    check_script sensor-probes \
+        'a host C compiler, python3 or a prepared Core report is not available for the sensor probe check' \
+        Tests/sensor-probes/check.sh
+    check_script sensor-trial-rehearsal \
+        'swift, clang, Node 22 or later, curl, unzip or pkg-config is not available for the trial rehearsal' \
+        Tests/embedded/sensor-trial/rig/rehearse.sh
     check_script zenoh-host-seam \
         'swiftc or a host C compiler is not available for the Zenoh seam check' \
         Tests/embedded/run-zenoh-host-test.sh

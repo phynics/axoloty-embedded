@@ -80,7 +80,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq build-essential clang cmake ca-certificates curl llvm unzip pkg-config python3
-          curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
           apt-get install -y -qq nodejs
 
       # Prepare the locked Core checkout in this job. The host checks need the
@@ -115,6 +115,9 @@ jobs:
           --require build:network-settings
           --require build:flash-image
           --require build:qualify-sensor-node
+          --require build:sensor-trial
+          --require build:sensor-probes
+          --require build:sensor-trial-rehearsal
           --require build:mqtt-host-seam
           --require build:profile-isolation
           --require build:unsupported-validator
