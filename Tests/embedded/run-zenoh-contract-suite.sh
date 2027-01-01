@@ -18,7 +18,7 @@
 #
 # This is a host check. It is not a device result.
 #
-# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only | --try-publish-only]
+# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only | --try-publish-only | --pressure-only]
 #
 # Exit status: 0 passed, 1 failed, 69 required tool or input missing.
 
@@ -32,13 +32,13 @@ component="$repo_root/Platforms/esp32c6-idf/components/zenoh_pico"
 bounds_include="$repo_root/Tests/host-carrier-bounds/include"
 
 # After Core preparation, the focused checks need no Swift or the host publisher.
-# Only --reconnect-only needs a router among the focused checks.
+# The reconnect and pressure checks need a router.
 only=$*
 case "$only" in
     "") extra_tools="swift curl unzip pkg-config" ;;
     --receive-only|--try-publish-only) extra_tools="" ;;
-    --reconnect-only) extra_tools="curl unzip" ;;
-    *) echo "usage: $0 [--receive-only | --reconnect-only | --try-publish-only]" >&2; exit 64 ;;
+    --reconnect-only|--pressure-only) extra_tools="curl unzip" ;;
+    *) echo "usage: $0 [--receive-only | --reconnect-only | --try-publish-only | --pressure-only]" >&2; exit 64 ;;
 esac
 for tool in clang cmake node python3 git tar $extra_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
@@ -230,6 +230,19 @@ compile receive-sample "$harness/receive-sample.c" -Wl,--wrap=z_malloc \
 [ "$only" != --receive-only ] || exit 0
 
 zenohd_dir=$("$script_dir/provision-zenohd.sh" "$scratch/zenohd")
+
+# Manual diagnostic. Two nine-second pauses and one early resume, outside CI.
+if [ "$only" = --pressure-only ]; then
+    compile timeout.o -DAXOLOTY_PROBE_SEND_TIMEOUT=1 -c "$component/tcp_deadline.c"
+    for variant in tcp-deadline timeout; do
+        compile "pressure-$variant" "$harness/synchronous-pressure.c" -Wl,--wrap=send \
+            "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
+            "$backend/transport-lock.o" "$backend/$variant.o" "$pico_library" -lpthread -lrt -lm
+    done
+    start_router "$work/pressure-router.log"
+    python3 "$harness/synchronous-pressure.py" "$port" "$backend/pressure-tcp-deadline" "$backend/pressure-timeout"
+    exit 0
+fi
 
 # --- The facade against zenoh-pico's reconnect ------------------------------
 # AddressSanitizer reports a use of the link that the reconnect frees.

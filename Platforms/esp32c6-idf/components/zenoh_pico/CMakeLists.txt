@@ -314,6 +314,17 @@ set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/background_ex
 # executor task. The wrapper is a probe source, so this component's own sources
 # stay unchanged. See cmake/sensor-probes.cmake.
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/sensor-probes.cmake")
+# Private pressure experiment only. Keep the release and ordinary probe
+# images on the pinned socket policy. Use a fresh build tree for each arm.
+if("$ENV{AXOLOTY_PROBE_SEND_TIMEOUT}" STREQUAL "1")
+    if(NOT AXOLOTY_SENSOR_PROBES)
+        message(FATAL_ERROR "AXOLOTY_PROBE_SEND_TIMEOUT requires AXOLOTY_SENSOR_PROBES")
+    endif()
+    set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/tcp_deadline.c"
+        APPEND PROPERTY COMPILE_DEFINITIONS "AXOLOTY_PROBE_SEND_TIMEOUT=1")
+elseif(NOT "$ENV{AXOLOTY_PROBE_SEND_TIMEOUT}" MATCHES "^(0)?$")
+    message(FATAL_ERROR "AXOLOTY_PROBE_SEND_TIMEOUT must be 0 or 1")
+endif()
 if(AXOLOTY_SENSOR_PROBES)
     set_property(SOURCE "${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/background_executor.c"
         APPEND PROPERTY COMPILE_DEFINITIONS "_z_executor_spin=axoloty_probe_spin")

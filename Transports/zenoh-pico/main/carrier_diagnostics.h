@@ -67,6 +67,8 @@ typedef struct {
     /// Inbound frames lost while converting the borrowed payload, counted
     /// before admission even when the subscription is never polled.
     uint32_t conversion_failures;
+    /// Queues retained because a callback outlasted the bounded drain.
+    uint32_t deferred_releases;
 } CarrierDiagnostics;
 
 /// One bounded counter. The subscription gauge and its high-water mark are not
@@ -85,6 +87,7 @@ typedef enum {
     CARRIER_METRIC_SESSION_FAILURES,
     CARRIER_METRIC_RECONNECTS_OBSERVED,
     CARRIER_METRIC_CONVERSION_FAILURES,
+    CARRIER_METRIC_DEFERRED_RELEASES,
     /// The number of addressable counters. Not itself a counter.
     CARRIER_METRIC_COUNT
 } CarrierMetric;

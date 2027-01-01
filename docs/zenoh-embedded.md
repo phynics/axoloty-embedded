@@ -166,8 +166,9 @@ fixed inline storage, and it also holds the retained pending frame, so those
 
 Per subscription, the backend allocates one bounded queue of four frames
 (`ZENOH_PICO_QUEUE_CAPACITY` in `zenoh_carrier_bounds.h`, each frame a key and a
-payload at the composed bounds). On successful removal it releases that
-storage. If undeclare fails, the inactive queue and prefix stay alive until
+payload at the composed bounds). Removal closes admission immediately.
+[Outstanding claims](#subscriber-lifetime-and-registry-ownership) can delay
+reclamation. A failed undeclare reserves the inactive slot and prefix until
 session teardown. The consumed handle cannot be reused.
 
 The callback never waits for space. The newest frame is dropped on a full
@@ -363,12 +364,58 @@ backend; each is visible in the code or in a returned result code.
   connection no longer declares such a prefix again (see
   [below](#calls-during-a-reconnect)), but no test covers a session with more than
   16 prefixes.
-- **A late callback is rejected by generation, not by Zenoh.** zenoh-pico
-  exposes no "wait for callbacks" primitive. The backend deactivates the
-  subscriber, undeclares it, and then waits with a bounded spin for the
-  callbacks that are already copying before it releases the queue, which is the
-  synchronization the contract describes. A callback that Zenoh dispatches after
-  the undeclare returns is outside what its API can exclude.
+
+## Subscriber lifetime and registry ownership
+
+On the ESP32-C6 the executor outranks the application **12 to 1**.
+In [zenoh-pico 1.10.2](https://github.com/eclipse-zenoh/zenoh-pico/tree/6a881c21dad1f778d0529eb9f297bea339016526/src),
+`src/api/api.c` defaults the executor attributes to NULL and
+`src/runtime/background_executor.c` passes them to `_z_task_init`.
+The [firmware adapter](../Platforms/esp32c6-idf/components/zenoh_pico/executor_task.c)
+keeps the default from `src/system/espidf/system.c`, integer
+`configMAX_PRIORITIES / 2`. ESP-IDF 5.4 sets
+[25 priorities](https://github.com/espressif/esp-idf/blob/v5.4/components/freertos/config/include/freertos/FreeRTOSConfig.h)
+and [main priority 1](https://github.com/espressif/esp-idf/blob/v5.4/components/esp_system/include/esp_task.h).
+`Esp32c6AppMain.c` calls the application on that main task. Scheduling
+priority alone cannot prove that a callback has finished.
+
+**Normal owned undeclare waits.** In
+[primitives.c](https://github.com/eclipse-zenoh/zenoh-pico/blob/6a881c21dad1f778d0529eb9f297bea339016526/src/net/primitives.c#L253-L315),
+`_z_declare_subscriber` creates a callback drop sync group. After lookup,
+`_z_undeclare_subscriber` unregisters and waits on that group even when the
+undeclare send failed. The dispatch vector in
+[subscription.c](https://github.com/eclipse-zenoh/zenoh-pico/blob/6a881c21dad1f778d0529eb9f297bea339016526/src/session/subscription.c#L277-L326)
+holds references through callback return. The last clear drops the notifier.
+With multithreading enabled, [the wait](https://github.com/eclipse-zenoh/zenoh-pico/blob/6a881c21dad1f778d0529eb9f297bea339016526/src/collections/sync_group.c#L43-L69)
+uses a condition variable without a deadline. Never hold the transport lock
+across it. Early errors can bypass the wait. A failed declaration send also
+unregisters without waiting. The public undeclare consumes its handle even
+on error.
+
+The callback receives the encoded handle. It atomically claims a fixed slot
+while admission is open, checks the generation under that claim, then reads
+the queue. Closing admission and claiming use the same word. A late callback
+can therefore touch only static storage until it has a valid claim. After
+10,000 unsuccessful checks the owner keeps the slot and queue and increments
+`deferredReleases` once. A later reservation that visits the slot or a session
+release frees it after the last leave. Until then the row has one fewer
+available slot, even across session reuse. Without another owner operation
+the queue remains allocated. The bound stays at eight queues per session.
+`Tests/embedded/zenoh-queue-test.c` holds two claims across release and reopen.
+
+**One application task owns the facade registry.** It alone changes the
+session handles, subscriber declarations and held prefixes. The executor
+uses the callback claim protocol. In experimental `both` mode,
+`zenoh_try_publish.c` publishes the copied offer and session with a release
+store to QUEUED. The worker acquires it, reads the stable session for
+`axoloty_zenoh_publish`, and release-stores COMPLETE after its last access.
+It never needs the declaration or prefix tables. The owner acquires COMPLETE
+before clearing the slot. While the slot is occupied, `axoloty_carrier_v1.c`
+refuses lifecycle changes, reconnect waits and synchronous publishes.
+Receive polling may continue. `--try-publish-only` tests these gates.
+Concurrent application callers or raw facade calls during handoff violate
+this contract. Any new entry point under [#239](https://github.com/phynics/axoloty-embedded/issues/239)
+that changes the registry must preserve the gates.
 
 ## Calls during a reconnect
 
@@ -395,7 +442,8 @@ Publish and the router count run on the application's only task, so they do not
 wait for the attempt. The 50 ms cover the executor's other use of the lock, which
 is to free the memory of a dead link. The limit applies to the wait for the lock,
 not to a send that the network holds up. Subscribe, unsubscribe and close must not
-lose work, so they wait.
+lose work, so they wait. See [the pressure measurements](recovery-load.md#synchronous-send-diagnostic)
+for the effect of a socket timeout and the limits on stream reuse.
 
 A silent TCP handshake now releases the lock within the same five-second
 budget as an initial attempt. The budget covers one attempt. Replaying the

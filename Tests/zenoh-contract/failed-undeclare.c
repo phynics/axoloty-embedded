@@ -38,12 +38,12 @@ int main(void) {
     ZenohPicoQueue *context = record->queue;
     fail_next = 1;
     assert(axoloty_zenoh_unsubscribe(session, handle) == AXOLOTY_ZENOH_TRANSPORT_ERROR);
-    assert(record->queue == context && !zenoh_pico_callback_claim(record, context->generation));
+    assert(record->queue == context && !zenoh_pico_callback_claim(handle));
     assert(axoloty_zenoh_unsubscribe(session, handle) == AXOLOTY_ZENOH_INVALID_ARGUMENT);
     uint32_t depth = 0;
     assert(axoloty_zenoh_queue_depth(session, handle, &depth) == AXOLOTY_ZENOH_INVALID_ARGUMENT);
     axoloty_zenoh_subscription_t *other = subscribe(session);
-    assert(record->queue == context && !record->active);
+    assert(record->queue == context && !zenoh_pico_subscription_active(record));
     assert(axoloty_zenoh_queue_depth(session, other, &depth) == AXOLOTY_ZENOH_OK);
     assert(axoloty_zenoh_close(session) == AXOLOTY_ZENOH_OK);
     assert(calls == 2 && record->queue == NULL);

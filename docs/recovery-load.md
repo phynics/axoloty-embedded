@@ -128,6 +128,111 @@ Queued bytes alone cannot prove the device blocked. Match the longest
 report gap to individual publish durations and check the fresh replies.
 This control cannot establish what happened during a past AP outage.
 
+### Synchronous send diagnostic
+
+**Keep the default policy unchanged.** A socket timeout limited the observed
+blocking call but left a partial batch on an apparently open stream. A sender
+that keeps the session through recovery must treat possible partial submission
+as indeterminate and retire the stream before any further writes, including
+keep-alives and teardown. A reconnect needs a fresh stream. Do not replay a
+non-idempotent operation without deduplication. Changing the default needs a
+separate adoption decision and fresh device qualification.
+
+Run the Linux x86-64 diagnostic in the locked development environment.
+
+```bash
+heavy Tests/embedded/run-zenoh-contract-suite.sh --pressure-only
+```
+
+The runner uses the actual synchronous facade, pinned encoder, executor,
+TCP adapter and zenohd through a fresh `--zenoh --backpressure` relay for
+each case. It requests a small send buffer and offers a 512-byte payload
+every 66,667 µs until failure or the end of the pause. The wrapper observes
+the calling thread's real `send` result without changing it. The third case
+resumes at the first failure to inspect the stream before a later keep-alive
+can cause a reconnect. Linux `SO_COOKIE` distinguishes a replacement socket
+even if its descriptor number is reused.
+
+One loopback run on the [#238](https://github.com/phynics/axoloty-embedded/issues/238)
+branch based on `eff9ce8`, locked Core `0c266148`, zenoh-pico `6a881c21` and
+zenohd 1.10.2 used a 4,608 B send buffer and a 2,304 B receive buffer. Each
+pause ended with 575 B unread. All three clients made eight attempts.
+
+| Send timeout | Relay pause | Longest publish | Last send | State at return | 500 ms after the client saw resume |
+|---|---:|---:|---:|---|---|
+| Off | 9,002 ms | 15,588.372 ms | 548/548 B | Open, success | Same socket, probe and publish succeeded |
+| 250 ms | 9,001 ms | 255.098 ms | 195/548 B | Open, TX error | New socket, probe and publish succeeded |
+| 250 ms | 720 ms | 250.864 ms | 195/548 B | Open, TX error | Same socket, probe counted one router and the next publish wrote 545/548 B |
+
+The relay refused two reconnect attempts during the long timeout case.
+The early resume shows why counting a router cannot prove the stream is
+usable. The new bytes can complete the old length-prefixed batch with
+unrelated data. The pinned [stream writer](https://github.com/eclipse-zenoh/zenoh-pico/blob/6a881c21dad1f778d0529eb9f297bea339016526/src/link/link.c#L205-L230)
+returns an error on a short write and leaves the link in place. This test
+makes no claim about remote delivery. Buffer sizes, partial counts and TCP
+window recovery vary by host. A zero-byte timeout alone cannot establish
+partial-frame behavior. Record the actual byte counts.
+
+The 50 ms transport lock wait, blocking TX mutex, scheduler delay, and
+possible multiple sends for a fragmented publication prevent interpreting
+`SO_SNDTIMEO` as a deadline on the whole call. The probe option also affects
+handshake writes, control traffic and replacement sockets. Linux timings
+cannot establish a bound on ESP-IDF/lwIP or on sensor poll gaps.
+
+### Sensor bench for #238
+
+Device status **unexecuted**. The bench owner runs both engineering images.
+Use the [sensor probe setup](../Tests/sensor-probes/README.md) with a fresh
+build directory for each arm. Keep experimental publishing off. In the
+container pass the environment variables through to the build.
+
+```bash
+set -e
+bench=$(mktemp -d)
+export AXOLOTY_SENSOR_PROBES=1 AXOLOTY_EXPERIMENTAL_PUBLISHING=off
+for timeout in 0 1; do
+    root="$bench/sensor-$timeout"
+    AXOLOTY_PROBE_SEND_TIMEOUT=$timeout EMBEDDED_PROOF_ROOT="$root" \
+        heavy Profiles/esp32c6-sensor-node-zenoh/build.sh
+    grep -q 'tcp_deadline.c' "$root/build/compile_commands.json"
+    if grep -q -- '-DAXOLOTY_PROBE_SEND_TIMEOUT=1' "$root/build/compile_commands.json"; then
+        test "$timeout" = 1
+    else
+        test "$timeout" = 0
+    fi
+    sha256sum "$root/build/axoloty-swift.bin"
+done
+```
+
+Confirm the definition appears only for arm 1. It sets a 250 ms send
+timeout on each TCP open. Use the router, line client and Linux relay setup
+from [Running the bench](#running-the-bench), with `--zenoh --backpressure`.
+Skip the C load build and its flash runner. Provision the sensor's
+[network settings](network-settings.md) for the relay. Use one dedicated
+board, a fresh relay, a fresh boot and a separate serial log per run. Keep
+the AP up. Once the sensor is serving and the relay shows one live client,
+run the following against the router directly, twice per arm with new logs.
+
+```bash
+heavy node Tests/sensor-probes/pressure.mjs "$bench/frame-io" \
+    tcp/127.0.0.1:7447 "$socket" > "$bench/$run.jsonl"
+```
+
+Set `run` to a unique label first. The driver offers 15 Discover requests/s
+for 5 s of baseline, 9 s of pressure and 25 s of recovery. It counts distinct
+requests answered by the end of a further 2 s drain and logs reading arrival
+times. These are local offers. Arrival alone cannot distinguish a queued
+reading from a fresh one. Check the relay pause and unread bytes, stream
+closures, refusals and router log. A missing queue count or a changed stream
+precludes a same-stream comparison. Retain failed attempts.
+
+Keep the unit ID, revision, image hash, pins, build flags and serial logs.
+Compare `returnUs - sendUs` on every publish and reading with `maxGapUs`,
+`lastPollToExitUs`, `endUs - exitUs`, session ends, queue drops, heap and
+stack minima. Track time to serving again separately. A failed send can
+end the session before another poll. Keep the 1,000 ms criterion and report
+any missing tail. No result from this diagnostic qualifies a release.
+
 ### Read the timings
 
 Find the two reports around a gap in `serial.log`. Match their first request

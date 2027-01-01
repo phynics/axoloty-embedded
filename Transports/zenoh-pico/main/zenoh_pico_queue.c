@@ -24,8 +24,8 @@
 _Static_assert(AXOLOTY_ZENOH_MAX_SUBSCRIBERS == 8, "the handle layout assumes eight subscriber slots");
 _Static_assert(AXOLOTY_ZENOH_MAX_SESSIONS == 4, "the handle layout assumes four session slots");
 
-// A callback copies at most one bounded frame, so a bounded spin is a bound on
-// the wait, not a guess: it ends when the last in-flight callback returns.
+// Deactivation and admission must be ordered on the same atomic word.
+#define ZENOH_PICO_ACCEPTING (1u << 31)
 #define ZENOH_PICO_DRAIN_SPIN_LIMIT 10000u
 
 static struct axoloty_zenoh_session zenoh_pico_session_slots[AXOLOTY_ZENOH_MAX_SESSIONS];
@@ -106,6 +106,16 @@ void zenoh_pico_session_release(struct axoloty_zenoh_session *session) {
     store_u32(&session->state, AXOLOTY_ZENOH_SESSION_CLOSED);
 }
 
+// Only the lifecycle owner frees queues. A closed slot cannot gain a claim.
+static void release_queue(struct axoloty_zenoh_subscription *record) {
+#ifdef AXOLOTY_SENSOR_PROBES
+    sensor_probe_release();
+#endif
+    free(record->queue);
+    record->queue = NULL;
+    record->deferred = 0u;
+}
+
 axoloty_zenoh_result_t zenoh_pico_subscription_reserve(const axoloty_zenoh_session_t *session,
                                                        axoloty_zenoh_subscription_t **out_subscription,
                                                        struct axoloty_zenoh_subscription **out_record) {
@@ -115,20 +125,17 @@ axoloty_zenoh_result_t zenoh_pico_subscription_reserve(const axoloty_zenoh_sessi
     if (load_u32(&session->state) != AXOLOTY_ZENOH_SESSION_OPEN) return AXOLOTY_ZENOH_NOT_OPEN;
     for (int index = 0; index < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; ++index) {
         struct axoloty_zenoh_subscription *record = &subscribers_of(session)[index];
+        if (record->deferred && load_u32(&record->claims) == 0u) release_queue(record);
         if (record->queue) continue;
         ZenohPicoQueue *queue = calloc(1, sizeof(ZenohPicoQueue));
         if (!queue) return AXOLOTY_ZENOH_TRANSPORT_ERROR;
         uint32_t generation = record->generation + 1u;
-        if (generation == 0u) generation = 1u;
-        queue->session_index = session->session_index;
-        queue->subscriber_index = (uint32_t)index;
-        queue->generation = generation;
+        generation &= (uint32_t)(UINTPTR_MAX >> ZENOH_PICO_HANDLE_GENERATION_SHIFT);
+        if (!generation) generation = 1u;
         record->generation = generation;
-        record->session_index = session->session_index;
         record->subscriber_index = (uint32_t)index;
-        record->in_flight = 0u;
-        store_u32(&record->active, 1u);
         record->queue = queue;
+        store_u32(&record->claims, ZENOH_PICO_ACCEPTING);
         *out_subscription = (axoloty_zenoh_subscription_t *)encode_handle(
             session->session_index, (uint32_t)index, generation);
         *out_record = record;
@@ -137,20 +144,27 @@ axoloty_zenoh_result_t zenoh_pico_subscription_reserve(const axoloty_zenoh_sessi
     return AXOLOTY_ZENOH_CAPACITY_EXCEEDED;
 }
 
+int zenoh_pico_subscription_active(const struct axoloty_zenoh_subscription *record) {
+    return (load_u32(&record->claims) & ZENOH_PICO_ACCEPTING) != 0u;
+}
+
 void zenoh_pico_subscription_deactivate(struct axoloty_zenoh_subscription *record) {
-    if (!record) return;
-    store_u32(&record->active, 0u);
+    if (record) __atomic_fetch_and(&record->claims, ~ZENOH_PICO_ACCEPTING, __ATOMIC_ACQ_REL);
 }
 
 void zenoh_pico_subscription_release(struct axoloty_zenoh_subscription *record) {
-    if (!record) return;
+    if (!record || !record->queue) return;
     zenoh_pico_subscription_deactivate(record);
-    zenoh_pico_callback_drain(record);
-#ifdef AXOLOTY_SENSOR_PROBES
-    if (record->queue) sensor_probe_release();
-#endif
-    free(record->queue);
-    record->queue = NULL;
+    for (uint32_t spin = 0; spin < ZENOH_PICO_DRAIN_SPIN_LIMIT; ++spin) {
+        if (load_u32(&record->claims) == 0u) {
+            release_queue(record);
+            return;
+        }
+    }
+    if (!record->deferred) {
+        record->deferred = 1u;
+        carrier_diagnostics_add(CARRIER_METRIC_DEFERRED_RELEASES, 1u);
+    }
 }
 
 axoloty_zenoh_result_t zenoh_pico_subscription_resolve(const axoloty_zenoh_session_t *session,
@@ -170,38 +184,33 @@ axoloty_zenoh_result_t zenoh_pico_subscription_resolve(const axoloty_zenoh_sessi
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     struct axoloty_zenoh_subscription *record = &subscribers_of(session)[subscriber_index];
-    if (!record->queue || load_u32(&record->active) == 0u ||
-        load_u32(&record->generation) != generation) {
+    if (!record->queue || !zenoh_pico_subscription_active(record) || record->generation != generation) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     *out_record = record;
     return AXOLOTY_ZENOH_OK;
 }
 
-int zenoh_pico_callback_claim(struct axoloty_zenoh_subscription *record, uint32_t generation) {
-    if (!record || !record->queue) return 0;
-    if (load_u32(&record->generation) != generation) return 0;
-    if (load_u32(&record->active) == 0u) return 0;
-    add_u32(&record->in_flight, 1u);
-    // Removal waits for the in-flight count and frees the queue, so the claim
-    // is only real once it is visible to a removal that already started.
-    if (load_u32(&record->generation) != generation || load_u32(&record->active) == 0u) {
-        sub_u32(&record->in_flight);
-        return 0;
+struct axoloty_zenoh_subscription *zenoh_pico_callback_claim(const axoloty_zenoh_subscription_t *handle) {
+    uintptr_t raw = (uintptr_t)handle;
+    uint32_t session = (raw >> ZENOH_PICO_HANDLE_SESSION_SHIFT) & ZENOH_PICO_HANDLE_SESSION_MASK;
+    uint32_t index = raw & ZENOH_PICO_HANDLE_SUBSCRIBER_MASK;
+    struct axoloty_zenoh_subscription *record = &zenoh_pico_session_slots[session].subscribers[index];
+    uint32_t claims = load_u32(&record->claims);
+    while ((claims & ZENOH_PICO_ACCEPTING) && claims != UINT32_MAX) {
+        if (!__atomic_compare_exchange_n(&record->claims, &claims, claims + 1u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
+        // Even a callback paused across slot reuse now pins the queue. Check
+        // identity only here, while the owner cannot change the generation.
+        if (record->generation == (raw >> ZENOH_PICO_HANDLE_GENERATION_SHIFT)) return record;
+        zenoh_pico_callback_leave(record);
+        break;
     }
-    return 1;
+    return NULL;
 }
 
 void zenoh_pico_callback_leave(struct axoloty_zenoh_subscription *record) {
-    if (!record) return;
-    sub_u32(&record->in_flight);
-}
-
-void zenoh_pico_callback_drain(struct axoloty_zenoh_subscription *record) {
-    if (!record) return;
-    for (uint32_t spin = 0; spin < ZENOH_PICO_DRAIN_SPIN_LIMIT; ++spin) {
-        if (load_u32(&record->in_flight) == 0u) return;
-    }
+    sub_u32(&record->claims);
 }
 
 // The lowest bit of `write_state`; see ZenohPicoQueue. Positions have 31 bits.
