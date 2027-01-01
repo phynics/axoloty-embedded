@@ -129,7 +129,15 @@ clang -std=c11 -O2 -Wall -Wextra -Werror -I "$repo_root/Interop" \
 
 # Requirements come from the application manifest; the macro plugin expands the
 # application's pure-Swift entry exactly as the firmware build does.
-plugin=$(sh "$repo_root/Tools/build-embedded-macro.sh")
+# A caller that already built the plugin names it, as the platform build accepts.
+plugin=${AXOLOTY_EMBEDDED_MACRO_PLUGIN:-}
+if [ -z "$plugin" ]; then
+    plugin=$(sh "$repo_root/Tools/build-embedded-macro.sh")
+fi
+if [ ! -x "$plugin" ]; then
+    echo "host smoke: the macro plugin is not an executable: $plugin" >&2
+    exit 1
+fi
 python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
     --app-manifest "$repo_root/Applications/device-smoke-agent/app.json" \
     --emit-requirements "$work/ApplicationRequirements.swift"

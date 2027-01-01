@@ -117,6 +117,8 @@ jobs:
     needs: repo
     timeout-minutes: 45
     container: ${{ needs.repo.outputs.image }}
+    outputs:
+      macro-plugin: ${{ steps.macro.outputs.path }}
     env:
       # Axoloty's tooling selects its Linux execution context from this
       # variable. Unset, it takes its host path and preparation fails with a
@@ -136,9 +138,14 @@ jobs:
 
       # Every image build and the host smoke check load this SwiftSyntax
       # plugin. Building it takes about five minutes, so it is built here once
-      # and travels with the prepared Core.
+      # and travels with the prepared Core. The later jobs name the built
+      # plugin: SwiftPM does not treat an unpacked build tree as up to date
+      # and would compile SwiftSyntax again.
       - name: Build the host macro plugin
-        run: sh Tools/build-embedded-macro.sh
+        id: macro
+        run: |
+          plugin=$(sh Tools/build-embedded-macro.sh)
+          echo "path=$plugin" >> "$GITHUB_OUTPUT"
 
       # The later jobs continue from this scratch tree instead of preparing
       # Core again. tar keeps the modes and timestamps that a plain artifact
@@ -171,6 +178,7 @@ jobs:
     container: ${{ needs.repo.outputs.image }}
     env:
       AXOLOTY_DEVCONTAINER: "1"
+      AXOLOTY_EMBEDDED_MACRO_PLUGIN: ${{ needs.core.outputs.macro-plugin }}
     steps:
       - uses: actions/checkout@v4
 
@@ -210,6 +218,7 @@ jobs:
     container: ${{ needs.repo.outputs.image }}
     env:
       AXOLOTY_DEVCONTAINER: "1"
+      AXOLOTY_EMBEDDED_MACRO_PLUGIN: ${{ needs.core.outputs.macro-plugin }}
       PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@v4
