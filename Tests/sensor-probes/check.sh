@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 #
 # Host check of the AXOLOTY_SENSOR_PROBES build option. It needs a C compiler,
-# python3 and the Core preparation report. It proves three things without a
+# Node, python3 and the Core preparation report. It proves four things without a
 # device:
 #
 #   1. Every probe hook in the firmware sources is compiled only under the
@@ -10,13 +10,14 @@
 #   2. The probes report the expected records for both carriers, from the real
 #      transport sources compiled with the option.
 #   3. The serial fixture of the trial rig is the output of the real probes.
+#   4. The resource report handles both carriers and the trial journal.
 #
 # Exit status: 0 passed, 1 failed, 69 a required tool or input is missing.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cc=${CC:-clang}
-for tool in "$cc" python3 git nm; do
+for tool in "$cc" python3 git nm node; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sensor probe check requires '$tool'" >&2; exit 69; }
 done
 scratch=${AXOLOTY_SCRATCH:-"$root/.axoloty"}
@@ -85,7 +86,7 @@ for transport in mqtt zenoh; do
         args=(-DTEST_ZENOH -I"$zenoh" -I"$facade" "$zenoh/carrier_diagnostics.c")
     fi
     "$cc" "${host[@]}" -DAXOLOTY_SENSOR_PROBES=1 "$here/sensor_probes.c" "$here/check.c" "${args[@]}" -o check
-    ./check | python3 "$here/check.py" "$transport"
+    ./check | tee "$transport.log" | python3 "$here/check.py" "$transport"
 done
 
 # The serial adapter of the trial rig is tested against this stream.
@@ -104,3 +105,4 @@ if ! cmp -s probe-serial.txt "$fixture"; then
     fi
 fi
 echo "sensor probe serial fixture matches the probe source"
+node "$here/test-resources.mjs" mqtt zenoh
