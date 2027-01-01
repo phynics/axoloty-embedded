@@ -276,14 +276,19 @@ happens to be identical.
    and rebuilds the request ledger from the journal. Every admitted Discover,
    including startup and unanswered requests, needs a matching relay capture
    and subscriber sample with the same source and correlation in that window.
+   The probe build must retain `build/compile_commands.json`. The replay
+   rejects an experimental send timeout on `tcp_deadline.c`.
    Missing inputs, a failed live run or a disagreement fail the check.
    For a historical audit, invoke the checker by absolute path from a clean
    checkout of the measured commit. That audit writes no evidence record.
 
 4. Unset `AXOLOTY_SENSOR_PROBES` and use the normal
    [sensor qualification environment](../Tests/embedded/qualify-sensor-node.sh).
-   The [release runner](../Tests/embedded/run-sensor-node.mjs) repeats the
-   replay before flashing for its 100-cycle check. It still requires the
+   Zenoh qualification rejects an enabled probe option or a failed replay
+   before the first device check. For the 100-cycle check, the
+   [release runner](../Tests/embedded/run-sensor-node.mjs) repeats the
+   replay and compares the staged release build with the probe provenance
+   before writing the image to the board. It still requires the
    release image to pass every legacy outage, observer and heap check.
    Only a passing pair records `persistentTrial` alongside the release
    measurements. The two image hashes stay separate. The manifest writer

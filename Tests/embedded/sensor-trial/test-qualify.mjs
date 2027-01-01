@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { synthetic } from "./controls.mjs";
-import { pins, replaySeries } from "./qualify.mjs";
+import { matchesRelease, pins, replaySeries } from "./qualify.mjs";
 import { gaps } from "./rig/trace.mjs";
 import { hosts, judgeTrial, limits, routerSeries } from "./verdict.mjs";
 
@@ -78,6 +78,8 @@ try {
   write("board/restored", "2097152 bytes identical to the saved flash\n");
   write("build/axoloty-swift.bin", bin);
   write("build/sdkconfig", "fixture");
+  const tcp = { file: "/src/tcp_deadline.c", command: "cc -c /src/tcp_deadline.c" };
+  json("build/compile_commands.json", [tcp]);
   write("build/CMakeCache.txt", "AXOLOTY_SENSOR_PROBES:BOOL=ON\nAXOLOTY_EXPERIMENTAL_PUBLISHING:STRING=off\n");
   write("working-evidence/sensor-probes.txt", "on\n");
   write("image.sha256", sha(bin) + "\n");
@@ -101,10 +103,26 @@ try {
   assert.equal(result.cycles, 100);
   assert.equal(result.probeSHA256, sha(bin));
   assert.equal(result.admitted, samples.length);
+  const release = { ...build, artifact: { sha256: sha("release") } };
+  const accepts = staged => matchesRelease(result, staged, dir);
+  assert.equal(accepts(release), false);
+  write("build/CMakeCache.txt", "AXOLOTY_SENSOR_PROBES:BOOL=OFF\n");
+  assert.equal(accepts(release), true);
+  assert.equal(accepts(build), false);
+  assert.equal(accepts({ ...release, status: "failed" }), false);
+  assert.equal(accepts({ ...release, firmware: { revision, dirty: true } }), false);
+  assert.equal(accepts({ ...release, firmware: { revision: "b".repeat(40), dirty: false } }), false);
+  assert.equal(accepts({ ...release, core: { sha: "b".repeat(40), dirty: false } }), false);
+  write("build/CMakeCache.txt", "AXOLOTY_SENSOR_PROBES:BOOL=ON\nAXOLOTY_EXPERIMENTAL_PUBLISHING:STRING=off\n");
   await assert.rejects(replay({ SENSOR_TRIAL_SHA256: "" }), /set SENSOR_TRIAL_RUN/);
   await assert.rejects(replay({ SENSOR_TRIAL_SHA256: "b".repeat(64) }), /run digest/);
   await assert.rejects(replay({ SENSOR_EXPECTED_MAC: "02:00:00:00:00:02" }), /board/);
   await assert.rejects(replaySeries(root, "b".repeat(40), env), /wrong or dirty build/);
+  for (const rows of [[], [tcp, tcp], [{ ...tcp, command: "cc -DAXOLOTY_PROBE_SEND_TIMEOUT=1 -c /src/tcp_deadline.c" }]]) {
+    json("build/compile_commands.json", rows);
+    await assert.rejects(replay(), /TCP build/);
+  }
+  json("build/compile_commands.json", [tcp]);
   write("subscriber", "another tool");
   await assert.rejects(replay(), /pins/);
   write("subscriber", "subscriber");

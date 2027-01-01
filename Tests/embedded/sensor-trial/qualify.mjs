@@ -49,6 +49,11 @@ function checkBuild(proof, build, image, sizes, revision, core) {
   const flag = (name, value) => same(flags.filter(line => line.startsWith(name + ":")), [name + ":" + value]);
   need(flag("AXOLOTY_SENSOR_PROBES", "BOOL=ON") && flag("AXOLOTY_EXPERIMENTAL_PUBLISHING", "STRING=off") &&
     read(proof, "working-evidence/sensor-probes.txt").toString() === "on\n", "wrong probe configuration");
+  // The pressure experiment sets a source-specific definition outside the
+  // CMake cache. Its send policy cannot establish ordinary router recovery.
+  const tcp = json(proof, "build/compile_commands.json").filter(row => row.file.endsWith("/tcp_deadline.c"));
+  need(tcp.length === 1 && typeof tcp[0].command === "string" && tcp[0].command.includes("tcp_deadline.c") &&
+    !tcp[0].command.includes("AXOLOTY_PROBE_SEND_TIMEOUT"), "missing or experimental TCP build");
   need(size.profile === profile && size.application === "sensor-node" && size.transport === "zenoh-pico" &&
     size.platform === "esp32c6-idf" && size.coreRevision === core && size.enforcement?.status === "passed" &&
     size.configuration?.name === "production" && size.configuration.networkConfigured === true &&
@@ -157,6 +162,14 @@ export async function replaySeries(root, revision, env) {
   return { ...routerSeries, firmwareRevision: revision, coreRevision: core, probeSHA256,
     bundleSHA256: expected, traceSHA256: report.traceSHA256, eventsSHA256: report.eventsSHA256,
     admitted: requests.attempts.filter(a => a.admitted).length };
+}
+
+export function matchesRelease(trial, provenance, root) {
+  const flags = read(root, "build/CMakeCache.txt").toString().split(/\r?\n/);
+  return same(flags.filter(line => line.startsWith("AXOLOTY_SENSOR_PROBES:")), ["AXOLOTY_SENSOR_PROBES:BOOL=OFF"]) &&
+    provenance.status === "passed" && provenance.firmware?.dirty === false &&
+    provenance.core?.dirty === false && trial.firmwareRevision === provenance.firmware.revision &&
+    trial.coreRevision === provenance.core.sha && trial.probeSHA256 !== provenance.artifact.sha256;
 }
 
 export async function qualifySeries(root) {

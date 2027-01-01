@@ -111,19 +111,17 @@ try {
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
   // The 100-cycle release run still has to pass on its own image. Replay the
   // corresponding probe series before flashing and keep its digest separate.
+  let matchesBuild = null;
   if (profileName === "esp32c6-sensor-node-zenoh" && mode === "recovery" && cycles === 100) {
-    const { qualifySeries } = await import("./sensor-trial/qualify.mjs");
+    const { qualifySeries, matchesRelease } = await import("./sensor-trial/qualify.mjs");
     persistentTrial = await qualifySeries(repoRoot);
+    matchesBuild = staged => matchesRelease(persistentTrial, staged, root);
     const raw = fs.readFileSync(path.join(evidence, "device-info-raw.txt"), "utf8");
     const base = [...raw.matchAll(/^(?:BASE )?MAC:[ \t]*((?:[0-9a-f]{2}:){5}[0-9a-f]{2})[ \t]*\r?$/gim)];
     if (base.length !== 1 || base[0][1].toLowerCase() !== process.env.SENSOR_EXPECTED_MAC.toLowerCase())
       throw new Error("persistent trial and release run need the same base MAC");
   }
-  provenance = flashFirmware(esptool, device, root, size);
-  if (persistentTrial && (provenance.firmware?.dirty !== false || provenance.core?.dirty !== false ||
-      persistentTrial.firmwareRevision !== provenance.firmware.revision ||
-      persistentTrial.coreRevision !== provenance.core.sha || persistentTrial.probeSHA256 === provenance.artifact.sha256))
-    throw new Error("persistent trial and release build disagree");
+  provenance = flashFirmware(esptool, device, root, size, matchesBuild);
   writeNetworkSettings(device, transport);
   await drainSerial(device);
   const capture = captureSerial(device, deadlineSeconds, line => {

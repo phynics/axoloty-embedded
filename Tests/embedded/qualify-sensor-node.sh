@@ -55,8 +55,20 @@ if [ -z "${SENSOR_OUTAGE_STOP_COMMAND:-}" ] || [ -z "${SENSOR_OUTAGE_START_COMMA
     absent "SENSOR_OUTAGE_STOP_COMMAND and SENSOR_OUTAGE_START_COMMAND must stop and start the carrier"
 fi
 if [ "$network" = esp32c6-zenoh ]; then
+    [ -d "${SENSOR_TRIAL_RUN:-}" ] || absent "SENSOR_TRIAL_RUN must name the private trial directory"
+    [ -d "${SENSOR_TRIAL_PROOF:-}" ] || absent "SENSOR_TRIAL_PROOF must name the probe build directory"
+    [ -f "${SENSOR_TRIAL_TOOLS:-}" ] || absent "SENSOR_TRIAL_TOOLS must name the rig tools file"
+    [ -n "${SENSOR_TRIAL_SHA256:-}" ] || absent "SENSOR_TRIAL_SHA256 must name the recorded trial digest"
     [ -n "${ZENOH_C_DIR:-}" ] || absent "ZENOH_C_DIR must name a zenoh-c install"
     command -v clang >/dev/null 2>&1 || absent "clang is needed for the host helper"
+    command -v node >/dev/null 2>&1 || absent "node is needed for trial replay"
+    case "${AXOLOTY_SENSOR_PROBES:-0}" in
+        0|OFF|off|FALSE|false) ;;
+        *) echo "refusing to qualify a probe build" >&2; exit 1 ;;
+    esac
+    # The runtime check also flashes a board. Reject a bad bundle before
+    # starting that check, then replay again against the recovery build.
+    (cd "$repo_root" && node "$script_dir/sensor-trial/qualify.mjs") || exit 1
 fi
 require_network_env "$network"
 require_broker_reachable "$network"

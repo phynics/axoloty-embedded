@@ -32,6 +32,11 @@ RUNNER
 done
 printf '#!/bin/sh\nexit 0\n' >"$work/bin/clang"
 chmod +x "$work/bin/clang"
+cat >"$work/bin/node" <<'NODE'
+#!/bin/sh
+[ "$1" = "$PWD/Tests/embedded/sensor-trial/qualify.mjs" ] && [ "${FAIL_REPLAY:-}" != 1 ]
+NODE
+chmod +x "$work/bin/node"
 
 # Runs one profile's qualification and leaves its exit status in `status`.
 qualify() {
@@ -45,7 +50,8 @@ qualify() {
     env PATH="$work/bin:$PATH" STARTED="$work/started" AXOLOTY_DEVICE_PORT=/dev/null AXOLOTY_SCRATCH="$work/scratch" \
         AXOLOTY_PREVIEW_CORE_REVISION= SENSOR_EXPECTED_MAC=00:00:00:00:00:00 SENSOR_HOST_PEER="$work/bin/clang" \
         SENSOR_OUTAGE_STOP_COMMAND=true SENSOR_OUTAGE_START_COMMAND=true ZENOH_C_DIR="$work" \
-        SENSOR_MODE=recovery SENSOR_OUTAGE_CYCLES=2 "$@" \
+        SENSOR_TRIAL_RUN="$work" SENSOR_TRIAL_PROOF="$work" SENSOR_TRIAL_TOOLS="$work/bin/clang" SENSOR_TRIAL_SHA256=fixture \
+        SENSOR_MODE=recovery SENSOR_OUTAGE_CYCLES=2 AXOLOTY_SENSOR_PROBES=0 FAIL_REPLAY=0 "$@" \
         "$fake/Profiles/$profile/qualify.sh" >"$work/log" 2>&1 || status=$?
 }
 expect_all_started() {
@@ -75,3 +81,16 @@ for name in esp32c6-sensor-node-mqtt esp32c6-sensor-node-zenoh; do
     [ ! -s "$work/started" ] || fail "$name started a check without a host peer"
     echo "ok   $name starts nothing when a capability is absent"
 done
+
+for input in SENSOR_TRIAL_RUN SENSOR_TRIAL_PROOF SENSOR_TRIAL_TOOLS SENSOR_TRIAL_SHA256; do
+    qualify esp32c6-sensor-node-zenoh "$input="
+    [ "$status" -eq 69 ] && [ ! -s "$work/started" ] || fail "missing $input must stop Zenoh before the first check"
+done
+for invalid in FAIL_REPLAY=1 AXOLOTY_SENSOR_PROBES=1; do
+    qualify esp32c6-sensor-node-zenoh "$invalid"
+    [ "$status" -eq 1 ] && [ ! -s "$work/started" ] || fail "$invalid must stop Zenoh before the first check"
+done
+qualify esp32c6-sensor-node-mqtt SENSOR_TRIAL_RUN= SENSOR_TRIAL_PROOF= SENSOR_TRIAL_TOOLS= SENSOR_TRIAL_SHA256= FAIL_REPLAY=1
+[ "$status" -eq 0 ] || fail "MQTT unexpectedly required a Zenoh trial"
+expect_all_started
+echo "ok   only Zenoh requires the trial inputs before starting device checks"
