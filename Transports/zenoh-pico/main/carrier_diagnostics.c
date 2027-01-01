@@ -37,7 +37,8 @@ static CarrierDiagnostics carrier_diagnostics_state;
     X(CARRIER_METRIC_SESSION_CLOSES, session_closes)          \
     X(CARRIER_METRIC_SESSION_FAILURES, session_failures)      \
     X(CARRIER_METRIC_RECONNECTS_OBSERVED, reconnects_observed) \
-    X(CARRIER_METRIC_CONVERSION_FAILURES, conversion_failures)
+    X(CARRIER_METRIC_CONVERSION_FAILURES, conversion_failures) \
+    X(CARRIER_METRIC_DEFERRED_RELEASES, deferred_releases)
 
 #define CARRIER_METRIC_FIELD(metric, field) &carrier_diagnostics_state.field,
 static uint32_t *const carrier_metric_fields[CARRIER_METRIC_COUNT] = {
@@ -180,6 +181,7 @@ static void sink_append_unsigned(JsonSink *sink, uint32_t value) {
 #define CARRIER_JSON_SESSION_FAILURES "\"sessionFailures\":"
 #define CARRIER_JSON_RECONNECTS "\"reconnectsObserved\":"
 #define CARRIER_JSON_CONVERSION_FAILURES "\"conversionFailures\":"
+#define CARRIER_JSON_DEFERRED_RELEASES "\"deferredReleases\":"
 #define CARRIER_JSON_ACTIVE "\"activeSubscriptions\":"
 #define CARRIER_JSON_ACTIVE_PEAK "\"activeSubscriptionsPeak\":"
 #define CARRIER_JSON_CLOSE "}"
@@ -192,12 +194,13 @@ static void sink_append_unsigned(JsonSink *sink, uint32_t value) {
     (sizeof(CARRIER_JSON_SESSION_OPENS) - 1u) + (sizeof(CARRIER_JSON_SESSION_CLOSES) - 1u) +      \
     (sizeof(CARRIER_JSON_SESSION_FAILURES) - 1u) + (sizeof(CARRIER_JSON_RECONNECTS) - 1u) +       \
     (sizeof(CARRIER_JSON_CONVERSION_FAILURES) - 1u) +                                              \
+    (sizeof(CARRIER_JSON_DEFERRED_RELEASES) - 1u) +                                               \
     (sizeof(CARRIER_JSON_ACTIVE) - 1u) + (sizeof(CARRIER_JSON_ACTIVE_PEAK) - 1u)
 
 // Every counter can reach UINT32_MAX, which is ten decimal digits, so this
 // bound holds for any value the counters can hold.
-#define CARRIER_JSON_FIELDS (14u * 10u)
-#define CARRIER_JSON_COMMAS 13u
+#define CARRIER_JSON_FIELDS (15u * 10u)
+#define CARRIER_JSON_COMMAS 14u
 
 size_t carrier_diagnostics_json_capacity(void) {
     return CARRIER_JSON_KEYS + CARRIER_JSON_COMMAS + CARRIER_JSON_FIELDS
@@ -234,6 +237,8 @@ size_t carrier_diagnostics_write_json(char *buffer, size_t capacity) {
     sink_append_unsigned(&sink, snapshot.reconnects_observed);
     sink_append(&sink, "," CARRIER_JSON_CONVERSION_FAILURES);
     sink_append_unsigned(&sink, snapshot.conversion_failures);
+    sink_append(&sink, "," CARRIER_JSON_DEFERRED_RELEASES);
+    sink_append_unsigned(&sink, snapshot.deferred_releases);
     sink_append(&sink, "," CARRIER_JSON_ACTIVE);
     sink_append_unsigned(&sink, snapshot.active_subscriptions);
     sink_append(&sink, "," CARRIER_JSON_ACTIVE_PEAK);

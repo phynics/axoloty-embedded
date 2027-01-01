@@ -30,8 +30,9 @@ static int frames_match(const uint8_t *key, uint32_t key_length,
 
 // One inbound frame, as a Zenoh callback would deliver it: claim the
 // declaration, copy into facade-owned storage, then release the claim.
-static void deliver_frame(struct axoloty_zenoh_subscription *record) {
-    if (!zenoh_pico_callback_claim(record, record->generation)) return;
+static void deliver_frame(axoloty_zenoh_subscription_t *handle) {
+    struct axoloty_zenoh_subscription *record = zenoh_pico_callback_claim(handle);
+    if (!record) return;
     (void)zenoh_pico_queue_admit(record->queue, sample_key, (uint32_t)strlen(sample_key), sample_payload,
                                  (uint32_t)strlen(sample_payload));
     zenoh_pico_callback_leave(record);
@@ -82,7 +83,7 @@ static int registry_tests(void) {
     struct axoloty_zenoh_subscription *stale_source = &session->subscribers[0];
     zenoh_pico_subscription_release(stale_source);
     if (zenoh_pico_subscription_resolve(session, handles[0], &resolved) != AXOLOTY_ZENOH_INVALID_ARGUMENT) return 0;
-    if (zenoh_pico_callback_claim(stale_source, stale_source->generation) != 0) return 0;
+    if (zenoh_pico_callback_claim(handles[0]) != 0) return 0;
     axoloty_zenoh_subscription_t *reused = NULL;
     if (zenoh_pico_subscription_reserve(session, &reused, &resolved) != AXOLOTY_ZENOH_OK) return 0;
     if (reused == handles[0]) return 0;
@@ -106,6 +107,34 @@ static int registry_tests(void) {
     return 1;
 }
 
+// Pause two callbacks after admission. No scheduling assumptions or sleeps:
+// the owner runs release, close and reopen before either callback resumes.
+static int release_in_flight(void) {
+    uint32_t before = carrier_diagnostics_get().deferred_releases;
+    struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
+    axoloty_zenoh_subscription_t *old, *other, *replacement;
+    struct axoloty_zenoh_subscription *record, *next;
+    if (!session || zenoh_pico_subscription_reserve(session, &old, &record) != AXOLOTY_ZENOH_OK) return 0;
+    if (zenoh_pico_callback_claim(old) != record || zenoh_pico_callback_claim(old) != record) return 0;
+    ZenohPicoQueue *queue = record->queue;
+    zenoh_pico_subscription_release(record);
+    if (record->queue != queue || zenoh_pico_callback_claim(old)) return 0;
+    if (zenoh_pico_subscription_resolve(session, old, &next) != AXOLOTY_ZENOH_INVALID_ARGUMENT) return 0;
+    zenoh_pico_session_release(session);
+    if (zenoh_pico_session_reserve() != session || record->queue != queue) return 0;
+    if (carrier_diagnostics_get().deferred_releases != before + 1u) return 0;
+    zenoh_pico_callback_leave(record);
+    if (zenoh_pico_subscription_reserve(session, &other, &next) != AXOLOTY_ZENOH_OK || next == record) return 0;
+    if (!zenoh_pico_queue_admit(queue, "k", 1u, "v", 1u) || zenoh_pico_queue_depth(next->queue)) return 0;
+    zenoh_pico_callback_leave(record);
+    if (zenoh_pico_subscription_reserve(session, &replacement, &next) != AXOLOTY_ZENOH_OK || next != record) return 0;
+    if (replacement == old || zenoh_pico_callback_claim(old) || zenoh_pico_queue_depth(next->queue)) return 0;
+    deliver_frame(replacement);
+    if (zenoh_pico_queue_depth(next->queue) != 1u) return 0;
+    zenoh_pico_session_release(session);
+    return !record->queue && carrier_diagnostics_get().deferred_releases == before + 1u;
+}
+
 static int queue_tests(void) {
     struct axoloty_zenoh_session *session = zenoh_pico_session_reserve();
     if (!session) return 0;
@@ -126,7 +155,7 @@ static int queue_tests(void) {
     if (zenoh_pico_queue_depth(queue) != 0) return 0;
 
     // A frame larger than the caller's output buffer is left queued.
-    deliver_frame(record);
+    deliver_frame(handle);
     if (zenoh_pico_queue_depth(queue) != 1) return 0;
     if (zenoh_pico_queue_poll(queue, key, 1, &key_length, payload, sizeof(payload), &payload_length) !=
         AXOLOTY_ZENOH_INVALID_ARGUMENT) {
@@ -148,9 +177,9 @@ static int queue_tests(void) {
     }
 
     // A full queue drops the newest frame and counts the drop.
-    for (int index = 0; index < ZENOH_PICO_QUEUE_CAPACITY; ++index) deliver_frame(record);
+    for (int index = 0; index < ZENOH_PICO_QUEUE_CAPACITY; ++index) deliver_frame(handle);
     if (zenoh_pico_queue_depth(queue) != ZENOH_PICO_QUEUE_CAPACITY) return 0;
-    deliver_frame(record);
+    deliver_frame(handle);
     if (zenoh_pico_queue_depth(queue) != ZENOH_PICO_QUEUE_CAPACITY) return 0;
     if (zenoh_pico_queue_dropped(queue) != 1) return 0;
 
@@ -196,8 +225,8 @@ static int queue_tests(void) {
 
     // A full-queue notification is reported before an oversized one while both
     // are pending, and both counters stay cumulative.
-    for (int index = 0; index < ZENOH_PICO_QUEUE_CAPACITY; ++index) deliver_frame(record);
-    deliver_frame(record);
+    for (int index = 0; index < ZENOH_PICO_QUEUE_CAPACITY; ++index) deliver_frame(handle);
+    deliver_frame(handle);
     zenoh_pico_queue_note_oversized(queue);
     for (int index = 0; index < ZENOH_PICO_QUEUE_CAPACITY; ++index) {
         if (zenoh_pico_queue_poll(queue, key, sizeof(key), &key_length, payload, sizeof(payload), &payload_length) !=
@@ -220,7 +249,7 @@ static int queue_tests(void) {
     zenoh_pico_queue_note_damaged(queue);
     zenoh_pico_queue_note_damaged(queue);
     zenoh_pico_queue_note_oversized(queue);
-    deliver_frame(record);
+    deliver_frame(handle);
     static const axoloty_zenoh_result_t after_damage[] = {
         AXOLOTY_ZENOH_OK, AXOLOTY_ZENOH_FRAME_TOO_LARGE, AXOLOTY_ZENOH_DAMAGED_FRAME, AXOLOTY_ZENOH_DAMAGED_FRAME,
         AXOLOTY_ZENOH_QUEUE_EMPTY};
@@ -234,7 +263,7 @@ static int queue_tests(void) {
     // A foreign encoding is counted and reported once for each frame, after the
     // frames that are queued.
     zenoh_pico_queue_note_unsupported_encoding(queue);
-    deliver_frame(record);
+    deliver_frame(handle);
     zenoh_pico_queue_note_unsupported_encoding(queue);
     if (zenoh_pico_queue_unsupported_encodings(queue) != 2) return 0;
     static const axoloty_zenoh_result_t after_foreign[] = {
@@ -250,11 +279,9 @@ static int queue_tests(void) {
     // A callback from a removed declaration copies nothing, and removal waits
     // for the claims that are in flight.
     zenoh_pico_subscription_deactivate(record);
-    if (zenoh_pico_callback_claim(record, record->generation) != 0) return 0;
-    deliver_frame(record);
+    if (zenoh_pico_callback_claim(handle) != 0) return 0;
+    deliver_frame(handle);
     if (zenoh_pico_queue_depth(queue) != 0) return 0;
-    if (zenoh_pico_callback_claim(record, record->generation + 1u) != 0) return 0;
-    zenoh_pico_callback_drain(record);
 
     zenoh_pico_subscription_release(record);
     zenoh_pico_session_release(session);
@@ -446,4 +473,6 @@ static int bounds_tests(void) {
     return 1;
 }
 
-int host_zenoh_queue_tests(void) { return registry_tests() && queue_tests() && gap_tests() && bounds_tests(); }
+int host_zenoh_queue_tests(void) {
+    return registry_tests() && release_in_flight() && queue_tests() && gap_tests() && bounds_tests();
+}

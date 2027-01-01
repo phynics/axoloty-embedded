@@ -39,9 +39,10 @@ static void deliver(const char *key, size_t length, bool checksum, bool fail) {
     };
     allocations = 0;
     fail_allocation = fail;
-    receive_sample(&sample, record->queue);
+    uint32_t claims = record->claims;
+    receive_sample(&sample, handle);
     fail_allocation = 0;
-    assert(record->in_flight == 0);
+    assert(record->claims == claims);
     z_drop(z_move(payload));
     z_drop(z_move(attachment));
 }

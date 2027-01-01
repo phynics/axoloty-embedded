@@ -86,6 +86,11 @@ z_result_t axoloty_tcp_open(_z_sys_net_socket_t *sock, const _z_sys_net_endpoint
         if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on) == 0 &&
             setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on) == 0 &&
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &interval, sizeof interval) == 0 &&
+#ifdef AXOLOTY_PROBE_SEND_TIMEOUT
+            // Diagnostic only. A short write can leave the stream incomplete.
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_usec = 250000},
+                       sizeof(struct timeval)) == 0 &&
+#endif
             _z_socket_set_blocking(sock, false) == _Z_RES_OK && connect_within(fd, it) &&
             _z_socket_set_blocking(sock, true) == _Z_RES_OK) {
             return _Z_RES_OK;

@@ -81,9 +81,6 @@ typedef struct {
     uint32_t report_oversized;
     uint32_t report_damaged;
     uint32_t report_unsupported_encodings;
-    uint32_t session_index;
-    uint32_t subscriber_index;
-    uint32_t generation;
     ZenohPicoFrame frames[ZENOH_PICO_QUEUE_CAPACITY];
 } ZenohPicoQueue;
 
@@ -95,9 +92,11 @@ typedef struct {
 struct axoloty_zenoh_subscription {
     ZenohPicoQueue *queue;
     uint32_t generation;
-    uint32_t active;
-    uint32_t in_flight;
-    uint32_t session_index;
+    // High bit admits callbacks. Low bits count references to this queue.
+    uint32_t claims;
+    // Owner only. A failed undeclare also closes admission, but must keep
+    // its slot until session drop, even with no outstanding claims.
+    uint32_t deferred;
     uint32_t subscriber_index;
 };
 
@@ -140,18 +139,13 @@ axoloty_zenoh_result_t zenoh_pico_subscription_reserve(const axoloty_zenoh_sessi
                                                        axoloty_zenoh_subscription_t **out_subscription,
                                                        struct axoloty_zenoh_subscription **out_record);
 
-/// Deactivates a subscriber slot so a callback that was already in flight, or
-/// one that Zenoh still has queued, can no longer copy into the queue.
-///
-/// A backend calls this before it undeclares the Zenoh subscriber, so no
-/// callback can start copying after the undeclare returns.
+/// True while the declaration accepts callbacks.
+int zenoh_pico_subscription_active(const struct axoloty_zenoh_subscription *record);
+
+/// Close admission before undeclare. Existing claims may finish copying.
 void zenoh_pico_subscription_deactivate(struct axoloty_zenoh_subscription *record);
 
-/// Deactivates a subscriber slot, waits for the callbacks already copying, and
-/// releases its queue.
-///
-/// The generation is left as it is: the slot is inactive, so a stale handle is
-/// already rejected, and the next reservation bumps the generation again.
+/// After a bounded wait, retain a busy queue for the next owner sweep.
 void zenoh_pico_subscription_release(struct axoloty_zenoh_subscription *record);
 
 /// Resolves a subscription handle against a session.
@@ -162,19 +156,10 @@ axoloty_zenoh_result_t zenoh_pico_subscription_resolve(const axoloty_zenoh_sessi
                                                        const axoloty_zenoh_subscription_t *subscription,
                                                        struct axoloty_zenoh_subscription **out_record);
 
-/// Claims a callback invocation for the declaration it was registered for.
-///
-/// Returns 1 when the callback may copy a frame and must afterwards call
-/// `zenoh_pico_callback_leave`, and 0 when the callback belongs to a removed or
-/// replaced declaration. The claim is taken before any Zenoh memory is read, so
-/// a removed subscriber can wait for it before its queue is released.
-int zenoh_pico_callback_claim(struct axoloty_zenoh_subscription *record, uint32_t generation);
-
-/// Releases a claim taken by `zenoh_pico_callback_claim`.
+/// The callback context is an opaque handle. Only a successful claim
+/// permits queue access, until the matching leave.
+struct axoloty_zenoh_subscription *zenoh_pico_callback_claim(const axoloty_zenoh_subscription_t *handle);
 void zenoh_pico_callback_leave(struct axoloty_zenoh_subscription *record);
-
-/// Waits, with a bounded spin, for the callbacks that are copying a frame.
-void zenoh_pico_callback_drain(struct axoloty_zenoh_subscription *record);
 
 /// Copies one validated frame into the queue, dropping the newest frame and
 /// counting the drop when the queue is full.
