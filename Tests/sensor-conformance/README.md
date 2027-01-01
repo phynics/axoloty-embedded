@@ -42,6 +42,12 @@ preserve an unrelated pending request and allow a new Resolve in the same
 storage. This tests the frame handler. A live session may still reconnect
 on an unsuccessful reply.
 
+The same command runs `Publishing.swift`. It drives the real session loop on
+a simulated clock, once with synchronous publishing and once with an
+experimental direct carrier. A failed synchronous send must end the session.
+Direct refusals must be counted, must not slow the poll loop, and must end the
+session only after 30 seconds without an accepted send.
+
 ## Discover
 
 For [#200](https://github.com/phynics/axoloty-embedded/issues/200), each

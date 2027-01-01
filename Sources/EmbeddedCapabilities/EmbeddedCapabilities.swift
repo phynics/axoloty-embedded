@@ -194,6 +194,28 @@ public struct EmbeddedPlatformCapabilities {
 
 }
 
+/// Opt-in alternatives to the existing synchronous publish operation.
+@_spi(AxolotyExperimental)
+public enum EmbeddedPublishMode {
+    /// Attempt transmission in the caller. The carrier can refuse immediately.
+    case direct
+    /// Give an owned copy to a worker without waiting for network progress.
+    case background
+}
+
+/// Local outcomes only. None acknowledges delivery to a peer.
+@_spi(AxolotyExperimental)
+public enum EmbeddedPublishResult: Equatable {
+    /// The transport accepted the complete publication locally.
+    case accepted
+    /// A copy occupies the background slot until its completion is consumed.
+    case queued
+    /// No submission occurred. The application decides whether to retry.
+    case refused
+    /// Bytes may have escaped. Repeating the operation could duplicate effects.
+    case indeterminate
+}
+
 /// Typed carrier operations backed by `axoloty_carrier_v1`.
 public struct EmbeddedCarrierCapabilities {
     private let table: UnsafePointer<axoloty_carrier_v1>
@@ -262,6 +284,68 @@ public struct EmbeddedCarrierCapabilities {
         guard payloadLength <= requirements.maxPayloadSize else { throw .invalidArgument }
         guard let call = table.pointee.publish else { throw .invalidABI }
         try checked(call(table.pointee.context, topic, topicLength, payload, payloadLength))
+    }
+
+    private var publisher: UnsafePointer<axoloty_publisher_v1>? {
+        guard requirements.requiresCarrierFunction(5) else { return nil }
+        return axoloty_carrier_publisher_v1(table)
+    }
+
+    /// Checks compiled support and the application's publish permission.
+    @_spi(AxolotyExperimental)
+    public func supportsPublishing(_ mode: EmbeddedPublishMode) -> Bool {
+        guard let publisher else { return false }
+        switch mode {
+        case .direct: return publisher.pointee.direct != nil
+        case .background:
+            return publisher.pointee.background != nil && publisher.pointee.take_completion != nil
+        }
+    }
+
+    /// Offers borrowed bytes once. An unavailable mode never falls back to publish.
+    /// Select a mode explicitly. Neither mode promises a wall-clock deadline.
+    @_spi(AxolotyExperimental)
+    public func offer(
+        topic: UnsafePointer<UInt8>, topicLength: UInt32,
+        payload: UnsafePointer<UInt8>?, payloadLength: UInt32,
+        using mode: EmbeddedPublishMode
+    ) throws(EmbeddedCapabilityError) -> EmbeddedPublishResult {
+        guard let publisher, supportsPublishing(mode) else { throw .capabilityUnavailable }
+        guard topicLength > 0, topicLength <= requirements.maxTopicLength,
+              payloadLength <= requirements.maxPayloadSize,
+              payloadLength == 0 || payload != nil else { throw .invalidArgument }
+        let call = mode == .direct ? publisher.pointee.direct : publisher.pointee.background
+        guard let call else { throw .invalidABI }
+        let status = call(table.pointee.context, topic, topicLength, payload, payloadLength)
+        if mode == .background && status == AXOLOTY_PUBLISH_QUEUED { return .queued }
+        if status == AXOLOTY_PUBLISH_REFUSED { return .refused }
+        if mode == .background && (status == AXOLOTY_PUBLISH_ACCEPTED ||
+                                   status == AXOLOTY_PUBLISH_INDETERMINATE) { throw .invalidABI }
+        return try publishResult(status)
+    }
+
+    /// Consume the single outstanding background result before another offer
+    /// or a session change. Returns nil when no result is ready.
+    @_spi(AxolotyExperimental)
+    public func takePublishCompletion() throws(EmbeddedCapabilityError) -> EmbeddedPublishResult? {
+        guard supportsPublishing(.background), let call = publisher?.pointee.take_completion else {
+            throw .capabilityUnavailable
+        }
+        let status = call(table.pointee.context)
+        if status == AXOLOTY_ABI_STATUS_NO_EVENT { return nil }
+        return try publishResult(status)
+    }
+
+    private func publishResult(_ status: Int32) throws(EmbeddedCapabilityError) -> EmbeddedPublishResult {
+        switch status {
+        case AXOLOTY_PUBLISH_ACCEPTED: return .accepted
+        case AXOLOTY_PUBLISH_REFUSED: return .refused
+        case AXOLOTY_PUBLISH_INDETERMINATE: return .indeterminate
+        case AXOLOTY_ABI_STATUS_INVALID_ARGUMENT: throw .invalidArgument
+        case AXOLOTY_ABI_STATUS_CLOSED: throw .closed
+        case AXOLOTY_ABI_STATUS_FAILED: throw .operationFailed
+        default: throw .invalidABI
+        }
     }
 
     /// Polls into caller-owned buffers without retaining either pointer.

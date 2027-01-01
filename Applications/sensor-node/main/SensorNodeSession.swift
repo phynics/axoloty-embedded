@@ -16,6 +16,12 @@ enum SensorNodeTiming {
     static let retryBaseTicks: UInt32 = 1_000
     static let retryCeilingTicks: UInt32 = 30_000
     static let maximumFailedSessions: UInt32 = 10
+    /// How long every direct send may be refused before the session ends.
+    ///
+    /// Longer than a stalled stream needs to drain, so congestion alone does not
+    /// cost a reconnect. The platform stops its extended network retries once
+    /// the bring-up deadline has passed, so a longer outage needs a new session.
+    static let refusalLimitMS: UInt64 = 30_000
     static let nameCapacity = 48
 }
 
@@ -52,6 +58,42 @@ extension SensorNodeCounters {
     }
 }
 
+/// What became of the publications of one operation.
+enum SensorSendResult {
+    /// The carrier took every publication.
+    case sent
+    /// The carrier did not take a direct send. The session itself is sound.
+    case skipped
+    /// The runtime refused the operation, or the carrier failed.
+    case failed
+}
+
+/// Decides whether a session continues after a send while it is serving.
+///
+/// A skipped reading is superseded by the next one, and a requester repeats a
+/// Discover that got no Resolve, so neither is sent again.
+struct SensorSendProgress {
+    var lastSentMS: UInt64
+
+    /// - Returns: `false` when the session has to end.
+    mutating func continues(
+        after result: SensorSendResult, nowMS: UInt64, counters: inout SensorNodeCounters
+    ) -> Bool {
+        switch result {
+        case .sent:
+            lastSentMS = nowMS
+            return true
+        case .skipped:
+            counters.publishRefused &+= 1
+            if nowMS &- lastSentMS < SensorNodeTiming.refusalLimitMS { return true }
+        case .failed:
+            break
+        }
+        counters.publishFailures &+= 1
+        return false
+    }
+}
+
 /// Writes one static line to the platform log.
 func sensorNodeLog(_ platform: EmbeddedPlatformCapabilities, _ text: StaticString) {
     _ = try? platform.writeLog(text.utf8Start, length: UInt32(text.utf8CodeUnitCount))
@@ -85,11 +127,15 @@ private func logSensorNodeMetrics(_ platform: EmbeddedPlatformCapabilities, coun
 }
 
 /// Publishes one drained runtime action on its profile route.
+///
+/// - Parameter direct: Offers the bytes once without waiting for the network.
+///   The caller must have checked that the carrier supports it.
 private func publishSensorAction(
     _ publication: BorrowedProtocolPublication,
     carrier: EmbeddedCarrierCapabilities,
-    topic: UnsafeMutablePointer<UInt8>, topicCapacity: Int
-) -> Bool {
+    topic: UnsafeMutablePointer<UInt8>, topicCapacity: Int,
+    direct: Bool = false
+) -> SensorSendResult {
     guard case .profile(let filter, let filterKind) = publication.target,
           let length = writeSensorRoute(
             into: topic, capacity: topicCapacity,
@@ -97,34 +143,47 @@ private func publishSensorAction(
             filter: filter, filterKind: filterKind,
             source: publication.routingKey.sourceID,
             correlation: publication.routingKey.correlationID
-          ) else { return false }
+          ) else { return .failed }
     return publication.payload.withBytes { bytes, count in
-        (try? carrier.publish(
+        let payload = bytes.assumingMemoryBound(to: UInt8.self)
+        if direct {
+            guard let offered = try? carrier.offer(
+                topic: UnsafePointer(topic), topicLength: UInt32(length),
+                payload: payload, payloadLength: UInt32(count), using: .direct
+            ) else { return .failed }
+            // The peer may have an indeterminate send already. Sending it again
+            // could duplicate it, so treat it like a refusal.
+            return offered == .accepted ? .sent : .skipped
+        }
+        return (try? carrier.publish(
             topic: UnsafePointer(topic), topicLength: UInt32(length),
-            payload: bytes.assumingMemoryBound(to: UInt8.self), payloadLength: UInt32(count)
-        )) != nil
+            payload: payload, payloadLength: UInt32(count)
+        )) != nil ? .sent : .failed
     }
 }
 
 /// Sends one local operation and publishes what the runtime produced.
-///
-/// - Returns: `false` when the runtime refused it or a publish failed.
 private func sendSensorOperation(
     _ operation: ProtocolLocalOperation,
     runtime: inout SensorNodeRuntime,
     carrier: EmbeddedCarrierCapabilities,
     topic: UnsafeMutablePointer<UInt8>, topicCapacity: Int,
-    nowMS: UInt32
-) -> Bool {
-    guard runtime.send(operation, nowMS: nowMS) == .accepted else { return false }
-    var published = true
+    nowMS: UInt32,
+    direct: Bool = false
+) -> SensorSendResult {
+    guard runtime.send(operation, nowMS: nowMS) == .accepted else { return .failed }
+    var result = SensorSendResult.sent
     runtime.drain { action in
-        if case .publish(let publication) = action,
-           !publishSensorAction(publication, carrier: carrier, topic: topic, topicCapacity: topicCapacity) {
-            published = false
+        guard case .publish(let publication) = action else { return }
+        switch publishSensorAction(
+            publication, carrier: carrier, topic: topic, topicCapacity: topicCapacity, direct: direct
+        ) {
+        case .sent: break
+        case .skipped: if result == .sent { result = .skipped }
+        case .failed: result = .failed
         }
     }
-    return published
+    return result
 }
 
 /// Configures the Deadvertise a carrier with a last will publishes for us.
@@ -227,25 +286,31 @@ func runSensorNodeSession(
                         runtime: &runtime, carrier: carrier,
                         topic: topicBase, topicCapacity: topic.count,
                         nowMS: UInt32(truncatingIfNeeded: sensorNodeNowMS(platform))
-                      ) else {
+                      ) == .sent else {
                     return false
                 }
                 stage = .serving
                 reachedNetwork = true
                 sensorNodeLog(platform, "{\"event\":\"sensor-node-advertised\"}\n")
 
+                // The Advertise above waits for the carrier: the runtime counts the
+                // object as announced once it accepts the operation. While serving,
+                // a carrier that can refuse must not hold up the loop.
+                let direct = carrier.supportsPublishing(.direct)
                 var nextReadingMS = sensorNodeNowMS(platform)
+                var progress = SensorSendProgress(lastSentMS: nextReadingMS)
                 while true {
                     let nowMS = sensorNodeNowMS(platform)
                     if nowMS >= nextReadingMS {
                         nextReadingMS = nowMS + SensorNodeTiming.readingPeriodMS
                         counters.readings &+= 1
                         let readingStartUs = sensorNodeNowUS(platform)
-                        guard let length = encodeSensorObjectPayload(
-                                into: payloadBase, capacity: payload.count, name: nameSlice,
-                                reading: (sequence: counters.readings, value: Int(counters.readings % 100))
-                              ),
-                              sendSensorOperation(
+                        var result = SensorSendResult.failed
+                        if let length = encodeSensorObjectPayload(
+                            into: payloadBase, capacity: payload.count, name: nameSlice,
+                            reading: (sequence: counters.readings, value: Int(counters.readings % 100))
+                        ) {
+                            result = sendSensorOperation(
                                 .channel(
                                     sourceID: SensorNodeIdentity.agent,
                                     payload: ByteSlice(bytes: UnsafePointer(payloadBase), length: length),
@@ -253,12 +318,13 @@ func runSensorNodeSession(
                                 ),
                                 runtime: &runtime, carrier: carrier,
                                 topic: topicBase, topicCapacity: topic.count,
-                                nowMS: UInt32(truncatingIfNeeded: nowMS)
-                              ) else {
-                            counters.publishFailures &+= 1
+                                nowMS: UInt32(truncatingIfNeeded: nowMS), direct: direct
+                            )
+                        }
+                        guard progress.continues(after: result, nowMS: nowMS, counters: &counters) else {
                             return reachedNetwork
                         }
-                        counters.noteReading(since: readingStartUs, platform)
+                        if result == .sent { counters.noteReading(since: readingStartUs, platform) }
                         if counters.readings % SensorNodeTiming.metricsEveryReadings == 0 {
                             logSensorNodeMetrics(platform, counters: counters)
                         }
@@ -281,13 +347,12 @@ func runSensorNodeSession(
                     case .noEvent:
                         _ = try? platform.delay(ticks: SensorNodeTiming.idleTicks)
                     case .event:
-                        guard serveSensorFrame(
+                        if let result = serveSensorFrame(
                             topic: topicBase, topicLength: Int(topicLength), topicCapacity: topic.count,
                             payload: payloadBase, payloadLength: Int(payloadLength), payloadCapacity: payload.count,
                             name: nameSlice, platform: platform, carrier: carrier, runtime: &runtime, counters: &counters,
-                            nowMS: UInt32(truncatingIfNeeded: nowMS)
-                        ) else {
-                            counters.publishFailures &+= 1
+                            nowMS: UInt32(truncatingIfNeeded: nowMS), direct: direct
+                        ), !progress.continues(after: result, nowMS: nowMS, counters: &counters) {
                             return reachedNetwork
                         }
                     }
@@ -306,7 +371,7 @@ func runSensorNodeSession(
 /// Resolve publish returning, which includes the carrier's call into the network
 /// stack.
 ///
-/// - Returns: `false` when an answer could not be published.
+/// - Returns: `nil` when the frame needs no answer.
 private func serveSensorFrame(
     topic: UnsafeMutablePointer<UInt8>, topicLength: Int, topicCapacity: Int,
     payload: UnsafeMutablePointer<UInt8>, payloadLength: Int, payloadCapacity: Int,
@@ -315,8 +380,9 @@ private func serveSensorFrame(
     carrier: EmbeddedCarrierCapabilities,
     runtime: inout SensorNodeRuntime,
     counters: inout SensorNodeCounters,
-    nowMS: UInt32
-) -> Bool {
+    nowMS: UInt32,
+    direct: Bool = false
+) -> SensorSendResult? {
     let frameStartUs = sensorNodeNowUS(platform)
     let outcome = runtime.receive(
         topic: ByteSlice(bytes: UnsafePointer(topic), length: topicLength),
@@ -332,9 +398,9 @@ private func serveSensorFrame(
             request = delivery.routingKey.correlationID
         }
     }
-    guard let request else { return true }
+    guard let request else { return nil }
     guard let length = encodeSensorObjectPayload(into: payload, capacity: payloadCapacity, name: name) else {
-        return false
+        return .failed
     }
     counters.resolves &+= 1
     let sent = sendSensorOperation(
@@ -345,8 +411,8 @@ private func serveSensorFrame(
         ),
         runtime: &runtime, carrier: carrier,
         topic: topic, topicCapacity: topicCapacity,
-        nowMS: nowMS
+        nowMS: nowMS, direct: direct
     )
-    if sent { counters.noteFrame(since: frameStartUs, platform) }
+    if sent == .sent { counters.noteFrame(since: frameStartUs, platform) }
     return sent
 }

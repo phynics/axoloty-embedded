@@ -24,6 +24,22 @@ extern "C" {
 #define AXOLOTY_CARRIER_CAP_NETWORK_PROBE UINT64_C(0x0000000000000100)
 #define AXOLOTY_CARRIER_CAP_LOOPBACK UINT64_C(0x0000000000000200)
 
+/* Optional operations under the existing publish capability. Only ACCEPTED
+ * means synchronous local acceptance. QUEUED transfers one owned copy.
+ * REFUSED guarantees no submission. An INDETERMINATE send may have effects. */
+#define AXOLOTY_PUBLISH_ACCEPTED AXOLOTY_ABI_STATUS_OK
+#define AXOLOTY_PUBLISH_QUEUED ((int32_t)4)
+#define AXOLOTY_PUBLISH_REFUSED ((int32_t)5)
+#define AXOLOTY_PUBLISH_INDETERMINATE ((int32_t)6)
+typedef int32_t (*axoloty_offer_v1)(void *, const uint8_t *, uint32_t, const uint8_t *, uint32_t);
+
+typedef struct {
+    axoloty_offer_v1 direct;
+    axoloty_offer_v1 background;
+    /* One outstanding offer. NO_EVENT until its terminal result can be consumed. */
+    int32_t (*take_completion)(void *);
+} axoloty_publisher_v1;
+
 typedef struct axoloty_carrier_v1 {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -47,7 +63,16 @@ typedef struct axoloty_carrier_v1 {
     int32_t (*disconnect)(void *context);
     int32_t (*copy_probe_topic)(void *context, uint8_t *buffer, uint32_t capacity, uint32_t *out_length);
     int32_t (*copy_probe_payload)(void *context, uint8_t *buffer, uint32_t capacity, uint32_t *out_length);
+    /* Optional tail. Older tables end before this field. */
+    const axoloty_publisher_v1 *publisher;
 } axoloty_carrier_v1;
+
+static inline const axoloty_publisher_v1 *axoloty_carrier_publisher_v1(const axoloty_carrier_v1 *table) {
+    if (!table || table->abi_version != AXOLOTY_CARRIER_ABI_V1 ||
+        table->struct_size < offsetof(axoloty_carrier_v1, publisher) + sizeof(table->publisher) ||
+        !(table->capabilities & AXOLOTY_CARRIER_CAP_PUBLISH)) return NULL;
+    return table->publisher;
+}
 
 /* The returned table and its context are immutable and live for the image. */
 const axoloty_carrier_v1 *axoloty_carrier_get_v1(void);

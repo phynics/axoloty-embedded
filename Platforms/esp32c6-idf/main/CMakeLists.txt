@@ -257,6 +257,27 @@ if(AXOLOTY_HEAP_TRACE_CALIBRATION)
     )
 endif()
 
+# Engineering images only. Both CMake passes must see the same mode.
+if(NOT DEFINED AXOLOTY_EXPERIMENTAL_PUBLISHING)
+    set(AXOLOTY_EXPERIMENTAL_PUBLISHING "$ENV{AXOLOTY_EXPERIMENTAL_PUBLISHING}")
+endif()
+if("${AXOLOTY_EXPERIMENTAL_PUBLISHING}" STREQUAL "")
+    set(AXOLOTY_EXPERIMENTAL_PUBLISHING off)
+endif()
+if(NOT "${AXOLOTY_EXPERIMENTAL_PUBLISHING}" MATCHES "^(off|direct|both)$")
+    message(FATAL_ERROR "AXOLOTY_EXPERIMENTAL_PUBLISHING must be off, direct or both")
+endif()
+set(AXOLOTY_EXPERIMENTAL_PUBLISHING "${AXOLOTY_EXPERIMENTAL_PUBLISHING}" CACHE STRING
+    "Experimental application publish modes" FORCE)
+if(NOT AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "off")
+    if(NOT AXOLOTY_SELECTED_TRANSPORT_NAME STREQUAL "zenoh-pico" OR
+       AXOLOTY_QUALIFICATION_CARRIER_SCENARIO OR AXOLOTY_HEAP_TRACE_CALIBRATION)
+        message(FATAL_ERROR "AXOLOTY_EXPERIMENTAL_PUBLISHING requires a zenoh-pico application image")
+    endif()
+    list(APPEND AXOLOTY_TRANSPORT_C_SOURCES "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_try_publish.c")
+    list(APPEND AXOLOTY_PLATFORM_C_SOURCES "${CMAKE_CURRENT_LIST_DIR}/zenoh_publish_worker.c")
+endif()
+
 # An application that carries a test corpus keeps its generator under fixtures/.
 # A production application has none and compiles only its declared sources.
 set(AXOLOTY_CORPUS_FIXTURE_DIR "${AXOLOTY_APPLICATION_DIR}/fixtures")
@@ -389,6 +410,15 @@ if(EXISTS "${AXOLOTY_TRANSPORT_MAIN_DIR}/carrier_diagnostics.h")
     target_compile_options(${COMPONENT_LIB} PRIVATE
         "$<$<COMPILE_LANGUAGE:Swift>:-DAXOLOTY_CARRIER_DIAGNOSTICS>"
     )
+endif()
+
+if(NOT AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "off")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AXOLOTY_TRY_PUBLISH=1)
+    if(AXOLOTY_EXPERIMENTAL_PUBLISHING STREQUAL "both")
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE AXOLOTY_BACKGROUND_PUBLISH=1)
+    endif()
+    target_link_options(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=_z_send_n_msg,--wrap=_z_link_send_wbuf")
 endif()
 
 # Compile the long-running presence check only in its private network image.

@@ -7,12 +7,17 @@
 /// encoding through the carrier publish returning) and of one served inbound
 /// frame (from `runtime.receive` through the Resolve publish returning). They
 /// are zero until one has completed.
+///
+/// `publishRefused` counts direct sends the carrier did not take. It is on the
+/// line only after the first one, so an image without direct sends reports the
+/// same record as before.
 struct SensorNodeCounters {
     var sessions: UInt32 = 0
     var readings: UInt32 = 0
     var resolves: UInt32 = 0
     var rejected: UInt32 = 0
     var publishFailures: UInt32 = 0
+    var publishRefused: UInt32 = 0
     var readingLastUs: UInt32 = 0
     var readingMaxUs: UInt32 = 0
     var frameLastUs: UInt32 = 0
@@ -43,9 +48,9 @@ private struct MetricsLine {
 }
 
 // With all values at UInt32.max, including the newline, the record needs
-// 409 bytes with the optional carrier counters and 353 without them.
+// 437 bytes with the optional carrier counters and 381 without them.
 #if AXOLOTY_CARRIER_DIAGNOSTICS
-let sensorNodeMetricsLineCapacity = 416
+let sensorNodeMetricsLineCapacity = 440
 #else
 let sensorNodeMetricsLineCapacity = 384
 #endif
@@ -66,6 +71,10 @@ func writeSensorNodeMetrics(
     line.append(counters.rejected)
     line.append(",\"publishFailures\":")
     line.append(counters.publishFailures)
+    if counters.publishRefused > 0 {
+        line.append(",\"publishRefused\":")
+        line.append(counters.publishRefused)
+    }
     line.append(",\"readingLastUs\":")
     line.append(counters.readingLastUs)
     line.append(",\"readingMaxUs\":")

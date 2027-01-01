@@ -36,6 +36,9 @@
 #include "zenoh_checksum.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_sample_validation.h"
+#ifdef AXOLOTY_TRY_PUBLISH
+#include "zenoh_publish.h"
+#endif
 
 // The facade contract bounds a single unicast link open. zenoh-pico's stable
 // API exposes no open-timeout configuration key in this feature profile, so
@@ -395,6 +398,20 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     int session_index = zenoh_pico_session_index(session);
     if (session_index < 0) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     if (session->state != AXOLOTY_ZENOH_SESSION_OPEN) return AXOLOTY_ZENOH_NOT_OPEN;
+#ifdef AXOLOTY_BACKGROUND_PUBLISH
+    // A poll can drive an application-side keep-alive. Leave link access to
+    // the worker during a handoff. Receive polling can still drain its FIFO.
+    if (zenoh_publish_pending()) return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+#endif
+#ifdef AXOLOTY_TRY_PUBLISH
+    if (zenoh_publish_polling()) {
+        if (axoloty_transport_lock_within(session_loan(session_index), 0)) {
+            zenoh_publish_keep_alive(_Z_RC_IN_VAL(session_loan(session_index)), out_count);
+            axoloty_transport_unlock(session_loan(session_index));
+        }
+        return AXOLOTY_ZENOH_OK;
+    }
+#endif
     // No router is connected until a reopen has replayed every declaration.
     if (!axoloty_transport_lock_within(session_loan(session_index), ZENOH_PICO_TRANSPORT_WAIT_MS)) {
         return AXOLOTY_ZENOH_OK;
@@ -440,6 +457,12 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     // zenoh-pico accepts a zero byte in a key expression. The contract does not.
     if (memchr(key, 0, (size_t)key_length)) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
 
+#ifdef AXOLOTY_BACKGROUND_PUBLISH
+    axoloty_zenoh_result_t admission;
+    if (zenoh_publish_deferred(session, key, key_length, payload, payload_length, &admission))
+        return admission;
+#endif
+
     // Both values are Zenoh-owned before Zenoh sees them, so the borrowed
     // caller buffers are never retained.
     z_owned_keyexpr_t zenoh_key;
@@ -479,7 +502,11 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     // example while it sends a keep-alive, and the publication fails although the
     // link is sound. Wait for the lock instead, as Core's host facade does.
     options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
-    if (!axoloty_transport_lock_within(session_loan(session_index), ZENOH_PICO_TRANSPORT_WAIT_MS)) {
+    uint32_t wait_ms = ZENOH_PICO_TRANSPORT_WAIT_MS;
+#ifdef AXOLOTY_TRY_PUBLISH
+    if (zenoh_publish_owns_offer()) wait_ms = 0;
+#endif
+    if (!axoloty_transport_lock_within(session_loan(session_index), wait_ms)) {
         z_drop(z_move(zenoh_key));
         z_drop(z_move(zenoh_payload));
         z_drop(z_move(attachment));
