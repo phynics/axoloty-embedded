@@ -91,10 +91,13 @@ try {
   json("trial/verdict.json", judgeTrial(trace));
   save();
   // A missing series must reach the actual gate before flashFirmware. This
-  // fixture has no flash inputs, port or executable peer.
+  // fixture has no flash inputs, port or executable peer. Keep Git's config
+  // paths for the CI checkout's safe.directory entry, but no trial inputs.
   const runner = spawnSync(process.execPath, [join(root, "Tests/embedded/run-sensor-node.mjs"),
     "no-device", dir, "no-peer", "no-esptool", join(root, "Profiles", size.profile, "profile.json")], {
-    encoding: "utf8", env: { PATH: process.env.PATH, SENSOR_MODE: "recovery", SENSOR_OUTAGE_CYCLES: "100",
+    encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME,
+      XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+      SENSOR_MODE: "recovery", SENSOR_OUTAGE_CYCLES: "100",
       SENSOR_OUTAGE_START_COMMAND: "true", SENSOR_OUTAGE_STOP_COMMAND: "true" },
   });
   assert.equal(runner.status, 1);
