@@ -6,7 +6,13 @@ set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(git -C "$script_dir" rev-parse --show-toplevel)
-compiler=${CC:-cc}
+compiler=${CC:-}
+if [ -z "$compiler" ]; then
+    # The development image carries clang and no `cc`.
+    for candidate in cc clang gcc; do
+        if command -v "$candidate" >/dev/null 2>&1; then compiler=$candidate; break; fi
+    done
+fi
 if ! command -v "$compiler" >/dev/null 2>&1; then
     echo "ROM console test requires a C compiler ('$compiler')" >&2
     exit 69

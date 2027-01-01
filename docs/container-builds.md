@@ -12,8 +12,8 @@ anything is unverifiable.**
 
 | Image | Contents |
 |---|---|
-| `axoloty-embedded-dev` | Swift 6.4 and ESP-IDF v5.4 (`idf.py`, `esptool.py`, `riscv32-esp-elf-gcc`), built from this repository's `.devcontainer/Dockerfile` |
-| `swift:6.4-jammy` | the current CI base and Core preparation toolchain |
+| `axoloty-embedded-dev` | Swift 6.4 and ESP-IDF v5.4 (`idf.py`, `esptool.py`, `riscv32-esp-elf-gcc`), built from this repository's `.devcontainer/Dockerfile`. CI runs its core, build, and broker tiers in the published copy. |
+| `swift:6.4-jammy` | the base of that image; enough for Core preparation alone |
 
 CI publishes the image to GHCR whenever `.devcontainer/Dockerfile` changes on
 `main` (`.github/workflows/dev-image.yml`). Pull it and tag it with the local
@@ -26,6 +26,8 @@ docker tag ghcr.io/phynics/axoloty-embedded-dev:swift-6.4 axoloty-embedded-dev
 
 `swift-6.4` follows the latest recipe; `swift-6.4-<Dockerfile SHA-256>` names
 one recipe immutably, and each publishing run's summary records its digest.
+`.github/workflows/ci.yml` selects the immutable tag for the Dockerfile in its
+own checkout and runs by digest; the first job's summary records both.
 Or build it yourself; the checkout is bind-mounted, so editing source never
 requires a rebuild:
 

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -56,13 +56,19 @@ function replay(path, expected) {
   assert.equal(run.status, expected.passed ? 0 : 1, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), expected);
 }
-using scratch = mkdtempDisposableSync(join(tmpdir(), "sensor-trial-"));
-for (const name of ["baseline", "late-answer-good-serial"]) {
-  const { file, result } = report.outcomes.find(o => o.file === name + ".json.gz");
-  const gz = join(directory, file);
-  replay(gz, result);
-  const plain = join(scratch.path, name + ".json");
-  writeFileSync(plain, gunzipSync(readFileSync(gz)));
-  replay(plain, result);
+// Explicit resource management needs Node 24. The development image carries
+// Node 22, so remove the scratch directory by hand.
+const scratch = mkdtempSync(join(tmpdir(), "sensor-trial-"));
+try {
+  for (const name of ["baseline", "late-answer-good-serial"]) {
+    const { file, result } = report.outcomes.find(o => o.file === name + ".json.gz");
+    const gz = join(directory, file);
+    replay(gz, result);
+    const plain = join(scratch, name + ".json");
+    writeFileSync(plain, gunzipSync(readFileSync(gz)));
+    replay(plain, result);
+  }
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
 }
 console.log("saved capture contents, digests and accepted/rejected gzip and JSON replays passed");
