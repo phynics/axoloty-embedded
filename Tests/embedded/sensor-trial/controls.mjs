@@ -19,16 +19,20 @@ function metrics(at) {
 
 // Each observer commits locally. The capture, serial stream and device
 // publication stamps are separate inputs, including the unanswered Discover.
-export function synthetic(extendedCycle = null) {
+// `fault: "wifi"` scripts an access point cut: no gate, a 90 s hold and
+// requests that A keeps sending while the sensor is unreachable.
+export function synthetic(extendedCycle = null, { fault = "router", cycles = 100 } = {}) {
+  const wifi = fault === "wifi";
+  const hold = wifi ? 90000 : 10000;
   let end = 0, sequence = 0, previousReceipt, ordinalA = 0;
   const trace = {
     origin: "synthetic",
     sizes: { image: 810000, flashText: 640000, staticRAM: 150000, dramBSS: 38000, application: 8000 },
     cycles: [],
   };
-  for (let index = 0; index <= 100; index++) {
+  for (let index = 0; index <= cycles; index++) {
     const stop = end + 500 + (index === extendedCycle ? 8000 : 0);
-    const t0 = index ? stop + 10100 : 0;
+    const t0 = index ? stop + hold + 100 : 0;
     end = t0 + (index ? 120000 : 7000);
     const session = "session-" + index;
     const w = { index, t0, clock: { ...clock }, A: reader("A", 0, 0, end),
@@ -45,8 +49,8 @@ export function synthetic(extendedCycle = null) {
     };
     if (index) {
       trace.cycles.push(w);
-      Object.assign(w, { stop, down: stop + 10, start: stop + 10010,
-        startSucceeded: true, gateClosed: true, release: t0 + 1, settled: end, residual: 0,
+      Object.assign(w, { stop, down: stop + 10, start: stop + hold + 10 }, wifi ? { fault } :
+        { startSucceeded: true, gateClosed: true, release: t0 + 1 }, { settled: end, residual: 0,
         B: reader("B", index, t0, t0 + 10000) });
       w.serial.push(metrics(stop - 100), { kind: "ended", boot, at: stop + 100,
         session: "session-" + (index - 1) });
@@ -65,6 +69,7 @@ export function synthetic(extendedCycle = null) {
         }
       }
       emit("A", "stale", previousReceipt + 6000);
+      if (wifi) for (let at = stop + 20000, n = 0; at < t0 - 5000; at += 20000) discover("A", at, 9000 + index * 10 + n++);
       discover("A", t0 + 10, index * 3);
       discover("B", t0 + 20, index * 3 + 1);
       emit("B", "resolve", t0 + 100, { ...sensor, id: id(index * 3 + 1) });
