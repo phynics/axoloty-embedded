@@ -181,6 +181,9 @@ manifest names map to these bits and required function fields:
 | `disconnect` | `AXOLOTY_CARRIER_CAP_DISCONNECT` | `disconnect` |
 | `networkProbe` | `AXOLOTY_CARRIER_CAP_NETWORK_PROBE` | `copy_probe_topic`, `copy_probe_payload` |
 
+The [carrier behaviour reference](../Interop/carrier-v1.md) covers session
+ownership, deadlines, status values and differences between Zenoh and MQTT.
+
 The v1 carrier ABI also defines the `AXOLOTY_CARRIER_CAP_LOOPBACK` bit and the
 `wait_for_loopback` function pointer. The capability catalog has no manifest
 requirement or Swift wrapper operation for loopback. The function pointer can
