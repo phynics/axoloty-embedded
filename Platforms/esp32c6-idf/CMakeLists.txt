@@ -40,6 +40,16 @@ endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(axoloty-swift)
 
+# The sensor-node engineering probes count scheduler events through FreeRTOS
+# trace macros. Force their header into the kernel's C sources only for that
+# image. See cmake/sensor-probes.cmake and Tests/sensor-probes.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/sensor-probes.cmake")
+if(AXOLOTY_SENSOR_PROBES)
+    idf_component_get_property(axoloty_probe_kernel freertos COMPONENT_LIB)
+    target_compile_options(${axoloty_probe_kernel} PRIVATE
+        "$<$<COMPILE_LANGUAGE:C>:-include${AXOLOTY_SENSOR_PROBE_DIR}/kernel_hooks.h>")
+endif()
+
 # ESP-IDF v5.4 discards .got/.got.plt in its generated sections.ld (the rule
 # is explicitly marked TODO: GCC-382). Swift's prebuilt Unicode archive uses
 # R_RISCV_CALL_PLT relocations, so GNU ld synthesizes .got.plt after ldgen's

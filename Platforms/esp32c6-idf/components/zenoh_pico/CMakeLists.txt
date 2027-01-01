@@ -309,3 +309,15 @@ set_source_files_properties("${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/background_ex
     PROPERTIES COMPILE_DEFINITIONS
     "_z_task_init=axoloty_executor_task_init;_z_task_join=axoloty_executor_task_join"
 )
+
+# The sensor-node engineering probes count executor spins and register the
+# executor task. The wrapper is a probe source, so this component's own sources
+# stay unchanged. See cmake/sensor-probes.cmake.
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/sensor-probes.cmake")
+if(AXOLOTY_SENSOR_PROBES)
+    set_property(SOURCE "${AXOLOTY_ZENOH_PICO_DIR}/src/runtime/background_executor.c"
+        APPEND PROPERTY COMPILE_DEFINITIONS "_z_executor_spin=axoloty_probe_spin")
+    target_sources(${COMPONENT_LIB} PRIVATE "${AXOLOTY_SENSOR_PROBE_DIR}/executor_probe.c")
+    set_property(SOURCE "${AXOLOTY_SENSOR_PROBE_DIR}/executor_probe.c"
+        APPEND PROPERTY INCLUDE_DIRECTORIES "${AXOLOTY_SENSOR_PROBE_DIR}")
+endif()

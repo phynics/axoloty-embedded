@@ -13,6 +13,10 @@
 #include "network_bootstrap.h"
 #include "mqtt_event_validation.h"
 #include "mqtt_carrier.h"
+#ifdef AXOLOTY_SENSOR_PROBES
+// Engineering image only (Tests/sensor-probes).
+#include "sensor_probes.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -119,6 +123,9 @@ static void network_mqtt_event(void *handler_args, esp_event_base_t base, int32_
     (void)handler_args; (void)base;
     esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
     if (event_id == MQTT_EVENT_CONNECTED) {
+#ifdef AXOLOTY_SENSOR_PROBES
+        sensor_probe_worker();
+#endif
         unsigned connect_count = axoloty_atomic_uint_fetch_add(
             &network_connect_count, 1U) + 1U;
         network_mqtt_bits_set(4U);
@@ -179,6 +186,9 @@ static void network_mqtt_event(void *handler_args, esp_event_base_t base, int32_
                (size_t)network_event_staging.payload_length);
         if (!network_event_queue ||
             xQueueSend(network_event_queue, &network_event_staging, 0) != pdTRUE) {
+#ifdef AXOLOTY_SENSOR_PROBES
+            sensor_probe_drop();
+#endif
             network_mqtt_bits_set(NETWORK_EVENT_OVERFLOW_BIT);
         }
     }
@@ -461,6 +471,9 @@ int axoloty_transport_network_prepare(void) {
         xQueueReset(network_event_queue);
     }
     if (!network_event_queue) return 0;
+#ifdef AXOLOTY_SENSOR_PROBES
+    sensor_probe_watch_queue(network_event_queue);
+#endif
     __atomic_store_n(&network_subscription_count, 0U, __ATOMIC_RELEASE);
     __atomic_store_n(&network_subscription_ack_count, 0U, __ATOMIC_RELEASE);
     network_will_configured = 0;
