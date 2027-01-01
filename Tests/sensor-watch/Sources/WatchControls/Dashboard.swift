@@ -233,23 +233,47 @@ final class Screen: Sendable {
     }
 }
 
-/// Simulated time for one dashboard.
+/// Simulated time for one dashboard, and for its runtime if that accepts a clock.
 final class ScriptedTime: Sendable {
     private struct State {
-        var now: UInt64 = 0
+        var now: UInt64
         var nextID = 0
+        var applicationWaits = 0
         var sleepers: [Int: (due: UInt64, continuation: CheckedContinuation<Bool, Never>)] = [:]
     }
 
-    private let state = Mutex(State())
+    private let state: Mutex<State>
+    init(at now: UInt64 = 0) { state = Mutex(State(now: now)) }
+
+    var now: UInt64 { state.withLock { $0.now } }
+    /// How often a dashboard waited on a timer of its own.
+    var applicationWaits: Int { state.withLock { $0.applicationWaits } }
+    /// Timers that run now, of the dashboard and its runtime.
+    var sleepers: Int { state.withLock { $0.sleepers.count } }
     var clock: DashboardClock {
-        DashboardClock(now: { self.state.withLock { $0.now } }, wait: { await self.wait(until: $0) })
+        DashboardClock(now: { self.now }, wait: {
+            self.state.withLock { $0.applicationWaits += 1 }
+            return await self.wait(until: $0)
+        })
     }
 
-    func advance(to now: UInt64) {
+    /// Waits for Core. The system timer changes nothing in the script. It
+    /// leaves the same trace on the heap as the runtime's own clock.
+    func sleepRuntime(until due: UInt64) async {
+        let now = self.now
+        guard now < due else { return }
+        let timer = Task { try? await Task.sleep(for: .milliseconds(due - now), clock: SuspendingClock()) }
+        _ = await wait(until: due)
+        timer.cancel()
+    }
+
+    /// Without `waking` the new time is visible before any timer runs, so a
+    /// script can commit input first.
+    func advance(to now: UInt64, waking: Bool = true) {
         let due = state.withLock { state in
             precondition(now >= state.now)
             state.now = now
+            guard waking else { return [CheckedContinuation<Bool, Never>]() }
             let due = state.sleepers.filter { $0.value.due <= now }
             for id in due.keys { state.sleepers[id] = nil }
             return due.values.map(\.continuation)

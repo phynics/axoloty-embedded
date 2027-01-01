@@ -483,7 +483,7 @@ enum Part: String, CaseIterable {
     case controls, persistent
     case scopeCycles = "scope-cycles", scopeRuntimes = "scope-runtimes"
     #if ORDERED_READER
-    case ordered
+    case ordered, readerClock = "reader-clock"
     case readerCycles = "reader-cycles", readerRuntimes = "reader-runtimes"
     case readerCache = "reader-cache", scopeCache = "scope-cache"
     #endif
@@ -513,6 +513,7 @@ enum WatchControls {
             case .scopeRuntimes: try await ResourceTrial.runLifetimes(.scopes, try PersistentTrial.definition())
             #if ORDERED_READER
             case .ordered: try await OrderedTrial.run(builder: builder(), shared: hosted(streams: 6))
+            case .readerClock: try await PersistentTrial.runRealTime()
             case .readerCycles: try await ResourceTrial.runCycles(.reader, try PersistentTrial.definition())
             case .readerRuntimes: try await ResourceTrial.runLifetimes(.reader, try PersistentTrial.definition())
             case .readerCache: try await ResourceTrial.runCache(byReader: true)
