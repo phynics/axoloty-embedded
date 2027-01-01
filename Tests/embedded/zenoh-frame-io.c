@@ -7,10 +7,12 @@
 // Prints `ready` once the session is open and the subscriber declared, then one
 // `rx <key> <encoding> <payload-hex>` line per sample. The encoding is the label
 // the sender put on the sample, with spaces written as `_`; an unlabeled sample
-// reads `zenoh/bytes`. Reads `put <key> <payload-hex>` and
-// `quit` from standard input. It publishes whatever bytes it is given, which is
-// the point: the runtime API a host peer uses never emits a frame it does not
-// consider legal.
+// reads `zenoh/bytes`. Reads `put <key> <payload-hex>`, `put-cbor <key>
+// <payload-hex>` and `quit` from standard input. It publishes whatever bytes it
+// is given, which is the point: the runtime API a host peer uses never emits a
+// frame it does not consider legal. `put-cbor` labels the sample
+// `application/cbor`, as the firmware does; the trial rehearsal uses it as its
+// synthetic device.
 //
 // Build against zenoh-c:  cc zenoh-frame-io.c -I<zenoh-c>/include -L<zenoh-c>/lib -lzenohc
 
@@ -93,8 +95,9 @@ int main(int argc, char **argv) {
     static char line[16 * 1024];
     while (fgets(line, sizeof(line), stdin)) {
         if (strncmp(line, "quit", 4) == 0) break;
-        if (strncmp(line, "put ", 4) != 0) continue;
-        char *key = line + 4;
+        int labeled = strncmp(line, "put-cbor ", 9) == 0;
+        if (!labeled && strncmp(line, "put ", 4) != 0) continue;
+        char *key = line + (labeled ? 9 : 4);
         char *space = strchr(key, ' ');
         if (!space) continue;
         *space = '\0';
@@ -114,7 +117,14 @@ int main(int argc, char **argv) {
         z_owned_bytes_t body;
         z_bytes_copy_from_buf(&body, payload, length);
         free(payload);
-        if (z_put(z_loan(session), z_loan(target), z_move(body), NULL) < 0) fprintf(stderr, "put failed\n");
+        z_put_options_t options;
+        z_put_options_default(&options);
+        z_owned_encoding_t encoding;
+        if (labeled) {
+            z_encoding_clone(&encoding, z_encoding_application_cbor());
+            options.encoding = z_encoding_move(&encoding);
+        }
+        if (z_put(z_loan(session), z_loan(target), z_move(body), &options) < 0) fprintf(stderr, "put failed\n");
     }
     z_drop(z_move(subscriber));
     z_drop(z_move(session));
