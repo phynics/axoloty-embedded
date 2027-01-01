@@ -379,9 +379,9 @@ that the executor was freeing, or change the list of declarations during the
 replay ([#218](https://github.com/phynics/axoloty-embedded/issues/218)).
 
 `Platforms/esp32c6-idf/components/zenoh_pico/transport_lock.c` closes the gap with
-zenoh-pico's own session transport lock. The pinned source stays unmodified:
-`transport_lock.cmake` redirects a few calls inside two of its files, for the
-firmware and for the host tests. `transport_lock.h` states the lock order. One
+zenoh-pico's own session transport lock. For both firmware and host tests,
+`transport_lock.cmake` redirects calls in the pinned primitives, lease, session
+and TCP sources at compile time. `transport_lock.h` states the lock order. One
 reopen attempt, from the open to the end of its cleanup, now holds the lock.
 
 | Call during a reopen attempt | Result |
@@ -418,8 +418,8 @@ run inside it.
 The three-second polling workaround from
 [#112](https://github.com/phynics/axoloty-embedded/issues/112) is retired.
 Upstream `_z_tcp_esp32_open` ignores its socket timeout. The component now
-sets `SO_RCVTIMEO` to at most 100 ms on every TCP connection and fails the
-open if that fails. The read, keep-alive and lease tasks share an executor.
+sets `SO_RCVTIMEO` to at most 100 ms on each TCP client socket it opens.
+If the option fails, the connection attempt fails. The read, keep-alive and lease tasks share an executor.
 On timeout the client read task keeps an incomplete batch, sleeps for 10 ms
 and lets the other tasks run. The executor sends a keep-alive at a third of
 the negotiated lease when there has been no outbound traffic. Receive polls

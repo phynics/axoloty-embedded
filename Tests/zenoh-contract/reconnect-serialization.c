@@ -15,6 +15,8 @@
 // Usage: reconnect-serialization ROUTER-PORT
 
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -72,6 +74,31 @@ static bool expect(bool holds, const char *format, ...) {
 static void require(bool holds, const char *what) {
     if (expect(holds, "%s", what)) return;
     _exit(1);
+}
+
+// Simulate a pending TCP connect before any handshake. Do not interfere
+// with the relay or executor on other threads.
+static _Thread_local bool stall_connect;
+static _Thread_local int pending_fd = -1;
+static _Thread_local int poll_budget_ms;
+int __real_connect(int, const struct sockaddr *, socklen_t);
+int __real_poll(struct pollfd *, nfds_t, int);
+
+int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    if (!stall_connect) return __real_connect(fd, addr, len);
+    int flags = fcntl(fd, F_GETFL);
+    require(flags >= 0 && (flags & O_NONBLOCK), "TCP connect could block");
+    pending_fd = fd;
+    errno = EINPROGRESS;
+    return -1;
+}
+
+int __wrap_poll(struct pollfd *fds, nfds_t n, int timeout) {
+    if (!stall_connect || n != 1 || fds[0].fd != pending_fd) return __real_poll(fds, n, timeout);
+    require(fds[0].events & POLLOUT, "connect must wait for writability");
+    poll_budget_ms = timeout;
+    fds[0].revents = 0;
+    return 0;
 }
 
 static void out_of_time(int signal) {
@@ -425,6 +452,14 @@ int main(int argc, char **argv) {
     signal(SIGALRM, out_of_time);
     alarm(TEST_LIMIT_S);
     uint16_t relay_port = start_relay();
+    begin("timeout waiting for a nonblocking TCP connect");
+    stall_connect = true;
+    axoloty_zenoh_result_t result = try_open(relay_port, &session);
+    stall_connect = false;
+    require(result == AXOLOTY_ZENOH_TRANSPORT_ERROR && !session, "timed-out connect returned a session");
+    require(poll_budget_ms > 0 && poll_budget_ms <= 4900, "connect poll exceeded its socket budget");
+    require(atomic_load(&relay_accepted) == 0, "unexpected handshake after connect timeout");
+
     begin("silent initial handshake");
     atomic_store(&relay_mode, RELAY_DISCARD);
     double started = now_ms();

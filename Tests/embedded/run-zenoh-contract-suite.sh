@@ -236,6 +236,7 @@ zenohd_dir=$("$script_dir/provision-zenohd.sh" "$scratch/zenohd")
 # zenoh-pico notice a cut connection in under a second.
 build_pico pico-asan "-fsanitize=address -g" "$@"
 compile reconnect-serialization -fsanitize=address -fuse-ld=lld "$harness/reconnect-serialization.c" \
+    -Wl,--wrap=connect,--wrap=poll \
     -Wl,--wrap=_z_client_reopen_task_fn,--wrap=_z_send_n_msg,--wrap=_z_transport_clear,--wrap=_zp_unicast_fetch_zid \
     "$transport_main/zenoh_pico_facade.c" "$transport_main/zenoh_pico_queue.c" \
     "$transport_main/carrier_diagnostics.c" "$transport_main/zenoh_checksum.c" \
