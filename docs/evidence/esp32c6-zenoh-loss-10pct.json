@@ -1,42 +1,9 @@
 {
   "schemaVersion": 1,
   "profile": "esp32c6-zenoh",
-  "tier": "device",
-  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4d:8c:e8",
-  "firmwareSHA256": "b223d0691444904b54739aa1a5be872bd212ab3ba5812bb80452ff106431ffb3",
-  "firmwareRevision": "11869a8f3f8ad76e979615a86917decc127f04a2",
-  "coreRevision": "5af91d0b15d71423c8db63ef00768813216399e1",
   "check": "loss-10pct",
-  "recordedAt": "2026-12-27",
-  "protocol": "Zenoh carrier, four numbered requests per burst, one host echo per burst, one boot",
-  "impairment": {
-    "check": "loss-10pct",
-    "mode": "impair",
-    "seconds": 20,
-    "loss": 10,
-    "latencyMs": 10
-  },
-  "measurement": {
-    "elapsedMs": 20104,
-    "recoveryMs": 131,
-    "maxOfferGapMs": 130,
-    "retries": 0,
-    "ipAcquisitions": 0,
-    "accounting": {
-      "offered": 820,
-      "during": 776,
-      "delivered": 740,
-      "dropped": 80,
-      "failed": 0,
-      "unaccounted": 0
-    },
-    "discardedBatches": 95,
-    "delayedBatches": 859,
-    "seed": 107,
-    "newConnections": 0,
-    "routerVersion": "1.10.2",
-    "leaseExpiries": 0
-  },
-  "status": "passed",
-  "result": "three fresh round trips, first in 131 ms"
+  "tier": "device",
+  "status": "unexecuted",
+  "recordedAt": "2027-01-01",
+  "reason": "This check has not run on Core 1.10.0 (0c266148ae4ae7198eb2b3082302f9620b088292). The Core 1.8.0 record is preserved at efb197b."
 }

@@ -11,6 +11,16 @@ private let peerID = UUID16(parsing: sensorNodeSlice("32400000-0000-4000-8000-00
 private let correlation = UUID16(parsing: sensorNodeSlice("32400000-0000-4000-8000-000000002000"))!
 private let classifier = ExactProtocolRouteClassifier(externalRoute: "")
 
+private func configured(_ bytes: Int, _ roles: ProtocolCapabilities) throws(ProtocolRouteError) -> SensorNodeRuntime {
+    let definition = try! StaticRuntimeDefinition<512>(
+        registryID: ObjectID(uuid: SensorNodeIdentity.agent), capabilities: roles, wireCodec: sensorCodec()
+    )
+    return try SensorNodeRuntime(
+        definition: definition, routeClassifier: classifier,
+        routeBudget: ProtocolRouteBudget(namespaceBytes: bytes, maximumBytes: 128)
+    )
+}
+
 private func inbound(_ frame: Frame, carrier: EmbeddedCarrierCapabilities,
                      runtime: inout SensorNodeRuntime, processor: inout ProtocolProcessor<2>,
                      now: UInt32) -> [String: Any] {
@@ -31,6 +41,9 @@ private func inbound(_ frame: Frame, carrier: EmbeddedCarrierCapabilities,
             runtime.drain { action in
                 if case .deliver = action { deliveries += 1 }
             }
+        } else {
+            let rejected = runtime.receive(topic: topic, payload: payload, nowMS: now)
+            precondition(rejected == .rejected(.capacityExceeded) && runtime.actionCount == 0)
         }
         // Bypass the carrier separately. The same over-limit route has
         // distinct dispositions when parsed at 128 and processed at 128.
@@ -41,9 +54,17 @@ private func inbound(_ frame: Frame, carrier: EmbeddedCarrierCapabilities,
             parse = "parsed"
         } catch { parse = String(describing: error.code) }
         let wide = try! BorrowedProtocolFrame(topic: view, payload: payload, maximumTopicLength: 256)
-        // The static sender has no role/namespace preflight on the lock.
-        // Observe its pending requests separately from the ABI check above.
-        var sender = sensorRuntime()
+        // Validate the declared role before its first operation. Keep a
+        // Channel-only binding for the independent oversized injection.
+        let bytes = view.namespaceLevel!.length
+        var sender: SensorNodeRuntime
+        do throws(ProtocolRouteError) {
+            sender = try configured(bytes, ProtocolCapabilities(wide.routingKey.capability))
+            precondition(frame.topic.utf8.count <= 128)
+        } catch {
+            precondition(error == .route(.discover, required: 129, limit: 128))
+            sender = try! configured(bytes, ProtocolCapabilities(.channel))
+        }
         let operation: ProtocolLocalOperation
         if wide.routingKey.capability == .channel {
             operation = .channel(sourceID: peerID, payload: payload, identifier: sensorNodeSlice("x"))
@@ -191,34 +212,31 @@ private func correlations(_ payload: [UInt8]) -> [String: Any] {
 // One resident local object and one replaceable foreign peer occupy both
 // rows. Sending a third object needs two publish actions and a replacement.
 private func advertise(_ type: String, slots: Int, requestPayload: [UInt8], carrier: EmbeddedCarrierCapabilities) -> [String: Any] {
-    var processor = ProtocolProcessor<2>(wireCodec: WireCodec(profile: sensorNodeWireProfile()),
-                                          maximumPayloadBytes: 512)
-    var sink = InlineProtocolActionSink<2>()
+    var runtime = sensorRuntime()
     let local = SensorNodeIdentity.agent
     let held = objectPayload(id: local, type: "test.Local")
     let peer = peerFrame("ADV:CoatyObject", objectPayload(id: peerID, type: "test.Peer"))
     held.withSlice { body in
-        let op = ProtocolLocalOperation.advertise(sourceID: local, payload: body)
-        precondition(processor.processOutbound(op, nowMS: 0, sink: &sink) == .accepted)
-        sink.removeAll()
+        precondition(runtime.send(.advertise(sourceID: local, payload: body), nowMS: 0) == .accepted)
+        runtime.drain { _ in }
     }
     peer.withSlices { topic, body in
-        let view = topic.withBytes { TopicView(topicBytes: $0.assumingMemoryBound(to: UInt8.self), length: $1) }
-        let frame = try! BorrowedProtocolFrame(topic: view, payload: body, maximumTopicLength: 128)
-        precondition(processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink) == .accepted)
-        sink.removeAll()
+        precondition(runtime.receive(topic: topic, payload: body, nowMS: 1) == .accepted)
+        runtime.drain { _ in }
     }
     requestPayload.withSlice { body in
         let op = ProtocolLocalOperation.discover(sourceID: local, correlationID: correlation,
-                                             payload: body, requestTimeoutMS: 5000)
-        precondition(processor.processOutbound(op, nowMS: 2, sink: &sink) == .accepted)
-        sink.removeAll()
+                                                payload: body, requestTimeoutMS: 5000)
+        precondition(runtime.send(op, nowMS: 2) == .accepted)
+        // Leave the Discover queued to exercise refusal with one free action.
+        if slots == 2 { runtime.drain { _ in } }
     }
+    precondition(runtime.actionCount == 2 - slots)
     var before = ProtocolFixedStateSnapshot<2>()
-    processor.copyState(into: &before)
+    runtime.copyState(into: &before)
     precondition(before.activeObjectCount == 2 && before.activeObjectIDs[1] == peerID)
     precondition(before.pendingCorrelationCount == 1 && before.pendingCorrelationIDs[0] == correlation)
-    let state = processor.state
+    let state = runtime.state
     let target = objectPayload(id: SensorNodeIdentity.object, type: type)
     publications.removeAll()
     var actions = 0
@@ -229,28 +247,30 @@ private func advertise(_ type: String, slots: Int, requestPayload: [UInt8], carr
     }
     let accepted = target.withSlice { body in
         let op = ProtocolLocalOperation.advertise(sourceID: local, payload: body)
-        if slots == 1 {
-            var small = InlineProtocolActionSink<1>()
-            let outcome = processor.processOutbound(op, nowMS: 3, sink: &small)
-            if case .publish(let publication) = small[0] { route(publication) }
-            return outcome == .accepted
+        let cost = try? sensorRouteBudget().checkAdvertisement(body, codec: sensorCodec())
+        let secondary = "\(prefix)/axoloty-embedded/ADV::\(type)/\(source)"
+        precondition(cost == (secondary.utf8.count <= 128 ? 2 : nil))
+        let outcome = runtime.send(op, nowMS: 3)
+        var retained = 0
+        runtime.drain { action in
+            guard case .publish(let publication) = action else { preconditionFailure() }
+            if publication.routingKey.capability == .discover {
+                precondition(publication.routingKey.correlationID == correlation)
+                retained += 1
+            } else { route(publication) }
         }
-        let outcome = processor.processOutbound(op, nowMS: 3, sink: &sink)
-        defer { sink.removeAll() }
-        for index in 0..<sink.count {
-            if case .publish(let publication) = sink[index] { route(publication) }
-        }
+        precondition(retained == 2 - slots)
         return outcome == .accepted
     }
     var after = ProtocolFixedStateSnapshot<2>()
-    processor.copyState(into: &after)
+    runtime.copyState(into: &after)
     let peerRetained = after.activeObjectCount == 2 && after.activeObjectIDs[0] == local && after.activeObjectIDs[1] == peerID
     let replaced = after.activeObjectCount == 2 && after.activeObjectIDs[0] == local
         && after.activeObjectIDs[1] == SensorNodeIdentity.object
     let pending = after.pendingCorrelationCount == 1 && after.pendingCorrelationIDs[0] == correlation
     return ["accepted": accepted, "publications": publications.map(\.topic), "peerRetained": peerRetained,
             "pendingPreserved": pending, "actions": actions,
-            "stateValid": accepted ? replaced : processor.state == state]
+            "stateValid": accepted ? replaced : runtime.state == state]
 }
 
 func runBoundaries(_ capabilities: EmbeddedCapabilities) {
@@ -272,8 +292,8 @@ func runBoundaries(_ capabilities: EmbeddedCapabilities) {
             report(correlations(payload))
         } else {
             if name == "B2.over" {
-                receiver = try! SensorNodeRuntime(registryID: ObjectID(uuid: SensorNodeIdentity.agent),
-                                                  capabilities: ProtocolCapabilities(.channel), wireCodec: codec)
+                let bytes = (input["topic"] as! String).split(separator: "/")[2].utf8.count
+                receiver = try! configured(bytes, ProtocolCapabilities(.channel))
             }
             if name == "B1.fit" { receiver = sensorRuntime() }
             let frame = Frame(topic: input["topic"] as! String, payload: payload)

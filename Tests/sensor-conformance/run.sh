@@ -51,7 +51,7 @@ for transport in zenoh mqtt; do
     done
     "${swift[@]}" -swift-version 5 -I "$out" -I Interop -import-objc-header "$out/bridge.h" \
         Sources/EmbeddedCapabilities/{EmbeddedCapabilities,EmbeddedApplicationDefinition,EmbeddedRequirements}.swift \
-        "$work"/*.swift "$app"/SensorNode{Messages,Metrics}.swift "$out"/*.o -o "$out/probe"
+        "${validator%/*}/DiscoverInterest.swift" "$work"/*.swift "$app"/SensorNode{Messages,Metrics}.swift "$out"/*.o -o "$out/probe"
     "$out/probe" "$transport" encoding >&2
 done
 if [[ ${1:-} == --encoding ]]; then exit 0; fi

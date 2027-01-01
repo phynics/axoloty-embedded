@@ -3,7 +3,33 @@
   "profile": "esp32c6-sensor-node-mqtt",
   "check": "sensor-node-runtime",
   "tier": "device",
-  "status": "unexecuted",
-  "recordedAt": "2026-12-26",
-  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
+  "status": "passed",
+  "recordedAt": "2027-01-01",
+  "device": "ESP32-C6 (QFN40) (revision v0.0), MAC 40:4c:ca:ff:fe:4e:52:dc",
+  "firmwareSHA256": "860606618a337ab03566489c52d8c343fe30eaa337a88bb156a40f4414ee8aaa",
+  "firmwareRevision": "ea18aa0d748f2724353a96a0e66eb7a37ba231cc",
+  "coreRevision": "0c266148ae4ae7198eb2b3082302f9620b088292",
+  "protocol": "11 metrics samples over one session, with host-observed Advertise, Resolve and readings",
+  "result": "11/11 passed",
+  "runtimeResourceMetrics": {
+    "mode": "normal",
+    "samples": 11,
+    "readings": 55,
+    "resolves": 1,
+    "minimumFreeHeapBytes": 279580,
+    "stackRemainingBytes": 13552,
+    "stackSizeBytes": 36864,
+    "readingLastUs": 3436,
+    "readingMaxUs": 4750,
+    "frameLastUs": 3604,
+    "frameMaxUs": 3604,
+    "deviceBoots": 1
+  },
+  "configuration": {
+    "name": "production",
+    "sdkconfigSha256": "3e14e6acd8df3ff2a35dd6d13aeba1a687787f388a71d0b85765e787e82378bc",
+    "networkConfigured": true,
+    "networkSettings": "flash"
+  },
+  "firmwareImageBytes": 866656
 }

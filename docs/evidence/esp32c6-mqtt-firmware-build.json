@@ -1,9 +1,16 @@
 {
   "schemaVersion": 1,
   "profile": "esp32c6-mqtt",
-  "check": "firmware-build",
   "tier": "build",
-  "status": "unexecuted",
-  "recordedAt": "2026-12-26",
-  "reason": "The lock moved from Core v1.0.1 (78f485fcfdc0) to Core v1.8.0 (5af91d0b15d71423c8db63ef00768813216399e1); this check has not been rerun against the new lock. The previous passing record is in git history."
+  "status": "passed",
+  "recordedAt": "2027-01-01",
+  "firmwareRevision": "ea18aa0d748f2724353a96a0e66eb7a37ba231cc",
+  "firmwareSHA256": "09067baddb3ec25c5569eff527dc152abf043eab22e4dfb5df81d86c30ee81c2",
+  "firmwareSizeBytes": 561536,
+  "coreRevision": "0c266148ae4ae7198eb2b3082302f9620b088292",
+  "coreContractSHA256": "8c94b7edf5dede29592121decc5aba2f2e66e68cd540195c327e78165bcd9014",
+  "toolchain": "Swift version 6.4.4 (swift-6.4.4-RELEASE), ESP-IDF v5.4, esp32c6",
+  "provenanceRunId": "manual",
+  "check": "firmware-build",
+  "result": "The strict build linked the ESP32-C6 image from clean firmware and Core sources. The image digest matches the build provenance."
 }
