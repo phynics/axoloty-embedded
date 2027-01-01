@@ -90,6 +90,10 @@ if [ "$transport" = "zenoh-pico" ]; then
     AXOLOTY_ZENOH_PICO_REPORT=$(realpath -e -- "$zenoh_report")
     export AXOLOTY_ZENOH_PICO_REPORT
 fi
+# The publishing mode is one more value that the requirements pass reads from
+# the environment only, and cmake/publishing.cmake refuses an unset one. The
+# build above resolved the same default, so the reconfigure keeps its mode.
+export AXOLOTY_EXPERIMENTAL_PUBLISHING="${AXOLOTY_EXPERIMENTAL_PUBLISHING:-off}"
 cd "$project_dir" || exit 1
 echo "== build (Unicode linker probe) =="
 idf.py -B "$build_dir" \
