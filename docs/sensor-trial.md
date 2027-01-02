@@ -15,6 +15,20 @@ The rig measures a probe image. It writes no release evidence record.
 The Zenoh sensor's [recovery check](#qualify-the-zenoh-sensor) requires
 both a complete replay and a separate run on the release image.
 
+## Tracked 100-cycle series
+
+On 2 January 2027 the tracked rig completed 100 consecutive router outages
+on one ESP32-C6 boot. The persistent observer and every new observer
+recovered within 90 seconds. Their slowest exchanges took 11,357 ms and
+11,360 ms, both on cycle 80. The [series record](evidence/sensor-trial-237.md)
+includes the normalized trace, replay command, loss accounting and resource
+measurements.
+
+The series measures session teardown at `eff9ce8`. It predates the queue
+lifetime change in [#246](https://github.com/phynics/axoloty-embedded/pull/246).
+It cannot qualify a later firmware revision. Power loss remains unverified
+and was deferred for this series.
+
 ## Status of #204
 
 The results below are from 1 January 2027. The rig that produced them was
