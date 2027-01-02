@@ -47,18 +47,24 @@ private struct MetricsLine {
     }
 }
 
+/// The carrier counters on the metrics line, read through the carrier table.
+struct SensorNodeCarrierCounters {
+    var framesDropped: UInt32
+    var framesOversized: UInt32
+}
+
 // With all values at UInt32.max, including the newline, the record needs
 // 437 bytes with the optional carrier counters and 381 without them.
-#if AXOLOTY_CARRIER_DIAGNOSTICS
 let sensorNodeMetricsLineCapacity = 440
-#else
-let sensorNodeMetricsLineCapacity = 384
-#endif
 
 /// Formats the production log record in caller-owned storage.
+///
+/// - Parameter carrier: The carrier's counters, or nil for a carrier that
+///   keeps none. The record then has no carrier fields.
 func writeSensorNodeMetrics(
     into storage: UnsafeMutableBufferPointer<UInt8>,
-    counters: SensorNodeCounters, metrics: axoloty_platform_metrics_v1
+    counters: SensorNodeCounters, metrics: axoloty_platform_metrics_v1,
+    carrier: SensorNodeCarrierCounters?
 ) -> Int {
     var line = MetricsLine(buffer: storage)
     line.append("{\"event\":\"sensor-node-metrics\",\"sessions\":")
@@ -91,12 +97,12 @@ func writeSensorNodeMetrics(
     line.append(metrics.main_stack_high_water)
     line.append(",\"stackSize\":")
     line.append(metrics.main_stack_size)
-    #if AXOLOTY_CARRIER_DIAGNOSTICS
-    line.append(",\"framesDropped\":")
-    line.append(carrier_diagnostics_get_metric(CARRIER_METRIC_FRAMES_DROPPED))
-    line.append(",\"framesOversized\":")
-    line.append(carrier_diagnostics_get_metric(CARRIER_METRIC_FRAMES_OVERSIZED))
-    #endif
+    if let carrier {
+        line.append(",\"framesDropped\":")
+        line.append(carrier.framesDropped)
+        line.append(",\"framesOversized\":")
+        line.append(carrier.framesOversized)
+    }
     line.append("}\n")
     return line.count
 }

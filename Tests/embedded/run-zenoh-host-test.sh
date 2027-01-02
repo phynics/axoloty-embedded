@@ -297,7 +297,14 @@ python3 "$repo_root/Tools/validate-composition.py" --repo-root "$repo_root" \
     -I "$out" -I "$transport_main" -I "$facade_include" -I "$repo_root/Interop" \
     -c "$script_dir/zenoh-host-hal.c" -o "$out/hal.o"
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
-    -I "$repo_root/Interop" -c "$transport_main/axoloty_carrier_v1.c" -o "$out/carrier-table.o"
+    -I "$repo_root/Interop" -I "$transport_main" \
+    -c "$transport_main/axoloty_carrier_v1.c" -o "$out/carrier-table.o"
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$repo_root/Interop" -c "$script_dir/carrier-tail-test.c" -o "$out/carrier-tail-test.o"
+# What the backend notes beside the facade results. The production source,
+# with the fake facade as the backend that notes.
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$transport_main" -c "$transport_main/zenoh_link.c" -o "$out/link.o"
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$out" -I "$transport_main" -I "$facade_include" \
     -c "$script_dir/zenoh-queue-test.c" -o "$out/queue-test.o"
@@ -354,7 +361,7 @@ EOF
 # test flag exposes the host-only test module for the platform clock the
 # carrier waits on; the device links the SDK originals through its bridging
 # header instead. No test overlay: the host test exercises the production path.
-swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST -D AXOLOTY_CARRIER_DIAGNOSTICS \
+swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST \
     -I "$tmp" \
     -I "$transport_main" \
     -I "$script_dir" \
@@ -369,7 +376,8 @@ swiftc -enable-experimental-feature Embedded -wmo -D EMBEDDED_ZENOH_HOST_TEST -D
     "$repo_root/Applications/device-smoke-agent/main/ProfileInterest.swift" \
     "$repo_root/Applications/sensor-node/main/SensorNodeMetrics.swift" \
     "$script_dir/zenoh-host-test.swift" \
-    "$out/hal.o" "$out/carrier-table.o" "$out/queue.o" "$out/queue-test.o" "$out/validation.o" "$out/endpoint.o" \
+    "$script_dir/zenoh-carrier-table-test.swift" \
+    "$out/hal.o" "$out/carrier-table.o" "$out/carrier-tail-test.o" "$out/link.o" "$out/queue.o" "$out/queue-test.o" "$out/validation.o" "$out/endpoint.o" \
     "$out/checksum.o" "$out/checksum-test.o" \
     "$out/diagnostics.o" "$out/diagnostics-test.o" \
     "$tmp/_JSONCore.o" "$tmp/AxolotyWire.o" "$tmp/AxolotyZenohCore.o" \

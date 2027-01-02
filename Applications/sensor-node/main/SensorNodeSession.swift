@@ -117,7 +117,9 @@ private func sensorNodeNowMS(_ platform: EmbeddedPlatformCapabilities) -> UInt64
 }
 
 /// Reports the node's footprint and work counters as one JSON line.
-private func logSensorNodeMetrics(_ platform: EmbeddedPlatformCapabilities, counters: SensorNodeCounters) {
+private func logSensorNodeMetrics(
+    _ platform: EmbeddedPlatformCapabilities, carrier: EmbeddedCarrierCapabilities, counters: SensorNodeCounters
+) {
     var metrics = axoloty_platform_metrics_v1()
     guard (try? platform.readMetrics(into: &metrics)) != nil else { return }
     #if AXOLOTY_SENSOR_PROBES
@@ -125,7 +127,13 @@ private func logSensorNodeMetrics(_ platform: EmbeddedPlatformCapabilities, coun
                         metrics.largest_internal_block, metrics.main_stack_high_water)
     #endif
     withUnsafeTemporaryAllocation(of: UInt8.self, capacity: sensorNodeMetricsLineCapacity) { storage in
-        let count = writeSensorNodeMetrics(into: storage, counters: counters, metrics: metrics)
+        // A carrier without both counters reports neither.
+        var carrierCounters: SensorNodeCarrierCounters?
+        if let dropped = carrier.readMetric(.framesDropped), let oversized = carrier.readMetric(.framesOversized) {
+            carrierCounters = SensorNodeCarrierCounters(framesDropped: dropped, framesOversized: oversized)
+        }
+        let count = writeSensorNodeMetrics(into: storage, counters: counters, metrics: metrics,
+                                           carrier: carrierCounters)
         _ = try? platform.writeLog(UnsafePointer(storage.baseAddress!), length: UInt32(count))
     }
 }
@@ -370,7 +378,7 @@ func runSensorNodeSession(
                         if result == .sent { counters.noteReading(since: readingStartUs, platform) }
                         #endif
                         if counters.readings % SensorNodeTiming.metricsEveryReadings == 0 {
-                            logSensorNodeMetrics(platform, counters: counters)
+                            logSensorNodeMetrics(platform, carrier: carrier, counters: counters)
                         }
                     }
 

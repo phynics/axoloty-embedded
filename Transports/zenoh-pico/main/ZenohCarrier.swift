@@ -151,6 +151,71 @@ private func noteSubscriptionFailure() {
     _ = carrier_diagnostics_add(CARRIER_METRIC_SESSION_FAILURES, 1)
 }
 
+/// One publish outcome with its reason, in the values of the carrier ABI:
+/// `AXOLOTY_PUBLISH_*` and `AXOLOTY_PUBLISH_REASON_*`.
+struct ZenohPublishReport {
+    var outcome: Int32
+    var reason: UInt32
+
+    init(outcome: Int32, reason: UInt32) {
+        self.outcome = outcome
+        self.reason = reason
+    }
+
+    static var accepted: ZenohPublishReport {
+        ZenohPublishReport(outcome: AXOLOTY_PUBLISH_ACCEPTED, reason: AXOLOTY_PUBLISH_REASON_NONE)
+    }
+
+    /// Nothing was submitted.
+    static func refused(_ reason: UInt32) -> ZenohPublishReport {
+        ZenohPublishReport(outcome: AXOLOTY_PUBLISH_REFUSED, reason: reason)
+    }
+
+    /// Bytes may have left. The caller must not repeat the publish by itself.
+    static func indeterminate(_ reason: UInt32) -> ZenohPublishReport {
+        ZenohPublishReport(outcome: AXOLOTY_PUBLISH_INDETERMINATE, reason: reason)
+    }
+
+    /// Joins the facade result with the cause that the backend noted for it.
+    /// `Core` owns the result code. The backend owns the cause, because the
+    /// facade has one code for every transport failure.
+    fileprivate init(facade result: ZenohResult) {
+        switch result {
+        case .success:
+            self = .accepted
+        case .notOpen:
+            self = .refused(AXOLOTY_PUBLISH_REASON_WRONG_PHASE)
+        case .invalidArgument:
+            // The facade refuses an argument before it touches the link.
+            self = .refused(AXOLOTY_PUBLISH_REASON_UNKNOWN)
+        default:
+            switch zenoh_publish_cause() {
+            case ZENOH_PUBLISH_BUSY: self = .refused(AXOLOTY_PUBLISH_REASON_BUSY)
+            case ZENOH_PUBLISH_OFFLINE: self = .refused(AXOLOTY_PUBLISH_REASON_OFFLINE)
+            case ZENOH_PUBLISH_INVALID_KEY: self = .refused(AXOLOTY_PUBLISH_REASON_INVALID_KEY)
+            case ZENOH_PUBLISH_RESOURCES: self = .refused(AXOLOTY_PUBLISH_REASON_RESOURCE_EXHAUSTION)
+            case ZENOH_PUBLISH_TRANSPORT:
+                self = zenoh_publish_maybe_submitted()
+                    ? .indeterminate(AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE)
+                    : .refused(AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE)
+            default:
+                // No cause was noted, so nothing rules out a submission.
+                self = .indeterminate(AXOLOTY_PUBLISH_REASON_UNKNOWN)
+            }
+        }
+    }
+}
+
+/// The result of a wait for the next reconnect.
+enum ZenohReconnectWait {
+    /// A reconnect finished its declaration replay. The value is its generation.
+    case reconnected(UInt32)
+    /// The generation did not change before the deadline.
+    case noEvent
+    /// The carrier has no live session.
+    case closed
+}
+
 /// Bounded, synchronous Zenoh carrier for the single-session device gate.
 ///
 /// Every byte buffer passed here is consumed synchronously and is never
@@ -511,36 +576,54 @@ struct ZenohCarrier: ~Copyable {
     /// place without copying its frame and subscription storage. Calls are
     /// serialized and receive callbacks only enqueue in C.
     mutating func publish(topic: Span<UInt8>, payload: Span<UInt8>) -> Bool {
-        guard phase == .subscribed,
-              !topic.isEmpty, topic.count <= EmbeddedCarrierBounds.maxTopicLength,
+        publishReporting(topic: topic, payload: payload).outcome == AXOLOTY_PUBLISH_ACCEPTED
+    }
+
+    /// Publishes as `publish` does, and reports the outcome with its reason.
+    ///
+    /// A refusal submitted nothing. An indeterminate publish may have left
+    /// bytes on a stream that the backend has retired, so the caller must not
+    /// repeat it by itself. The counters change as they do for `publish`.
+    mutating func publishReporting(topic: Span<UInt8>, payload: Span<UInt8>) -> ZenohPublishReport {
+        guard phase == .subscribed else {
+            notePublishRefusedLocally()
+            return .refused(AXOLOTY_PUBLISH_REASON_WRONG_PHASE)
+        }
+        guard !topic.isEmpty else {
+            notePublishRefusedLocally()
+            return .refused(AXOLOTY_PUBLISH_REASON_INVALID_KEY)
+        }
+        guard topic.count <= EmbeddedCarrierBounds.maxTopicLength,
               payload.count <= EmbeddedCarrierBounds.maxPayloadSize else {
             notePublishRefusedLocally()
-            return false
+            return .refused(AXOLOTY_PUBLISH_REASON_TOO_LARGE)
         }
         return topic.withUnsafeBytes { topicRaw in
             guard let topicBase = topicRaw.baseAddress else {
                 notePublishRefusedLocally()
-                return false
+                return .refused(AXOLOTY_PUBLISH_REASON_INVALID_KEY)
             }
             guard ZenohKeyExpression.isValidPublication(topicRaw) else {
                 notePublishRefusedLocally()
-                return false
+                return .refused(AXOLOTY_PUBLISH_REASON_INVALID_KEY)
             }
             let key = ByteSlice(bytes: topicBase.assumingMemoryBound(to: UInt8.self), length: topic.count)
+            // A call that stops before the backend must not read an old cause.
+            zenoh_publish_forget()
             if payload.isEmpty {
                 let result = session.publish(key: key, payload: .empty)
                 notePublishOutcome(result)
-                return result == .success
+                return ZenohPublishReport(facade: result)
             }
             return payload.withUnsafeBytes { payloadRaw in
                 guard let payloadBase = payloadRaw.baseAddress else {
                     notePublishRefusedLocally()
-                    return false
+                    return .refused(AXOLOTY_PUBLISH_REASON_UNKNOWN)
                 }
                 let value = ByteSlice(bytes: payloadBase.assumingMemoryBound(to: UInt8.self), length: payload.count)
                 let result = session.publish(key: key, payload: value)
                 notePublishOutcome(result)
-                return result == .success
+                return ZenohPublishReport(facade: result)
             }
         }
     }
@@ -745,6 +828,64 @@ struct ZenohCarrier: ~Copyable {
         }
     }
 
+    /// Observes the link once: its state and the reconnect generation.
+    ///
+    /// Returns nil when the observation failed, for example because another
+    /// task held the transport lock. A failed observation reports no state, so
+    /// it cannot invent a transition. The state is separate from the
+    /// subscription phase: a carrier without a subscription can be connected.
+    ///
+    /// The generation is read first. A reconnect that completes during the
+    /// observation then differs from the returned generation, so a later wait
+    /// with that value returns at once and does not miss it.
+    mutating func linkState() -> axoloty_link_state_v1? {
+        let generation = zenoh_link_generation()
+        guard phase == .connected || phase == .subscribed else {
+            return axoloty_link_state_v1(state: AXOLOTY_LINK_CLOSED, generation: generation)
+        }
+        zenoh_link_forget()
+        if case .failure(.notOpen) = session.connectedRouterCount() {
+            return axoloty_link_state_v1(state: AXOLOTY_LINK_CLOSED, generation: generation)
+        }
+        switch zenoh_link_taken() {
+        case ZENOH_LINK_UP:
+            if routerLossObserved {
+                routerLossObserved = false
+                _ = carrier_diagnostics_add(CARRIER_METRIC_RECONNECTS_OBSERVED, 1)
+            }
+            connectedRouterObserved = true
+            return axoloty_link_state_v1(state: AXOLOTY_LINK_CONNECTED, generation: generation)
+        case ZENOH_LINK_DOWN:
+            if connectedRouterObserved { routerLossObserved = true }
+            connectedRouterObserved = false
+            return axoloty_link_state_v1(state: AXOLOTY_LINK_RECOVERING, generation: generation)
+        default:
+            return nil
+        }
+    }
+
+    /// Waits until the reconnect generation differs from `observed`.
+    ///
+    /// Only a reconnect that finished its declaration replay changes the
+    /// generation, so a link that is sound with the observed generation never
+    /// satisfies the wait. A reconnect that completed between the observation
+    /// and this call satisfies it at once. The wait checks once even with a
+    /// zero deadline, reads one counter and never touches the link.
+    func waitForNextReconnect(after observed: UInt32, deadlineMS: UInt32) -> ZenohReconnectWait {
+        guard phase == .connected || phase == .subscribed else { return .closed }
+        let startMS = UInt64(max(0, esp_timer_get_time() / 1_000))
+        let durationMS = UInt64(deadlineMS)
+        let endMS = durationMS > UInt64.max - startMS ? UInt64.max : startMS + durationMS
+        while true {
+            let generation = zenoh_link_generation()
+            if generation != observed { return .reconnected(generation) }
+            let nowMS = UInt64(max(0, esp_timer_get_time() / 1_000))
+            guard nowMS < endMS else { return .noEvent }
+            let waitMS = UInt32(min(endMS - nowMS, UInt64(Self.reconnectPollIntervalMS)))
+            vTaskDelay(zenohWaitTicks(milliseconds: waitMS))
+        }
+    }
+
     /// Removes every declaration and closes the session. A closed carrier accepts
     /// a new `connect`; nothing else is accepted until then.
     ///
@@ -934,6 +1075,79 @@ public func axoloty_zenoh_v1_publish(
     return withUnsafePointer(to: &emptyCarrierByte) { empty in
         embeddedExchangePublish(topic, Int32(topicLength), empty, 0) != 0
             ? AXOLOTY_ABI_STATUS_OK : AXOLOTY_ABI_STATUS_FAILED
+    }
+}
+
+/// The publish of the sized publisher: the status of `axoloty_zenoh_v1_publish`
+/// for the same call, with the outcome and its reason in `result`.
+@_cdecl("axoloty_zenoh_v1_publish_reporting")
+public func axoloty_zenoh_v1_publish_reporting(
+    _ context: UnsafeMutableRawPointer?, _ topic: UnsafePointer<UInt8>?, _ topicLength: UInt32,
+    _ payload: UnsafePointer<UInt8>?, _ payloadLength: UInt32,
+    _ result: UnsafeMutablePointer<axoloty_publish_result_v1>?
+) -> Int32 {
+    _ = context
+    guard let result else { return AXOLOTY_ABI_STATUS_INVALID_ARGUMENT }
+    func report(_ value: ZenohPublishReport, _ status: Int32) -> Int32 {
+        result.pointee = axoloty_publish_result_v1(outcome: value.outcome, reason: value.reason)
+        return status
+    }
+    guard let topic, topicLength <= UInt32(Int32.max) else {
+        return report(.refused(AXOLOTY_PUBLISH_REASON_INVALID_KEY), AXOLOTY_ABI_STATUS_INVALID_ARGUMENT)
+    }
+    guard payloadLength <= UInt32(Int32.max), payloadLength == 0 || payload != nil else {
+        return report(.refused(AXOLOTY_PUBLISH_REASON_UNKNOWN), AXOLOTY_ABI_STATUS_INVALID_ARGUMENT)
+    }
+    // The legacy adapter fails these before the carrier and counts nothing.
+    guard topicLength > 0 else {
+        return report(.refused(AXOLOTY_PUBLISH_REASON_INVALID_KEY), AXOLOTY_ABI_STATUS_FAILED)
+    }
+    guard topicLength <= UInt32(EmbeddedCarrierBounds.maxTopicLength),
+          payloadLength <= UInt32(EmbeddedCarrierBounds.maxPayloadSize) else {
+        return report(.refused(AXOLOTY_PUBLISH_REASON_TOO_LARGE), AXOLOTY_ABI_STATUS_FAILED)
+    }
+    let published: ZenohPublishReport
+    if let payload {
+        published = applicationExchangeCarrier.publishReporting(
+            topic: Span(_unsafeStart: topic, count: Int(topicLength)),
+            payload: Span(_unsafeStart: payload, count: Int(payloadLength))
+        )
+    } else {
+        published = withUnsafePointer(to: &emptyCarrierByte) { empty in
+            applicationExchangeCarrier.publishReporting(
+                topic: Span(_unsafeStart: topic, count: Int(topicLength)),
+                payload: Span(_unsafeStart: empty, count: 0)
+            )
+        }
+    }
+    return report(published, published.outcome == AXOLOTY_PUBLISH_ACCEPTED
+                  ? AXOLOTY_ABI_STATUS_OK : AXOLOTY_ABI_STATUS_FAILED)
+}
+
+@_cdecl("axoloty_zenoh_v1_link_state")
+public func axoloty_zenoh_v1_link_state(
+    _ context: UnsafeMutableRawPointer?, _ state: UnsafeMutablePointer<axoloty_link_state_v1>?
+) -> Int32 {
+    _ = context
+    guard let state else { return AXOLOTY_ABI_STATUS_INVALID_ARGUMENT }
+    guard let observed = applicationExchangeCarrier.linkState() else { return AXOLOTY_ABI_STATUS_FAILED }
+    state.pointee = observed
+    return AXOLOTY_ABI_STATUS_OK
+}
+
+@_cdecl("axoloty_zenoh_v1_next_reconnect")
+public func axoloty_zenoh_v1_next_reconnect(
+    _ context: UnsafeMutableRawPointer?, _ observed: UInt32, _ deadline: UInt32,
+    _ generation: UnsafeMutablePointer<UInt32>?
+) -> Int32 {
+    _ = context
+    guard let generation else { return AXOLOTY_ABI_STATUS_INVALID_ARGUMENT }
+    switch applicationExchangeCarrier.waitForNextReconnect(after: observed, deadlineMS: deadline) {
+    case .reconnected(let next):
+        generation.pointee = next
+        return AXOLOTY_ABI_STATUS_OK
+    case .noEvent: return AXOLOTY_ABI_STATUS_NO_EVENT
+    case .closed: return AXOLOTY_ABI_STATUS_CLOSED
     }
 }
 

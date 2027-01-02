@@ -24,7 +24,7 @@ public func startDeviceSmoke(_ capabilities: EmbeddedCapabilities) -> EmbeddedAp
     #if AXOLOTY_PRESENCE_CHECK
     let seam = capabilityDeviceSmokeSeam()
     if seam.networkScenario() == 4 {
-        runPresenceCheck(seam, queueGaps: { carrier_diagnostics_get().frames_dropped })
+        runPresenceCheck(seam, queueGaps: { carrierCapabilities().readMetric(.framesDropped) ?? 0 })
         installedCapabilities = nil
         return .failed(.failed)
     }

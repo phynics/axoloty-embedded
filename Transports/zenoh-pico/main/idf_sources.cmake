@@ -21,6 +21,8 @@ set(AXOLOTY_TRANSPORT_SWIFT_SOURCES
 # pinned zenoh-pico. zenoh_endpoint.c derives the operator-configured router
 # endpoint from the private network configuration header.
 # carrier_diagnostics.c holds the carrier counters without SDK or facade headers.
+# zenoh_link.c holds what the backend learned in its last router count and its
+# last publish, also without SDK or facade headers.
 #
 # zenoh_carrier_report.c and zenoh_carrier_scenario.c are the C-only
 # qualification scenario: the bounded JSON Lines reporting shim and the
@@ -35,6 +37,7 @@ set(AXOLOTY_TRANSPORT_C_SOURCES
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_checksum.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_pico_queue.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_pico_facade.c"
+    "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_link.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_endpoint.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/carrier_diagnostics.c"
     "${AXOLOTY_TRANSPORT_MAIN_DIR}/zenoh_carrier_report.c"

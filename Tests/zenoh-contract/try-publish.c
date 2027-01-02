@@ -151,6 +151,14 @@ int32_t axoloty_zenoh_v1_poll(void *c, uint8_t *k, uint32_t n, uint32_t *a, uint
     (void)c; (void)k; (void)n; (void)a; (void)p; (void)m; (void)b;
     return AXOLOTY_ABI_STATUS_NO_EVENT;
 }
+int32_t axoloty_zenoh_v1_publish_reporting(void *c, const uint8_t *k, uint32_t n, const uint8_t *p, uint32_t l,
+                                           axoloty_publish_result_v1 *r) {
+    (void)c; (void)k; (void)n; (void)p; (void)l; (void)r; abort();
+}
+int32_t axoloty_zenoh_v1_link_state(void *c, axoloty_link_state_v1 *s) { (void)c; (void)s; abort(); }
+int32_t axoloty_zenoh_v1_next_reconnect(void *c, uint32_t g, uint32_t ms, uint32_t *out) {
+    (void)c; (void)g; (void)ms; (void)out; abort();
+}
 int axoloty_network_copy_topic(unsigned char *p, int n) { (void)p; (void)n; abort(); }
 int axoloty_network_copy_payload(unsigned char *p, int n) { (void)p; (void)n; abort(); }
 

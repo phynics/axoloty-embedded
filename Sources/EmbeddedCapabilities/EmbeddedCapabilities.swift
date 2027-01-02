@@ -204,7 +204,6 @@ public enum EmbeddedPublishMode {
 }
 
 /// Local outcomes only. None acknowledges delivery to a peer.
-@_spi(AxolotyExperimental)
 public enum EmbeddedPublishResult: Equatable {
     /// The transport accepted the complete publication locally.
     case accepted
@@ -214,6 +213,73 @@ public enum EmbeddedPublishResult: Equatable {
     case refused
     /// Bytes may have escaped. Repeating the operation could duplicate effects.
     case indeterminate
+}
+
+/// Why a publish was not accepted. A reason states only what that call
+/// established.
+public enum EmbeddedPublishReason: Equatable {
+    /// The publish was accepted or queued.
+    case none
+    /// The carrier was occupied. The link can be sound.
+    case busy
+    /// The carrier has no usable link now.
+    case offline
+    /// The carrier refused the key.
+    case invalidKey
+    /// The key or the payload is over the carrier's bounds.
+    case tooLarge
+    /// The carrier cannot publish in its present phase.
+    case wrongPhase
+    /// The carrier could not allocate what the publish needs.
+    case resourceExhaustion
+    /// The transport failed.
+    case transportFailure
+    /// The carrier named no cause.
+    case unknown
+}
+
+/// The outcome of one synchronous publish with its reason.
+public struct EmbeddedPublishReport: Equatable {
+    /// `.refused` submitted nothing. Never repeat `.indeterminate` automatically.
+    public let result: EmbeddedPublishResult
+    public let reason: EmbeddedPublishReason
+}
+
+/// The state of the carrier's link, apart from its subscriptions.
+public enum EmbeddedLinkState: Equatable {
+    /// The link is open and every declaration is replayed.
+    case connected
+    /// The session is open. The link is down or a replay is running.
+    case recovering
+    /// The carrier has no live session.
+    case closed
+}
+
+/// One observation of the link.
+public struct EmbeddedLinkObservation: Equatable {
+    public let state: EmbeddedLinkState
+    /// Changes only when a reconnect finished its declaration replay. Compare
+    /// for inequality, because the value can wrap.
+    public let generation: UInt32
+}
+
+/// A carrier counter that `readMetric` can read.
+public enum EmbeddedCarrierMetric: UInt32 {
+    case publishAttempts = 0
+    case publishFailures
+    case framesReceived
+    case framesDropped
+    case framesOversized
+    case framesDamaged
+    case pollErrors
+    case sessionOpens
+    case sessionCloses
+    case sessionFailures
+    case reconnectsObserved
+    case conversionFailures
+    case deferredReleases
+    case activeSubscriptions
+    case activeSubscriptionsPeak
 }
 
 /// Typed carrier operations backed by `axoloty_carrier_v1`.
@@ -346,6 +412,110 @@ public struct EmbeddedCarrierCapabilities {
         case AXOLOTY_ABI_STATUS_FAILED: throw .operationFailed
         default: throw .invalidABI
         }
+    }
+
+    /// Whether the carrier reports the outcome and reason of a synchronous
+    /// publish. A short table, a missing publisher and an application that did
+    /// not declare publishing all report false.
+    public var supportsPublishReports: Bool {
+        requirements.requiresCarrierFunction(5) && axoloty_carrier_publisher_v2(table) != nil
+    }
+
+    /// Publishes as `publish` does and returns the outcome with its reason.
+    ///
+    /// A carrier without the sized publisher throws `.capabilityUnavailable`.
+    /// The call never falls back to `publish`, because a fallback has no reason
+    /// to report.
+    public func publishReporting(
+        topic: UnsafePointer<UInt8>, topicLength: UInt32,
+        payload: UnsafePointer<UInt8>?, payloadLength: UInt32
+    ) throws(EmbeddedCapabilityError) -> EmbeddedPublishReport {
+        guard requirements.requiresCarrierFunction(5),
+              let publisher = axoloty_carrier_publisher_v2(table),
+              let call = publisher.pointee.publish else { throw .capabilityUnavailable }
+        guard topicLength <= requirements.maxTopicLength,
+              payloadLength <= requirements.maxPayloadSize,
+              payloadLength == 0 || payload != nil else { throw .invalidArgument }
+        var result = axoloty_publish_result_v1(outcome: AXOLOTY_ABI_STATUS_FAILED, reason: UInt32.max)
+        let status = call(table.pointee.context, topic, topicLength, payload, payloadLength, &result)
+        if status == AXOLOTY_ABI_STATUS_INVALID_ARGUMENT { throw .invalidArgument }
+        let outcome: EmbeddedPublishResult
+        switch result.outcome {
+        case AXOLOTY_PUBLISH_ACCEPTED: outcome = .accepted
+        case AXOLOTY_PUBLISH_QUEUED: outcome = .queued
+        case AXOLOTY_PUBLISH_REFUSED: outcome = .refused
+        case AXOLOTY_PUBLISH_INDETERMINATE: outcome = .indeterminate
+        default: throw .invalidABI
+        }
+        // The status and the outcome must agree about success.
+        guard (status == AXOLOTY_ABI_STATUS_OK) == (outcome == .accepted || outcome == .queued) else {
+            throw .invalidABI
+        }
+        let reason: EmbeddedPublishReason
+        switch result.reason {
+        case AXOLOTY_PUBLISH_REASON_NONE: reason = .none
+        case AXOLOTY_PUBLISH_REASON_BUSY: reason = .busy
+        case AXOLOTY_PUBLISH_REASON_OFFLINE: reason = .offline
+        case AXOLOTY_PUBLISH_REASON_INVALID_KEY: reason = .invalidKey
+        case AXOLOTY_PUBLISH_REASON_TOO_LARGE: reason = .tooLarge
+        case AXOLOTY_PUBLISH_REASON_WRONG_PHASE: reason = .wrongPhase
+        case AXOLOTY_PUBLISH_REASON_RESOURCE_EXHAUSTION: reason = .resourceExhaustion
+        case AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE: reason = .transportFailure
+        default: reason = .unknown
+        }
+        return EmbeddedPublishReport(result: outcome, reason: reason)
+    }
+
+    /// Whether the carrier has a link state query and a wait for the next
+    /// reconnect. Both need the application's declared reconnect operation.
+    public var supportsLinkState: Bool {
+        requirements.requiresCarrierFunction(7) &&
+            axoloty_carrier_link_state_v1(table) != nil &&
+            axoloty_carrier_wait_for_next_reconnect_v1(table) != nil
+    }
+
+    /// Observes the link once. A failed observation throws `.operationFailed`
+    /// and says nothing about the state.
+    public func linkState() throws(EmbeddedCapabilityError) -> EmbeddedLinkObservation {
+        guard requirements.requiresCarrierFunction(7),
+              let call = axoloty_carrier_link_state_v1(table) else { throw .capabilityUnavailable }
+        var observed = axoloty_link_state_v1()
+        try checked(call(table.pointee.context, &observed))
+        switch observed.state {
+        case AXOLOTY_LINK_CONNECTED: return EmbeddedLinkObservation(state: .connected, generation: observed.generation)
+        case AXOLOTY_LINK_RECOVERING: return EmbeddedLinkObservation(state: .recovering, generation: observed.generation)
+        case AXOLOTY_LINK_CLOSED: return EmbeddedLinkObservation(state: .closed, generation: observed.generation)
+        default: throw .invalidABI
+        }
+    }
+
+    /// Waits for a reconnect after the observed generation.
+    ///
+    /// - Returns: The new generation, or nil when none came before the
+    ///   deadline. A link that is sound with the observed generation returns nil.
+    /// - Throws: `.closed` when the carrier has no live session.
+    public func waitForNextReconnect(
+        after generation: UInt32, deadlineMilliseconds: UInt32
+    ) throws(EmbeddedCapabilityError) -> UInt32? {
+        guard requirements.requiresCarrierFunction(7),
+              let call = axoloty_carrier_wait_for_next_reconnect_v1(table) else { throw .capabilityUnavailable }
+        var next = generation
+        let status = call(table.pointee.context, generation, deadlineMilliseconds, &next)
+        if status == AXOLOTY_ABI_STATUS_NO_EVENT { return nil }
+        try checked(status)
+        guard next != generation else { throw .invalidABI }
+        return next
+    }
+
+    /// Reads one carrier counter.
+    ///
+    /// - Returns: The count, or nil when the carrier has no counters or does not
+    ///   keep this one.
+    public func readMetric(_ metric: EmbeddedCarrierMetric) -> UInt32? {
+        guard let call = axoloty_carrier_read_metric_v1(table) else { return nil }
+        var value: UInt32 = 0
+        guard call(table.pointee.context, metric.rawValue, &value) == AXOLOTY_ABI_STATUS_OK else { return nil }
+        return value
     }
 
     /// Polls into caller-owned buffers without retaining either pointer.
