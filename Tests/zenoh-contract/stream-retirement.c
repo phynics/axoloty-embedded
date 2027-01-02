@@ -5,7 +5,9 @@
 // Everything under the table is the production source: the Swift carrier, the
 // C table, the facade, the platform's transport lock and stream writer, and the
 // pinned zenoh-pico with the firmware's options, against a real router. Only
-// `send` and zenoh-pico's allocator are wrapped. The allocator can fail one
+// `send`, zenoh-pico's allocator, and the open, the close and the forgetting
+// of a session's end are wrapped. The last three only record their order. The
+// allocator can fail one
 // allocation of a publish, or every allocation of a reopen attempt. `send` can cut one write of the carrier's publish short, or
 // fail it after some bytes left, and it counts every later write on that
 // stream. The socket itself stays open and writable, which is the early-resume
@@ -34,6 +36,7 @@
 
 #include "axoloty_carrier_v1.h"
 #include "axoloty_zenoh.h"
+#include "transport_lock.h"
 
 #define RECOVERY_LIMIT_MS 20000u
 #define TEST_LIMIT_S 240
@@ -178,7 +181,7 @@ static _Thread_local bool allocation_failed;
 // Every allocation of a reopen attempt fails while this is set.
 static atomic_bool fail_reopen_allocations;
 static pthread_t main_thread;
-bool axoloty_transport_reopening(void);
+static pid_t router;
 
 void *__real_z_malloc(size_t size);
 void *__wrap_z_malloc(size_t size) {
@@ -189,6 +192,44 @@ void *__wrap_z_malloc(size_t size) {
     if (atomic_load(&fail_reopen_allocations) && !pthread_equal(pthread_self(), main_thread) &&
         axoloty_transport_reopening()) return NULL;
     return __real_z_malloc(size);
+}
+
+// --- The end record across a close and an open ----------------------------------
+
+// A reopen attempt can end while the close waits for the executor, and a later
+// session can have the address of this one. So the backend must forget the end
+// after the close has returned and again after an open, and the record must be
+// clear each time. The order is checked here, on the calls themselves.
+typedef enum { SESSION_OTHER, SESSION_IN_CLOSE, SESSION_CLOSED, SESSION_OPENED } SessionStep;
+static SessionStep session_step;
+static unsigned forgets_after_close, forgets_after_open, forgets_elsewhere;
+static unsigned closes_of_an_ended_session;
+
+z_result_t __real_z_open(z_owned_session_t *session, z_moved_config_t *config, const z_open_options_t *options);
+z_result_t __wrap_z_open(z_owned_session_t *session, z_moved_config_t *config, const z_open_options_t *options) {
+    z_result_t result = __real_z_open(session, config, options);
+    session_step = result == 0 ? SESSION_OPENED : SESSION_OTHER;
+    return result;
+}
+
+z_result_t __real_z_close(z_loaned_session_t *session, const z_close_options_t *options);
+z_result_t __wrap_z_close(z_loaned_session_t *session, const z_close_options_t *options) {
+    // An end that the session brings into its close is still recorded here.
+    if (axoloty_transport_ended(session)) ++closes_of_an_ended_session;
+    session_step = SESSION_IN_CLOSE;
+    z_result_t result = __real_z_close(session, options);
+    session_step = SESSION_CLOSED;
+    return result;
+}
+
+void __real_axoloty_transport_forget_end(const z_loaned_session_t *session);
+void __wrap_axoloty_transport_forget_end(const z_loaned_session_t *session) {
+    __real_axoloty_transport_forget_end(session);
+    require(!axoloty_transport_ended(session), "the end of a session is still recorded after it was forgotten");
+    if (session_step == SESSION_CLOSED) ++forgets_after_close;
+    else if (session_step == SESSION_OPENED) ++forgets_after_open;
+    else ++forgets_elsewhere;
+    session_step = SESSION_OTHER;
 }
 
 // --- The table --------------------------------------------------------------------
@@ -256,6 +297,9 @@ static void retire_and_recover(WriteScript how, unsigned sends, const char *lost
     axoloty_link_state_v1 before = link_state();
     require(before.state == AXOLOTY_LINK_CONNECTED, "the link is not connected before the partial write");
 
+    // The router stops answering until the checks on the retired stream are
+    // done. No reopen can complete meanwhile, so each of them always runs.
+    require(kill(router, SIGSTOP) == 0, "the router could not be stopped");
     axoloty_publish_result_v1 result = publish(how, lost, &status);
     uint64_t stream = publish_stream;
     require(status == AXOLOTY_ABI_STATUS_FAILED && result.outcome == AXOLOTY_PUBLISH_INDETERMINATE &&
@@ -273,13 +317,15 @@ static void retire_and_recover(WriteScript how, unsigned sends, const char *lost
             result.outcome, result.reason, publish_sends);
     require(table->publish(table->context, carrier_key, sizeof(carrier_key) - 1, NULL, 0) == AXOLOTY_ABI_STATUS_FAILED,
             "the v1 publish used the retired stream");
+    // The state query and the v1 wait probe a sound link with a keep-alive.
+    // Not this one.
     axoloty_link_state_v1 retired = link_state();
-    if (retired.generation == before.generation) {
-        // The state query probes a sound link with a keep-alive. Not this one.
-        require(retired.state == AXOLOTY_LINK_RECOVERING, "the retired stream reported link state %u", retired.state);
-        require(table->wait_for_reconnect(table->context, 0) == AXOLOTY_ABI_STATUS_FAILED,
-                "the v1 wait counted a router on the retired stream");
-    }
+    require(retired.state == AXOLOTY_LINK_RECOVERING && retired.generation == before.generation,
+            "the retired stream reported link state %u", retired.state);
+    require(table->wait_for_reconnect(table->context, 0) == AXOLOTY_ABI_STATUS_FAILED,
+            "the v1 wait counted a router on the retired stream");
+    require(atomic_load(&writes_on_retired_stream) == 0, "a probe reached the retired stream");
+    require(kill(router, SIGCONT) == 0, "the router could not be resumed");
 
     // The executor's keep-alive fails on the retired stream, frees the link and
     // reopens. Only the end of the replay changes the generation.
@@ -340,7 +386,7 @@ static void out_of_time(int signal) {
 
 int main(int argc, char **argv) {
     require(argc == 3, "usage: stream-retirement ROUTER-PORT ROUTER-PID");
-    pid_t router = (pid_t)atoi(argv[2]);
+    router = (pid_t)atoi(argv[2]);
     require(router > 1, "the router process is not named");
     main_thread = pthread_self();
     signal(SIGALRM, out_of_time);
@@ -518,9 +564,15 @@ int main(int argc, char **argv) {
     // The application disconnects and connects again. The new session does not
     // inherit the end of the old one.
     current_case = "new session after the end";
+    unsigned ended_closes = closes_of_an_ended_session, after_close = forgets_after_close;
+    unsigned after_open = forgets_after_open;
     (void)table->disconnect(table->context);
+    require(closes_of_an_ended_session == ended_closes + 1, "the ended session did not bring its end into the close");
+    require(forgets_after_close == after_close + 1, "the end was not forgotten after the close returned");
     require(link_state().state == AXOLOTY_LINK_CLOSED, "after the disconnect the link is not closed");
     require(table->connect(table->context, 5000) == AXOLOTY_ABI_STATUS_OK, "the carrier did not connect again");
+    require(forgets_after_open == after_open + 1, "the end was not forgotten after the open returned");
+    require(forgets_elsewhere == 0, "the end was forgotten before a close returned: %u times", forgets_elsewhere);
     require(link_state().state == AXOLOTY_LINK_CONNECTED, "the new session is not connected");
     require(table->subscribe(table->context, peer_key, sizeof(peer_key) - 1, 1000) == AXOLOTY_ABI_STATUS_OK,
             "the carrier did not subscribe again");

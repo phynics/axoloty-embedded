@@ -252,7 +252,9 @@ fi
 # --- Stream retirement through the carrier table ------------------------------
 # The production Swift carrier and C table over the backend above, against a
 # router. `send` is wrapped to cut one write short and count every
-# later write on that stream. The allocator is wrapped to fail on request. Embedded Swift, as in the firmware.
+# later write on that stream. The allocator is wrapped to fail on request,
+# and the open and the close to record their order. Embedded Swift, as in the
+# firmware.
 if [ -z "$only" ] || [ "$only" = --retirement-only ]; then
     carrier="$work/carrier"
     rm -rf "$carrier"
@@ -313,6 +315,7 @@ BRIDGE
         "$backend/transport-lock.o" "$backend/tcp-deadline.o" \
         "$carrier/_JSONCore.o" "$carrier/AxolotyWire.o" "$carrier/AxolotyZenohCore.o" \
         "$unicode_tables" "$pico_library" -Xlinker --wrap=send -Xlinker --wrap=z_malloc \
+        -Xlinker --wrap=z_open -Xlinker --wrap=z_close -Xlinker --wrap=axoloty_transport_forget_end \
         -Xlinker -lpthread -Xlinker -lrt -Xlinker -lm \
         -o "$backend/stream-retirement" > "$carrier/build.log" 2>&1 || {
         grep -E 'error|undefined' "$carrier/build.log" >&2 || tail -n 30 "$carrier/build.log" >&2

@@ -327,6 +327,9 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
         zenoh_pico_session_release(session);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
+    // No reopen attempt of this session has run yet, so a recorded end
+    // belongs to an earlier session at the same address.
+    axoloty_transport_forget_end(z_loan(zenoh_session));
     if (milliseconds_since(started) > ZENOH_PICO_OPEN_DEADLINE_MS) {
         z_drop(z_move(zenoh_session));
         zenoh_pico_session_release(session);
@@ -362,10 +365,12 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
             removed = false;
         }
     }
-    // A later session can have this one's address.
-    axoloty_transport_forget_end(session_loan(session_index));
     // This waits for the executor, so never call it with the transport lock.
     int closed = z_close(session_loan_mutable(session_index), NULL);
+    // A reopen attempt can end during the close, so forget its end only now:
+    // the executor has stopped, and the session is allocated until the drop
+    // below. A later session can have this one's address.
+    axoloty_transport_forget_end(session_loan(session_index));
     // The session is closed, so this only frees memory and sends nothing.
     ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
     for (int index = 0; index < ZENOH_PICO_MAX_HELD_PREFIXES; ++index) {

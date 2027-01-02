@@ -204,14 +204,23 @@ private func tailTests() {
             // The status and the outcome must agree about success.
             reportValue = .init(outcome: AXOLOTY_PUBLISH_ACCEPTED, reason: AXOLOTY_PUBLISH_REASON_NONE)
             precondition(report(carrier) == .failure(.invalidABI))
+            // The outcome and the reason must agree too.
+            reportValue = .init(outcome: AXOLOTY_PUBLISH_REFUSED, reason: AXOLOTY_PUBLISH_REASON_NONE)
+            precondition(report(carrier) == .failure(.invalidABI))
+            reportValue = .init(outcome: AXOLOTY_PUBLISH_INDETERMINATE, reason: AXOLOTY_PUBLISH_REASON_NONE)
+            precondition(report(carrier) == .failure(.invalidABI))
             reportStatus = AXOLOTY_ABI_STATUS_OK
+            reportValue = .init(outcome: AXOLOTY_PUBLISH_ACCEPTED, reason: AXOLOTY_PUBLISH_REASON_BUSY)
+            precondition(report(carrier) == .failure(.invalidABI))
+            reportValue = .init(outcome: AXOLOTY_PUBLISH_QUEUED, reason: AXOLOTY_PUBLISH_REASON_NONE)
+            precondition(report(carrier) == .success(.init(result: .queued, reason: .none)))
             reportValue.outcome = AXOLOTY_PUBLISH_REFUSED
             precondition(report(carrier) == .failure(.invalidABI))
             reportValue.outcome = AXOLOTY_ABI_STATUS_FAILED
             precondition(report(carrier) == .failure(.invalidABI))
             reportStatus = AXOLOTY_ABI_STATUS_INVALID_ARGUMENT
             precondition(report(carrier) == .failure(.invalidArgument))
-            precondition(reports == 8)
+            precondition(reports == 12)
         }
     }
     // A sized publisher with the wrong version, a short length or no function is absent.

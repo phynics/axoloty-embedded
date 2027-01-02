@@ -515,8 +515,10 @@ that session, and `axoloty_transport_ended` reports it. The transport state
 alone does not show the end, because `_z_transport_clear` sets the closed
 state for a moment inside every attempt. The backend answers
 `zenoh_link_ended` from the record, the carrier reports `CLOSED`, and the
-wait for the next reconnect returns at once. The backend forgets the record
-before it closes the session.
+wait for the next reconnect returns at once. An attempt can end while the
+close waits for the executor, and a later session can have the same address.
+So the backend forgets the record after the close has returned and again
+after each open.
 
 zenoh-pico opens the new stream as soon as it has closed the old one. The
 router can attach that stream to the old transport while it closes the

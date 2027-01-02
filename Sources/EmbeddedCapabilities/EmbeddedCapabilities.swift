@@ -463,6 +463,8 @@ public struct EmbeddedCarrierCapabilities {
         case AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE: reason = .transportFailure
         default: reason = .unknown
         }
+        // An accepted or queued publish has no reason. Every other outcome has one.
+        guard (reason == .none) == (outcome == .accepted || outcome == .queued) else { throw .invalidABI }
         return EmbeddedPublishReport(result: outcome, reason: reason)
     }
 

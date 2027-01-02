@@ -43,6 +43,8 @@ static uint32_t reconnects;
 static uint32_t reopening;
 // The session whose reopen attempts ended without a link, or zero.
 static uintptr_t ended;
+_Static_assert(__atomic_always_lock_free(sizeof(uintptr_t), 0) && __atomic_always_lock_free(sizeof(uint32_t), 0),
+               "the reopen record needs lock-free words");
 
 bool axoloty_transport_reopening(void) {
     return __atomic_load_n(&reopening, __ATOMIC_ACQUIRE) != 0u;
@@ -207,9 +209,11 @@ static size_t retired_write(const _z_link_t *link, const uint8_t *bytes, size_t 
     return SIZE_MAX;
 }
 
-// The executor retires a stream under the transport's send lock only, and the
-// application reads the mark under the transport lock. So every read and
-// write of the write function in this image is one atomic word.
+// Every writer retires a stream under the transport's send lock, which
+// serializes the writes of the mark. The application also reads the mark under
+// the transport lock alone, so every read and write of the write function in
+// this image is one atomic word.
+_Static_assert(__atomic_always_lock_free(sizeof(_z_f_link_write), 0), "the retirement mark needs a lock-free word");
 bool axoloty_stream_link_retired(const _z_link_t *link) {
     return __atomic_load_n(&link->_write_f, __ATOMIC_ACQUIRE) == retired_write;
 }
