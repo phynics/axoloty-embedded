@@ -41,9 +41,21 @@ void axoloty_transport_unlock(const z_loaned_session_t *session) {
 
 static uint32_t reconnects;
 static uint32_t reopening;
+// The session whose reopen attempts ended without a link, or zero.
+static uintptr_t ended;
 
 bool axoloty_transport_reopening(void) {
     return __atomic_load_n(&reopening, __ATOMIC_ACQUIRE) != 0u;
+}
+
+bool axoloty_transport_ended(const z_loaned_session_t *session) {
+    uintptr_t inner = (uintptr_t)_Z_RC_IN_VAL(session);
+    return inner != 0u && __atomic_load_n(&ended, __ATOMIC_ACQUIRE) == inner;
+}
+
+void axoloty_transport_forget_end(const z_loaned_session_t *session) {
+    uintptr_t inner = (uintptr_t)_Z_RC_IN_VAL(session);
+    (void)__atomic_compare_exchange_n(&ended, &inner, 0u, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
 uint32_t axoloty_transport_reconnect_generation(void) {
@@ -77,9 +89,20 @@ _z_fut_fn_result_t axoloty_transport_reopen(void *transport, _z_executor_t *exec
     // the whole replay. Its other "ready" results leave the transport closed or
     // reconnecting. Count before the unlock, so that a caller that sees the new
     // link also sees the new generation.
-    if (result._status == _Z_FUT_STATUS_READY &&
-        ((_z_transport_common_t *)transport)->_state == _Z_TRANSPORT_STATE_OPEN) {
-        __atomic_fetch_add(&reconnects, 1, __ATOMIC_RELEASE);
+    //
+    // zenoh-pico asks for another call after every failure that it retries:
+    // "wake up after" for a failed open and "continue" for a failed replay.
+    // So "ready" without an open transport is the end of its attempts: an open
+    // error that it does not retry, or a session without a configuration. No
+    // task reopens the link after that. _z_transport_clear also sets the closed
+    // state for a moment inside an attempt, so the state alone does not show
+    // the end. The result of the attempt does.
+    if (result._status == _Z_FUT_STATUS_READY) {
+        if (((_z_transport_common_t *)transport)->_state == _Z_TRANSPORT_STATE_OPEN) {
+            __atomic_fetch_add(&reconnects, 1, __ATOMIC_RELEASE);
+        } else {
+            __atomic_store_n(&ended, (uintptr_t)_Z_RC_IN_VAL(&session), __ATOMIC_RELEASE);
+        }
     }
     _z_session_transport_mutex_unlock(_Z_RC_IN_VAL(&session));
     __atomic_fetch_sub(&reopening, 1, __ATOMIC_RELEASE);
@@ -184,11 +207,30 @@ static size_t retired_write(const _z_link_t *link, const uint8_t *bytes, size_t 
     return SIZE_MAX;
 }
 
+// The executor retires a stream under the transport's send lock only, and the
+// application reads the mark under the transport lock. So every read and
+// write of the write function in this image is one atomic word.
+bool axoloty_stream_link_retired(const _z_link_t *link) {
+    return __atomic_load_n(&link->_write_f, __ATOMIC_ACQUIRE) == retired_write;
+}
+
+void axoloty_stream_retire(_z_link_t *link) {
+    __atomic_store_n(&link->_write_f, retired_write, __ATOMIC_RELEASE);
+}
+
 bool axoloty_stream_retired(const z_loaned_session_t *session) {
     const _z_session_t *inner = _Z_RC_IN_VAL(session);
     if (inner->_tp._type != _Z_TRANSPORT_UNICAST_TYPE) return false;
     const _z_link_t *link = inner->_tp._transport._unicast._common._link;
-    return link && link->_write_f == retired_write;
+    return link && axoloty_stream_link_retired(link);
+}
+
+bool axoloty_stream_usable(const z_loaned_session_t *session) {
+    const _z_session_t *inner = _Z_RC_IN_VAL(session);
+    if (inner->_tp._type != _Z_TRANSPORT_UNICAST_TYPE) return false;
+    const _z_transport_common_t *common = &inner->_tp._transport._unicast._common;
+    return common->_state == _Z_TRANSPORT_STATE_OPEN && common->_link &&
+           !axoloty_stream_link_retired(common->_link);
 }
 
 // Replaces zenoh-pico's writer of one encoded batch, which transport_lock.cmake
@@ -198,7 +240,8 @@ bool axoloty_stream_retired(const z_loaned_session_t *session) {
 z_result_t _z_link_send_wbuf(const _z_link_t *link, const _z_wbuf_t *buffer, _z_sys_net_socket_t *socket) {
     bool streamed = link->_cap._flow == Z_LINK_CAP_FLOW_STREAM;
     StreamWatch *watch = streamed ? current_watch() : NULL;
-    if (link->_write_f == retired_write) {
+    _z_f_link_write write = __atomic_load_n(&link->_write_f, __ATOMIC_ACQUIRE);
+    if (write == retired_write) {
         if (watch && watch->result != AXOLOTY_STREAM_RETIRED) {
             watch->result = watch->accepted ? AXOLOTY_STREAM_RETIRED : AXOLOTY_STREAM_UNTOUCHED;
         }
@@ -210,7 +253,7 @@ z_result_t _z_link_send_wbuf(const _z_link_t *link, const _z_wbuf_t *buffer, _z_
         size_t left = bytes.len;
         while (left > 0) {
             errno = 0;
-            size_t written = link->_write_f(link, bytes.start + (bytes.len - left), left, socket);
+            size_t written = write(link, bytes.start + (bytes.len - left), left, socket);
             bool failed = written == SIZE_MAX || written > left;
             if (!failed) accepted += written;
             if (!failed && (written == left || !streamed)) {
@@ -223,7 +266,7 @@ z_result_t _z_link_send_wbuf(const _z_link_t *link, const _z_wbuf_t *buffer, _z_
             if (would_block && !earlier) {
                 if (watch) watch->result = AXOLOTY_STREAM_BLOCKED;
             } else {
-                ((_z_link_t *)link)->_write_f = retired_write;
+                axoloty_stream_retire((_z_link_t *)link);
                 if (watch) watch->result = AXOLOTY_STREAM_RETIRED;
             }
             return _Z_ERR_TRANSPORT_TX_FAILED;

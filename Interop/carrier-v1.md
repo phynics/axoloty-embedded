@@ -98,14 +98,16 @@ state does not depend on subscriptions.
 | --- | --- |
 | `AXOLOTY_LINK_CONNECTED` | The link is open, every declaration is replayed, and the link accepted a keep-alive. |
 | `AXOLOTY_LINK_RECOVERING` | The session is open. The link is down, a reopen attempt is running, or the stream is retired. |
-| `AXOLOTY_LINK_CLOSED` | No live session: before `connect`, after `disconnect`, or the backend session is not open. |
+| `AXOLOTY_LINK_CLOSED` | No live session: before `connect`, after `disconnect`, or the backend session is not open. Also a session whose reconnect attempts ended without a link. |
 
 The query waits up to 50 ms for the transport lock. If another task than a
 reopen attempt holds the lock, or the router count fails, the call returns
 `FAILED` and writes nothing. A failed observation therefore reports no state
 and no generation. A connected link sends one keep-alive for the query.
-zenoh-pico ends its reopen attempts only after an error it does not retry.
-The carrier does not detect that case and reports `RECOVERING`.
+zenoh-pico ends its reopen attempts after an open error that it does not
+retry, for example a failed allocation. No reconnect follows, so the state is
+`CLOSED`. The carrier's phase does not change: `disconnect` and a new
+`connect` start a new session. Until then a publish is refused as `OFFLINE`.
 
 The generation changes only when a reopen attempt ends with an open link and
 every cached declaration replayed. The first open does not change it. The
@@ -119,7 +121,7 @@ with a zero deadline.
 | --- | --- |
 | `OK` | A reconnect finished its replay after the observed generation, including one that finished between the query and the wait. The output holds the new generation. |
 | `NO_EVENT` | No new generation before the deadline. A sound link with the observed generation returns this. Query the state separately. |
-| `CLOSED` | The carrier has no live session. |
+| `CLOSED` | The carrier has no live session, or its reconnect attempts ended without a link. The wait returns at once. |
 | `INVALID_ARGUMENT` | The output pointer is null. |
 
 ### Publish outcome and reason
@@ -137,11 +139,11 @@ same counters. Every return writes the result. A null result pointer returns
 | `REFUSED` | `TOO_LARGE` | The key or the payload exceeds the profile limit. |
 | `REFUSED` | `BUSY` | The transport lock was not free within 50 ms, or the background worker owns the link. |
 | `REFUSED` | `OFFLINE` | zenoh-pico attempted no write because the link is down, or the stream is retired. |
-| `REFUSED` | `RESOURCE_EXHAUSTION` | An allocation failed before the send. |
+| `REFUSED` | `RESOURCE_EXHAUSTION` | An allocation failed before any write. The link can be sound. |
 | `REFUSED` | `TRANSPORT_FAILURE` | The write would block and the socket accepted no byte of this publication. |
-| `REFUSED` | `UNKNOWN` | The payload pointer is null with a nonzero length, or the facade refused an argument. |
+| `REFUSED` | `UNKNOWN` | The payload pointer is null with a nonzero length, or the facade refused an argument. Also a failure in zenoh-pico before any write, on a usable link, without an allocation error. |
 | `INDETERMINATE` | `TRANSPORT_FAILURE` | A write was short or failed, and bytes may have left. The stream is retired. |
-| `INDETERMINATE` | `UNKNOWN` | The call failed after whole batches left, or the backend named no cause. |
+| `INDETERMINATE` | `UNKNOWN` | The call failed after whole batches left, or the backend noted nothing about the call. |
 
 A refusal guarantees that the call submitted nothing. Never repeat an
 indeterminate publish automatically. The carrier does not repeat it. A refusal
@@ -157,7 +159,7 @@ therefore retires the stream in the same write call, before the caller can
 release the transport lock, in these cases:
 
 - the socket accepted part of a batch
-- a write failed after the socket accepted bytes of the same publication
+- a write failed after the socket accepted bytes of the same publication, including a write that would block after an earlier whole batch
 - a write failed with an error other than would-block, because lwIP can report an error after it copied bytes
 
 A retired stream takes no further write: no publish, no keep-alive probe from

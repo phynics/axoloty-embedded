@@ -141,6 +141,8 @@ func carrierTableContract() {
          "a write that may be partial"),
         (ZENOH_PUBLISH_UNKNOWN, true, AXOLOTY_PUBLISH_INDETERMINATE, AXOLOTY_PUBLISH_REASON_UNKNOWN,
          "a failure after whole batches"),
+        (ZENOH_PUBLISH_UNKNOWN, false, AXOLOTY_PUBLISH_REFUSED, AXOLOTY_PUBLISH_REASON_UNKNOWN,
+         "a failure without a cause before any write"),
     ] {
         host_zenoh_set_publish_cause(Int32(cause.rawValue), maybe ? 1 : 0)
         calls = host_zenoh_call_count(2)
@@ -158,7 +160,7 @@ func carrierTableContract() {
     expect(unnamed.status == AXOLOTY_ABI_STATUS_FAILED && unnamed.outcome == AXOLOTY_PUBLISH_INDETERMINATE &&
            unnamed.reason == AXOLOTY_PUBLISH_REASON_UNKNOWN,
            "a failure without a noted cause is indeterminate, not the earlier cause")
-    expect(carrier_diagnostics_get_metric(CARRIER_METRIC_PUBLISH_FAILURES) == failuresBefore + 9,
+    expect(carrier_diagnostics_get_metric(CARRIER_METRIC_PUBLISH_FAILURES) == failuresBefore + 10,
            "each failed publish counts once, as for the v1 publish")
     // The v1 publish keeps its one status for every failure.
     host_zenoh_set_publish_cause(Int32(ZENOH_PUBLISH_TRANSPORT.rawValue), 1)
@@ -204,6 +206,24 @@ func carrierTableContract() {
     observed = linkState(table)
     expect(observed.status == AXOLOTY_ABI_STATUS_OK && observed.state == AXOLOTY_LINK_CONNECTED &&
            observed.generation == 0, "the link is connected again without a new generation")
+
+    // The backend's reconnect attempts ended without a link. No reconnect can
+    // follow, so the state is closed and the wait ends at once.
+    host_zenoh_set_failures(UInt32(HOST_ZENOH_FAIL_ROUTERS))
+    host_zenoh_set_ended(1)
+    observed = linkState(table)
+    expect(observed.status == AXOLOTY_ABI_STATUS_OK && observed.state == AXOLOTY_LINK_CLOSED &&
+           observed.generation == 0, "a link that the backend gave up on is closed, not recovering")
+    let endedStart = host_zenoh_fake_time_us()
+    let ended = waitNext(table, after: observed.generation, deadline: 5_000)
+    expect(ended.status == AXOLOTY_ABI_STATUS_CLOSED && ended.generation == 0xDEAD &&
+           host_zenoh_fake_time_us() == endedStart,
+           "the wait for the next reconnect ends at once when none can follow")
+    host_zenoh_set_ended(0)
+    host_zenoh_set_failures(0)
+    observed = linkState(table)
+    expect(observed.status == AXOLOTY_ABI_STATUS_OK && observed.state == AXOLOTY_LINK_CONNECTED,
+           "the link is connected after the backend has a link again")
 
     // --- Wait for the next reconnect ---------------------------------------------
     let queries = host_zenoh_router_total_queries()

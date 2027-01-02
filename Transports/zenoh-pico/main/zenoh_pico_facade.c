@@ -362,6 +362,8 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
             removed = false;
         }
     }
+    // A later session can have this one's address.
+    axoloty_transport_forget_end(session_loan(session_index));
     // This waits for the executor, so never call it with the transport lock.
     int closed = z_close(session_loan_mutable(session_index), NULL);
     // The session is closed, so this only frees memory and sends nothing.
@@ -388,6 +390,16 @@ axoloty_zenoh_result_t axoloty_zenoh_state(const axoloty_zenoh_session_t *sessio
 }
 
 uint32_t zenoh_link_generation(void) { return axoloty_transport_reconnect_generation(); }
+
+// The carrier has one session, so any open session that ended is the carrier's.
+bool zenoh_link_ended(void) {
+    for (int index = 0; index < AXOLOTY_ZENOH_MAX_SESSIONS; ++index) {
+        // A slot without a session holds a null handle.
+        if (z_internal_check(zenoh_pico_open_sessions[index]) &&
+            axoloty_transport_ended(session_loan(index))) return true;
+    }
+    return false;
+}
 
 axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_session_t *session,
                                                             uint32_t *out_count) {
@@ -530,13 +542,18 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     // The write call has already retired a stream that may hold part of a
     // batch, so the mark is in place before the lock is released.
     axoloty_stream_write_t written = axoloty_stream_watched();
+    bool usable = axoloty_stream_usable(session_loan(session_index));
     axoloty_transport_unlock(session_loan(session_index));
     z_drop(z_move(zenoh_key));
     if (published == 0) return AXOLOTY_ZENOH_OK;
     switch (written) {
         case AXOLOTY_STREAM_UNTOUCHED:
-            // zenoh-pico refused before any write: the link is down or reopening.
-            zenoh_publish_note(ZENOH_PUBLISH_OFFLINE, false);
+            // zenoh-pico attempted no write, so nothing was submitted. Without
+            // a usable link that is the cause. On a sound link the failure is
+            // zenoh-pico's own: an allocation, or a cause it does not name.
+            zenoh_publish_note(!usable ? ZENOH_PUBLISH_OFFLINE
+                               : published == _Z_ERR_SYSTEM_OUT_OF_MEMORY ? ZENOH_PUBLISH_RESOURCES
+                               : ZENOH_PUBLISH_UNKNOWN, false);
             break;
         case AXOLOTY_STREAM_BLOCKED:
             zenoh_publish_note(ZENOH_PUBLISH_TRANSPORT, false);

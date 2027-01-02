@@ -43,6 +43,15 @@ uint32_t axoloty_transport_reconnect_generation(void);
 // can tell that attempt from another holder. It never blocks.
 bool axoloty_transport_reopening(void);
 
+// Whether zenoh-pico's reopen attempts for this session ended without a link:
+// an attempt returned "ready" and the transport was not open. zenoh-pico does
+// that for an open error that it does not retry, and nothing reopens the link
+// afterwards. The session stays allocated until its owner closes it. Neither
+// call blocks. Call `forget_end` before the close, because a later session can
+// have the same address.
+bool axoloty_transport_ended(const z_loaned_session_t *session);
+void axoloty_transport_forget_end(const z_loaned_session_t *session);
+
 // Stream retirement (#239). A stream link that may hold part of a batch takes
 // no further write: no publish, no keep-alive and no close message. The bytes of
 // a later write would complete the unfinished length-prefixed batch with
@@ -70,6 +79,15 @@ axoloty_stream_write_t axoloty_stream_watched(void);
 // Whether the session's current link is retired. The caller holds the
 // transport lock.
 bool axoloty_stream_retired(const z_loaned_session_t *session);
+
+// Whether the session has an open unicast transport with a link that is not
+// retired. The caller holds the transport lock.
+bool axoloty_stream_usable(const z_loaned_session_t *session);
+
+// The mark on one link, for a writer that holds the transport's send lock.
+// Both are one atomic word, so they need no other lock.
+bool axoloty_stream_link_retired(const _z_link_t *link);
+void axoloty_stream_retire(_z_link_t *link);
 
 #ifdef AXOLOTY_BACKGROUND_PUBLISH
 // A worker must discard offers queued before or during a reopen attempt.

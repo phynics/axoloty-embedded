@@ -5,7 +5,8 @@
 // Everything under the table is the production source: the Swift carrier, the
 // C table, the facade, the platform's transport lock and stream writer, and the
 // pinned zenoh-pico with the firmware's options, against a real router. Only
-// `send` is wrapped. It can cut one write of the carrier's publish short, or
+// `send` and zenoh-pico's allocator are wrapped. The allocator can fail one
+// allocation of a publish, or every allocation of a reopen attempt. `send` can cut one write of the carrier's publish short, or
 // fail it after some bytes left, and it counts every later write on that
 // stream. The socket itself stays open and writable, which is the early-resume
 // case: the stream looks sound after a partial write, and nothing may use it.
@@ -14,10 +15,11 @@
 // the carrier's subscription works on the new stream and that the
 // indeterminate publish is not sent again.
 //
-// Usage: stream-retirement ROUTER-PORT
+// Usage: stream-retirement ROUTER-PORT ROUTER-PID
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -34,7 +36,7 @@
 #include "axoloty_zenoh.h"
 
 #define RECOVERY_LIMIT_MS 20000u
-#define TEST_LIMIT_S 120
+#define TEST_LIMIT_S 240
 
 static const char *current_case = "setup";
 
@@ -98,7 +100,15 @@ __attribute__((weak)) void arc4random_buf(void *buffer, size_t length) {
 
 // --- The scripted write ---------------------------------------------------------
 
-typedef enum { WRITE_WHOLE, WRITE_SHORT, WRITE_ERROR_AFTER_BYTES, WRITE_WOULD_BLOCK } WriteScript;
+typedef enum {
+    WRITE_WHOLE,
+    WRITE_SHORT,
+    WRITE_ERROR_AFTER_BYTES,
+    WRITE_WOULD_BLOCK,
+    // The first batch of a fragmented publication leaves whole. The second
+    // would block with no byte of its own accepted.
+    WRITE_SECOND_WOULD_BLOCK
+} WriteScript;
 
 // Only the thread that publishes through the table sets these.
 static _Thread_local bool publishing;
@@ -128,6 +138,18 @@ ssize_t __wrap_send(int fd, const void *data, size_t length, int flags) {
     ++publish_sends;
     publish_stream = stream;
     WriteScript now = script;
+    if (now == WRITE_SECOND_WOULD_BLOCK) {
+        if (publish_sends == 1) {
+            ssize_t sent = __real_send(fd, data, length, flags);
+            require(sent == (ssize_t)length, "the first batch did not leave whole");
+            return sent;
+        }
+        // The peer of this stream holds the first fragment of a message.
+        script = WRITE_WHOLE;
+        atomic_store(&retired_stream, stream);
+        errno = EAGAIN;
+        return -1;
+    }
     script = WRITE_WHOLE;
     if (now == WRITE_WHOLE) {
         ssize_t sent = __real_send(fd, data, length, flags);
@@ -147,6 +169,28 @@ ssize_t __wrap_send(int fd, const void *data, size_t length, int flags) {
     return -1;
 }
 
+// --- The scripted allocation ----------------------------------------------------
+
+// The publishing thread fails its allocation number `fail_allocation_at`.
+static _Thread_local unsigned fail_allocation_at;
+static _Thread_local unsigned publish_allocations;
+static _Thread_local bool allocation_failed;
+// Every allocation of a reopen attempt fails while this is set.
+static atomic_bool fail_reopen_allocations;
+static pthread_t main_thread;
+bool axoloty_transport_reopening(void);
+
+void *__real_z_malloc(size_t size);
+void *__wrap_z_malloc(size_t size) {
+    if (publishing && fail_allocation_at != 0 && ++publish_allocations == fail_allocation_at) {
+        allocation_failed = true;
+        return NULL;
+    }
+    if (atomic_load(&fail_reopen_allocations) && !pthread_equal(pthread_self(), main_thread) &&
+        axoloty_transport_reopening()) return NULL;
+    return __real_z_malloc(size);
+}
+
 // --- The table --------------------------------------------------------------------
 
 static const axoloty_carrier_v1 *table;
@@ -159,6 +203,8 @@ static axoloty_publish_result_v1 publish(WriteScript how, const char *text, int3
     publish_sends = 0;
     publish_stream = 0;
     publish_errno = 0;
+    publish_allocations = 0;
+    allocation_failed = false;
     publishing = true;
     *status = axoloty_carrier_publisher_v2(table)->publish(
         table->context, carrier_key, sizeof(carrier_key) - 1, (const uint8_t *)text, (uint32_t)strlen(text), &result);
@@ -204,7 +250,7 @@ static bool frame_arrives(bool from_table, axoloty_zenoh_session_t *peer, axolot
 // After a partial write: nothing may use the stream, however sound it looks.
 // Then a new stream, a new generation, the replayed subscription, and no
 // second copy of the indeterminate publish.
-static void retire_and_recover(WriteScript how, const char *lost, const char *after,
+static void retire_and_recover(WriteScript how, unsigned sends, const char *lost, const char *after,
                                axoloty_zenoh_session_t *peer, axoloty_zenoh_subscription_t *peer_subscription) {
     int32_t status = 0;
     axoloty_link_state_v1 before = link_state();
@@ -215,8 +261,8 @@ static void retire_and_recover(WriteScript how, const char *lost, const char *af
     require(status == AXOLOTY_ABI_STATUS_FAILED && result.outcome == AXOLOTY_PUBLISH_INDETERMINATE &&
             result.reason == AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE,
             "a partial write reported status %d, outcome %d, reason %u", status, result.outcome, result.reason);
-    require(publish_sends == 1 && stream != 0 && stream == atomic_load(&retired_stream),
-            "the partial write was not one write on the carrier's stream");
+    require(publish_sends == sends && stream != 0 && stream == atomic_load(&retired_stream),
+            "the failed publish made %u writes on the carrier's stream, not %u", publish_sends, sends);
     atomic_store(&writes_on_retired_stream, 0);
 
     // The socket is open and writable. The carrier must not use it.
@@ -293,7 +339,10 @@ static void out_of_time(int signal) {
 }
 
 int main(int argc, char **argv) {
-    require(argc == 2, "usage: stream-retirement ROUTER-PORT");
+    require(argc == 3, "usage: stream-retirement ROUTER-PORT ROUTER-PID");
+    pid_t router = (pid_t)atoi(argv[2]);
+    require(router > 1, "the router process is not named");
+    main_thread = pthread_self();
     signal(SIGALRM, out_of_time);
     alarm(TEST_LIMIT_S);
     snprintf(endpoint, sizeof(endpoint), "tcp/127.0.0.1:%s", argv[1]);
@@ -351,16 +400,139 @@ int main(int argc, char **argv) {
             publish_stream == sound_stream, "the stream was not reused after a write that accepted no byte");
 
     current_case = "short write, early resume";
-    retire_and_recover(WRITE_SHORT, "lost-to-a-short-write", "after-short-write", peer, peer_subscription);
+    retire_and_recover(WRITE_SHORT, 1, "lost-to-a-short-write", "after-short-write", peer, peer_subscription);
     current_case = "error after accepted bytes, early resume";
-    retire_and_recover(WRITE_ERROR_AFTER_BYTES, "lost-to-a-late-error", "after-late-error", peer, peer_subscription);
+    retire_and_recover(WRITE_ERROR_AFTER_BYTES, 1, "lost-to-a-late-error", "after-late-error", peer, peer_subscription);
+
+    // A publication of two batches. The first leaves whole and the second
+    // would block. Would-block alone is a refusal, but not after an earlier
+    // batch of the same publication: the router holds an unfinished message.
+    current_case = "would-block after a whole batch of the same publication";
+    static char fragmented[1801];
+    memset(fragmented, 'f', sizeof(fragmented) - 1);
+    retire_and_recover(WRITE_SECOND_WOULD_BLOCK, 2, fragmented, "after-fragment", peer, peer_subscription);
+
+    // A failure inside zenoh-pico before any write, on a sound link, is not
+    // "offline". Each allocation of one publish fails in turn.
+    current_case = "allocation failure before any write";
+    axoloty_link_state_v1 sound = link_state();
+    require(sound.state == AXOLOTY_LINK_CONNECTED, "the link is not connected before the allocation failures");
+    unsigned failures = 0;
+    for (unsigned at = 1;; ++at) {
+        require(at < 200, "a publish still allocated after 200 failed allocations");
+        fail_allocation_at = at;
+        axoloty_publish_result_v1 starved = publish(WRITE_WHOLE, "starved", &status);
+        fail_allocation_at = 0;
+        if (!allocation_failed) {
+            require(status == AXOLOTY_ABI_STATUS_OK, "a publish without a failed allocation was not accepted");
+            break;
+        }
+        ++failures;
+        if (status == AXOLOTY_ABI_STATUS_OK) continue;
+        require(publish_sends == 0, "allocation %u failed after %u writes", at, publish_sends);
+        require(starved.outcome == AXOLOTY_PUBLISH_REFUSED &&
+                (starved.reason == AXOLOTY_PUBLISH_REASON_RESOURCE_EXHAUSTION ||
+                 starved.reason == AXOLOTY_PUBLISH_REASON_UNKNOWN),
+                "failed allocation %u before any write reported outcome %d, reason %u", at, starved.outcome,
+                starved.reason);
+    }
+    require(failures > 0, "the publish made no allocation that could fail");
+    axoloty_link_state_v1 still = link_state();
+    require(still.state == AXOLOTY_LINK_CONNECTED && still.generation == sound.generation,
+            "allocation failures changed the link state to %u", still.state);
+
+    require(axoloty_zenoh_close(peer) == AXOLOTY_ZENOH_OK, "the peer did not close");
+
+    // The router stops answering, so a reopen attempt holds the transport lock
+    // for its whole handshake. A state query that finds the lock busy then
+    // reports recovering from the attempt itself, without a probe.
+    current_case = "state query during a reopen attempt";
+    axoloty_link_state_v1 before = link_state();
+    require(before.state == AXOLOTY_LINK_CONNECTED, "the link is not connected before the router stops");
+    require(kill(router, SIGSTOP) == 0, "the router could not be stopped");
+    axoloty_publish_result_v1 cut = publish(WRITE_SHORT, "lost-before-the-stop", &status);
+    require(cut.outcome == AXOLOTY_PUBLISH_INDETERMINATE, "the short write reported outcome %d", cut.outcome);
+    bool during = false;
+    for (int attempt = 0; attempt < 3000 && !during; ++attempt) {
+        if (!axoloty_transport_reopening()) {
+            vTaskDelay(5);
+            continue;
+        }
+        axoloty_link_state_v1 state = { 0, 0 };
+        int32_t observed = axoloty_carrier_link_state_v1(table)(table->context, &state);
+        // The answer counts only if the attempt held the lock for the whole query.
+        if (!axoloty_transport_reopening()) continue;
+        require(observed == AXOLOTY_ABI_STATUS_OK && state.state == AXOLOTY_LINK_RECOVERING &&
+                state.generation == before.generation,
+                "during a reopen attempt the state query returned status %d, state %u", observed, state.state);
+        during = true;
+    }
+    require(during, "no state query ran during a reopen attempt");
+    uint32_t unchanged = 0;
+    require(axoloty_carrier_wait_for_next_reconnect_v1(table)(table->context, before.generation, 200, &unchanged) ==
+            AXOLOTY_ABI_STATUS_NO_EVENT, "a reopen attempt without a router satisfied the wait");
+    require(kill(router, SIGCONT) == 0, "the router could not be resumed");
+    for (int attempt = 0;; ++attempt) {
+        require(attempt < 1500, "the link did not return after the router resumed");
+        axoloty_link_state_v1 state = link_state();
+        if (state.state == AXOLOTY_LINK_CONNECTED && state.generation != before.generation) break;
+        vTaskDelay(20);
+    }
+
+    // zenoh-pico ends its reopen attempts after an open error that it does not
+    // retry. Every allocation of the attempt fails here. No reconnect can
+    // follow, so the carrier reports closed and not recovering.
+    current_case = "reopen attempts ended";
+    // The router can drop the stream that followed its stop, as after any
+    // reconnect. Then a reopen attempt is already due and the publish is
+    // refused. Either way the next attempt finds no memory.
+    atomic_store(&fail_reopen_allocations, true);
+    before = link_state();
+    require(before.state != AXOLOTY_LINK_CLOSED, "the link is closed before the last retirement");
+    cut = publish(WRITE_SHORT, "lost-before-the-end", &status);
+    require(cut.outcome == AXOLOTY_PUBLISH_INDETERMINATE || cut.outcome == AXOLOTY_PUBLISH_REFUSED,
+            "the last publish reported outcome %d", cut.outcome);
+    for (int attempt = 0;; ++attempt) {
+        require(attempt < 1500, "the carrier never reported closed after its reopen attempts ended");
+        axoloty_link_state_v1 state = link_state();
+        require(state.generation == before.generation, "a reopen without memory completed");
+        if (state.state == AXOLOTY_LINK_CLOSED) break;
+        require(state.state == AXOLOTY_LINK_RECOVERING, "the ended link reported state %u", state.state);
+        vTaskDelay(20);
+    }
+    struct timespec asked, answered;
+    clock_gettime(CLOCK_MONOTONIC, &asked);
+    require(axoloty_carrier_wait_for_next_reconnect_v1(table)(table->context, before.generation, RECOVERY_LIMIT_MS,
+                                                              &unchanged) == AXOLOTY_ABI_STATUS_CLOSED,
+            "the wait for the next reconnect did not report closed");
+    clock_gettime(CLOCK_MONOTONIC, &answered);
+    require(answered.tv_sec - asked.tv_sec < 2, "the wait for a reconnect that cannot follow used its deadline");
+    cut = publish(WRITE_WHOLE, "after-the-end", &status);
+    require(status == AXOLOTY_ABI_STATUS_FAILED && cut.outcome == AXOLOTY_PUBLISH_REFUSED && publish_sends == 0,
+            "a publish after the end reported outcome %d, reason %u after %u writes", cut.outcome, cut.reason,
+            publish_sends);
+    atomic_store(&fail_reopen_allocations, false);
+    vTaskDelay(2500);
+    require(link_state().state == AXOLOTY_LINK_CLOSED, "the ended link reopened by itself");
+
+    // The application disconnects and connects again. The new session does not
+    // inherit the end of the old one.
+    current_case = "new session after the end";
+    (void)table->disconnect(table->context);
+    require(link_state().state == AXOLOTY_LINK_CLOSED, "after the disconnect the link is not closed");
+    require(table->connect(table->context, 5000) == AXOLOTY_ABI_STATUS_OK, "the carrier did not connect again");
+    require(link_state().state == AXOLOTY_LINK_CONNECTED, "the new session is not connected");
+    require(table->subscribe(table->context, peer_key, sizeof(peer_key) - 1, 1000) == AXOLOTY_ABI_STATUS_OK,
+            "the carrier did not subscribe again");
+    cut = publish(WRITE_WHOLE, "new-session", &status);
+    require(status == AXOLOTY_ABI_STATUS_OK && cut.outcome == AXOLOTY_PUBLISH_ACCEPTED,
+            "the new session did not accept a publish");
 
     current_case = "teardown";
     require(table->disconnect(table->context) == AXOLOTY_ABI_STATUS_OK, "the carrier did not disconnect");
     axoloty_link_state_v1 closed = link_state();
     require(closed.state == AXOLOTY_LINK_CLOSED, "after the disconnect the link state is %u", closed.state);
-    require(axoloty_zenoh_close(peer) == AXOLOTY_ZENOH_OK, "the peer did not close");
-    puts("PASS stream retirement through the carrier table: would-block, short write and late error, "
-         "early resume, new stream, replay and no resend");
+    puts("PASS stream retirement through the carrier table: would-block, short write, late error and "
+         "fragments, early resume, new stream, replay, no resend, allocation failure, reopen attempt and its end");
     return 0;
 }

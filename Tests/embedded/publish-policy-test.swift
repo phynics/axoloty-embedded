@@ -137,13 +137,13 @@ private func tailTests() {
         // A table that ends before the tail, and one with every tail function null.
         withCarrier(nil, length: offsets[0], tail: full, check: noTail)
         withCarrier(nil, check: noTail)
-        // An application that declared neither operation gets no publish report
-        // and no link state. The counters need no declaration.
+        // An application that did not declare publishing gets no publish
+        // report. The link state, the wait and the counters need no declaration.
         withCarrier(nil, declared: false, tail: full) { carrier in
-            precondition(!carrier.supportsPublishReports && !carrier.supportsLinkState)
+            precondition(!carrier.supportsPublishReports && carrier.supportsLinkState)
             precondition(report(carrier) == .failure(.capabilityUnavailable))
-            precondition(link(carrier) == .failure(.capabilityUnavailable))
-            precondition(next(carrier) == .failure(.capabilityUnavailable))
+            precondition(link(carrier) == .success(.init(state: .connected, generation: 7)))
+            precondition(next(carrier) == .success(8))
             precondition(carrier.readMetric(.framesDropped) == 42)
         }
         // Each cut keeps the fields before it and drops the rest.

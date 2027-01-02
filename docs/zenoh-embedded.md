@@ -495,12 +495,28 @@ send lock. After a short write, after a failure that follows accepted bytes,
 and after any failure other than would-block, it replaces the link's write
 function with one that refuses. The backend watches the writes of its own
 `z_put` through `axoloty_stream_watch` to tell a refusal from a possibly
-partial submission. It checks `axoloty_stream_retired` before a publish and
+partial submission. When `z_put` fails without a write, the backend reports
+offline only if the session has no usable link. On a usable link the cause is
+zenoh-pico's own, an allocation or one it does not name. It checks `axoloty_stream_retired` before a publish and
 before the keep-alive probe of a router count. zenoh-pico's own keep-alive
 task then fails on the retired stream. Its failure path tries to send a close
 message, which the retired stream also refuses, frees the link and starts the
-reopen task. The experimental direct mode keeps its own equivalent mark in
-`zenoh_try_publish.c`.
+reopen task. The executor sets the mark under the transport's send lock and
+the application reads it under the transport lock, so every read and write of
+the mark is one atomic word. The experimental direct mode in
+`zenoh_try_publish.c` sends on the socket itself. It reads and sets the same
+mark, so it never sends on a stream that a keep-alive retired.
+
+**End of the reopen attempts.** zenoh-pico's reopen task asks for another
+call after each failure that it retries. It returns ready without an open
+transport only when it gives up: after an open error outside its retry list,
+or for a session without a configuration. `axoloty_transport_reopen` records
+that session, and `axoloty_transport_ended` reports it. The transport state
+alone does not show the end, because `_z_transport_clear` sets the closed
+state for a moment inside every attempt. The backend answers
+`zenoh_link_ended` from the record, the carrier reports `CLOSED`, and the
+wait for the next reconnect returns at once. The backend forgets the record
+before it closes the session.
 
 zenoh-pico opens the new stream as soon as it has closed the old one. The
 router can attach that stream to the old transport while it closes the
@@ -513,7 +529,10 @@ outcome and reason, and the counters through the production table over the
 fake facade. `Tests/zenoh-contract/stream-retirement.c` checks the retirement
 through the same table over the real backend and a router. It cuts one write
 short, fails another after accepted bytes, and leaves the socket writable both
-times. To run it alone, pass `--retirement-only` to the contract runner.
+times. It also blocks the second batch of a fragmented publication, fails each
+allocation of a publish in turn, stops the router to query the state during a
+reopen attempt, and fails the allocations of a reopen to end the attempts. To
+run it alone, pass `--retirement-only` to the contract runner.
 `Tests/embedded/carrier-tail-test.c` shortens the table and removes one function
 at a time, for both carriers.
 

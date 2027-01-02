@@ -212,14 +212,6 @@ z_result_t __wrap__z_send_n_msg(_z_session_t *session, const _z_network_message_
     return result;
 }
 
-static size_t reject_write(const _z_link_t *link, const uint8_t *bytes, size_t length, _z_sys_net_socket_t *peer) {
-    (void)link;
-    (void)bytes;
-    (void)length;
-    (void)peer;
-    return SIZE_MAX;
-}
-
 static bool writable(int fd) {
     if (fd < 0 || fd >= FD_SETSIZE) return false;
     fd_set ready;
@@ -253,7 +245,9 @@ static SendResult try_send(const _z_link_t *link, const _z_wbuf_t *buffer) {
 z_result_t __wrap__z_link_send_wbuf(const _z_link_t *link, const _z_wbuf_t *buffer, _z_sys_net_socket_t *peer) {
     if (!zenoh_publish_owns_offer() || !active) return __real__z_link_send_wbuf(link, buffer, peer);
     _z_transport_common_t *tx = active->tx;
-    if (peer || link != tx->_link || link->_write_f == reject_write || _z_wbuf_len_iosli(buffer) != 1)
+    // A keep-alive can retire the stream between the offer's check and this
+    // send. The raw send below must not reach a retired stream.
+    if (peer || link != tx->_link || axoloty_stream_link_retired(link) || _z_wbuf_len_iosli(buffer) != 1)
         return _Z_ERR_TRANSPORT_TX_FAILED;
 
     SendResult sent = try_send(link, buffer);
@@ -266,7 +260,7 @@ z_result_t __wrap__z_link_send_wbuf(const _z_link_t *link, const _z_wbuf_t *buff
         // Never append a new frame to a truncated stream. Fail *all*
         // writes on this link until the ordinary keep-alive failure path
         // replaces it. Shutdown/close could itself block the caller.
-        tx->_link->_write_f = reject_write;
+        axoloty_stream_retire(tx->_link);
     } else {
         // tx.c reserved one SN for this first, completely unsent batch.
         // Long runs of refusals must not exhaust the peer's sequence window.

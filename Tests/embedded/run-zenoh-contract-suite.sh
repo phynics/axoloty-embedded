@@ -251,8 +251,8 @@ fi
 
 # --- Stream retirement through the carrier table ------------------------------
 # The production Swift carrier and C table over the backend above, against a
-# router. Only `send` is wrapped: it cuts one write short and counts every
-# later write on that stream. Embedded Swift, as in the firmware.
+# router. `send` is wrapped to cut one write short and count every
+# later write on that stream. The allocator is wrapped to fail on request. Embedded Swift, as in the firmware.
 if [ -z "$only" ] || [ "$only" = --retirement-only ]; then
     carrier="$work/carrier"
     rm -rf "$carrier"
@@ -312,14 +312,15 @@ BRIDGE
         "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" "$backend/checksum.o" \
         "$backend/transport-lock.o" "$backend/tcp-deadline.o" \
         "$carrier/_JSONCore.o" "$carrier/AxolotyWire.o" "$carrier/AxolotyZenohCore.o" \
-        "$unicode_tables" "$pico_library" -Xlinker --wrap=send -Xlinker -lpthread -Xlinker -lrt -Xlinker -lm \
+        "$unicode_tables" "$pico_library" -Xlinker --wrap=send -Xlinker --wrap=z_malloc \
+        -Xlinker -lpthread -Xlinker -lrt -Xlinker -lm \
         -o "$backend/stream-retirement" > "$carrier/build.log" 2>&1 || {
         grep -E 'error|undefined' "$carrier/build.log" >&2 || tail -n 30 "$carrier/build.log" >&2
         exit 1
     }
     # The short lease makes the executor try a keep-alive within a second.
     start_router "$work/retirement-router.log" --cfg 'transport/link/tx/lease:2000'
-    "$backend/stream-retirement" "$port" || {
+    "$backend/stream-retirement" "$port" "${router_pids##* }" || {
         tail -n 40 "$work/retirement-router.log" >&2
         exit 1
     }

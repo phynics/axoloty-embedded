@@ -67,6 +67,8 @@ uint32_t host_zenoh_router_query_count(void);
 uint32_t host_zenoh_router_total_queries(void);
 /// Sets the reconnect generation and cancels a scheduled reconnect.
 void host_zenoh_set_generation(uint32_t generation);
+// The backend's reconnect attempts ended without a link.
+void host_zenoh_set_ended(int ended);
 /// Completes one more reconnect when the fake clock reaches `time_us`.
 void host_zenoh_reconnect_at_us(int64_t time_us);
 /// The cause the fake notes for a failed publish, as a `ZenohPublishCause`. A

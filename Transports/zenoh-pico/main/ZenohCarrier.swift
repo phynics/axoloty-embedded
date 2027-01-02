@@ -199,8 +199,11 @@ struct ZenohPublishReport {
                     ? .indeterminate(AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE)
                     : .refused(AXOLOTY_PUBLISH_REASON_TRANSPORT_FAILURE)
             default:
-                // No cause was noted, so nothing rules out a submission.
-                self = .indeterminate(AXOLOTY_PUBLISH_REASON_UNKNOWN)
+                // Without a noted cause nothing rules out a submission. A
+                // noted one can state that no write was attempted.
+                self = zenoh_publish_maybe_submitted()
+                    ? .indeterminate(AXOLOTY_PUBLISH_REASON_UNKNOWN)
+                    : .refused(AXOLOTY_PUBLISH_REASON_UNKNOWN)
             }
         }
     }
@@ -847,7 +850,16 @@ struct ZenohCarrier: ~Copyable {
         if case .failure(.notOpen) = session.connectedRouterCount() {
             return axoloty_link_state_v1(state: AXOLOTY_LINK_CLOSED, generation: generation)
         }
-        switch zenoh_link_taken() {
+        let observation = zenoh_link_taken()
+        // The backend's reconnect attempts ended without a link. No reconnect
+        // follows, so this is closed and not recovering. The carrier's phase
+        // stays: the application still disconnects before a new connect.
+        if observation != ZENOH_LINK_UP, zenoh_link_ended() {
+            if connectedRouterObserved { routerLossObserved = true }
+            connectedRouterObserved = false
+            return axoloty_link_state_v1(state: AXOLOTY_LINK_CLOSED, generation: generation)
+        }
+        switch observation {
         case ZENOH_LINK_UP:
             if routerLossObserved {
                 routerLossObserved = false
@@ -879,6 +891,8 @@ struct ZenohCarrier: ~Copyable {
         while true {
             let generation = zenoh_link_generation()
             if generation != observed { return .reconnected(generation) }
+            // No reconnect can follow, so the wait ends now.
+            if zenoh_link_ended() { return .closed }
             let nowMS = UInt64(max(0, esp_timer_get_time() / 1_000))
             guard nowMS < endMS else { return .noEvent }
             let waitMS = UInt32(min(endMS - nowMS, UInt64(Self.reconnectPollIntervalMS)))

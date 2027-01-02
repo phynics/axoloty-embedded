@@ -37,8 +37,13 @@ ZenohLinkObservation zenoh_link_taken(void);
 // defines this. It never blocks.
 uint32_t zenoh_link_generation(void);
 
+// Whether the backend's reconnect attempts ended without a link, so that no
+// reconnect follows until the session is closed and opened again. The backend
+// defines this. It never blocks.
+bool zenoh_link_ended(void);
+
 typedef enum {
-    ZENOH_PUBLISH_UNKNOWN = 0, // the backend named no cause
+    ZENOH_PUBLISH_UNKNOWN = 0, // the backend named no cause, or noted nothing
     ZENOH_PUBLISH_BUSY,        // the transport lock or the worker slot was taken
     ZENOH_PUBLISH_OFFLINE,     // no open link, or the stream is retired
     ZENOH_PUBLISH_INVALID_KEY, // zenoh-pico refused the key
@@ -49,6 +54,8 @@ typedef enum {
 // Notes why a publish failed, and whether bytes may have left. The backend
 // calls this before it returns an error.
 void zenoh_publish_note(ZenohPublishCause cause, bool maybe_submitted);
+// The carrier calls this before the publish. A call that then notes nothing
+// reads as an unknown cause with a possible submission.
 void zenoh_publish_forget(void);
 ZenohPublishCause zenoh_publish_cause(void);
 bool zenoh_publish_maybe_submitted(void);

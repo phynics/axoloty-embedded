@@ -299,6 +299,14 @@ int main(void) {
     assert(publish(13) == AXOLOTY_PUBLISH_INDETERMINATE && calls == route_error_at);
     assert(_zp_unicast_send_keep_alive(unicast) < 0 && controls == 1);
     replacement._write_f = control_write;
+    // A keep-alive on another task retires the stream through the platform's
+    // writer. The direct path must then refuse before its raw send.
+    assert(publish(13) == AXOLOTY_PUBLISH_ACCEPTED);
+    int sends = calls;
+    axoloty_stream_retire(&replacement);
+    assert(publish(13) == AXOLOTY_PUBLISH_REFUSED && calls == sends);
+    assert(_zp_unicast_send_keep_alive(unicast) < 0 && controls == 1);
+    replacement._write_f = control_write;
     background_tests();
     close(sockets[0]);
     close(sockets[1]);

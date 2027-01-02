@@ -467,18 +467,18 @@ public struct EmbeddedCarrierCapabilities {
     }
 
     /// Whether the carrier has a link state query and a wait for the next
-    /// reconnect. Both need the application's declared reconnect operation.
+    /// reconnect. Neither has a place in the function mask of the application
+    /// manifest, so the presence of the function decides alone. An application
+    /// that does not declare `reconnect` can still observe the link.
     public var supportsLinkState: Bool {
-        requirements.requiresCarrierFunction(7) &&
-            axoloty_carrier_link_state_v1(table) != nil &&
+        axoloty_carrier_link_state_v1(table) != nil &&
             axoloty_carrier_wait_for_next_reconnect_v1(table) != nil
     }
 
     /// Observes the link once. A failed observation throws `.operationFailed`
     /// and says nothing about the state.
     public func linkState() throws(EmbeddedCapabilityError) -> EmbeddedLinkObservation {
-        guard requirements.requiresCarrierFunction(7),
-              let call = axoloty_carrier_link_state_v1(table) else { throw .capabilityUnavailable }
+        guard let call = axoloty_carrier_link_state_v1(table) else { throw .capabilityUnavailable }
         var observed = axoloty_link_state_v1()
         try checked(call(table.pointee.context, &observed))
         switch observed.state {
@@ -497,8 +497,7 @@ public struct EmbeddedCarrierCapabilities {
     public func waitForNextReconnect(
         after generation: UInt32, deadlineMilliseconds: UInt32
     ) throws(EmbeddedCapabilityError) -> UInt32? {
-        guard requirements.requiresCarrierFunction(7),
-              let call = axoloty_carrier_wait_for_next_reconnect_v1(table) else { throw .capabilityUnavailable }
+        guard let call = axoloty_carrier_wait_for_next_reconnect_v1(table) else { throw .capabilityUnavailable }
         var next = generation
         let status = call(table.pointee.context, generation, deadlineMilliseconds, &next)
         if status == AXOLOTY_ABI_STATUS_NO_EVENT { return nil }

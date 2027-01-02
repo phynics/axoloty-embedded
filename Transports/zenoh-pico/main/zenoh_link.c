@@ -23,7 +23,7 @@ void zenoh_publish_note(ZenohPublishCause cause, bool maybe_submitted) {
     __atomic_store_n(&publish, (uint32_t)cause | (maybe_submitted ? 0x100u : 0u), __ATOMIC_RELEASE);
 }
 
-void zenoh_publish_forget(void) { zenoh_publish_note(ZENOH_PUBLISH_UNKNOWN, false); }
+void zenoh_publish_forget(void) { zenoh_publish_note(ZENOH_PUBLISH_UNKNOWN, true); }
 
 ZenohPublishCause zenoh_publish_cause(void) {
     return (ZenohPublishCause)(__atomic_load_n(&publish, __ATOMIC_ACQUIRE) & 0xFFu);

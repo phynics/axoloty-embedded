@@ -118,6 +118,7 @@ static uint32_t host_scheduler_hz = 1000;
 // The reconnect generation, and the fake time at which one more reconnect
 // completes. A negative time means none is scheduled.
 static uint32_t host_generation;
+static bool host_ended;
 static int64_t host_reconnect_at_us = -1;
 // The cause the backend notes for a failed publish, if the test set one.
 static int host_publish_cause = -1;
@@ -142,12 +143,17 @@ void host_zenoh_reset(void) {
     host_router_total_queries = 0;
     host_scheduler_hz = 1000;
     host_generation = 0;
+    host_ended = false;
     host_reconnect_at_us = -1;
     host_publish_cause = -1;
     host_publish_maybe_submitted = false;
     zenoh_link_forget();
     zenoh_publish_forget();
 }
+
+bool zenoh_link_ended(void) { return host_ended; }
+
+void host_zenoh_set_ended(int ended) { host_ended = ended != 0; }
 
 uint32_t zenoh_link_generation(void) {
     return host_generation + (host_reconnect_at_us >= 0 && host_fake_time_us >= host_reconnect_at_us ? 1u : 0u);
