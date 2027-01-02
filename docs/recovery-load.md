@@ -181,19 +181,22 @@ cannot establish a bound on ESP-IDF/lwIP or on sensor poll gaps.
 
 ### Sensor bench for #238
 
-**Executed on 2 January 2027.** The 250 ms send timeout kept polling going
-but ended the session, and serving took about 21 s to return. Without the
-timeout the session survived and one publish blocked for 7.3 s. Keep the
-default policy unchanged. The timeout stays a probe option until
-[#239](https://github.com/phynics/axoloty-embedded/issues/239) retires a
-stream after an indeterminate send.
+**Executed on 2 January 2027.** With the 250 ms send timeout the poll gaps while serving stayed near
+134 ms, but the failing publish still blocked for up to 739 ms and ended
+the session. Serving returned 20.7 s and 21.7 s after that failure. Without
+the timeout the session survived and one publish per run blocked for 7.3 s.
+Keep the default policy unchanged. The timeout stays a probe option. Revisit
+it only together with stream retirement in
+[#239](https://github.com/phynics/axoloty-embedded/issues/239) and a
+separate adoption decision.
 
 Two runs per arm on one ESP32-C6 (base MAC `40:4C:CA:4E:52:DC`), firmware
-`2019974`, Core `0c266148`, zenoh-pico and zenohd 1.10.2. Arm 0 is image
-`12a3b200…090d1714` (777,136 B) and arm 1 is `bd363f77…c07c4a2b` (777,184 B).
+`2019974`, Core `0c266148`, zenoh-pico and zenohd 1.10.2. Arm 0 (timeout off)
+is image `12a3b200…090d1714` (777,136 B) and arm 1 (250 ms timeout) is
+`bd363f77…c07c4a2b` (777,184 B). The order was off a, on a, off b, on b.
 Each run had a fresh relay, router and boot. The AP stayed up. The relay
-paused for 9.0 s with a 2,304 B receive buffer and held 1,072 B (first pair)
-or 845 B (second pair) unread at resume.
+paused for 9.0 s with a 2,304 B receive buffer and held 1,072 B unread at resume
+in both a runs and 845 B in both b runs.
 
 | Measurement | Off, run a | Off, run b | 250 ms, run a | 250 ms, run b |
 |---|---:|---:|---:|---:|
@@ -209,12 +212,17 @@ or 845 B (second pair) unread at resume.
 | Worker stack remaining | 3,380 B | 3,304 B | 3,304 B | 3,296 B |
 
 Main stack remaining was 13,560 B in all four runs. No run reset or faulted.
+Every serial capture ends on a complete record. Each capture stopped while
+the last session was still serving, so that session has no end record and
+its tail is unmeasured. The longest poll gap covers gaps between polls. It
+excludes the failed call that ended the first session of each timeout run,
+where the last poll preceded the session exit by 744.7 ms and 360.0 ms.
 
-- **Timeout off.** The stream and the session survived. One Resolve publish
+- **Timeout off.** The stream and the session survived. In each run one Resolve publish
   blocked for the time in the table and returned success. No other call
   exceeded 200 ms. Both runs fail the 1,000 ms criterion. This reproduces
   the 7,359.9 ms gap of [#219](https://github.com/phynics/axoloty-embedded/issues/219).
-- **Timeout on.** One Resolve publish failed after 739 ms and 354 ms, so
+- **Timeout on.** In each run one Resolve publish failed after 739 ms and 354 ms, so
   250 ms is no deadline on the call. The application ended the session on
   that failure. Three further sessions ended at connect before the fifth
   served.
@@ -231,9 +239,11 @@ Main stack remaining was 13,560 B in all four runs. No run reset or faulted.
   counts are distinct requests at the observer and do not separate late
   replies from fresh ones.
 
-The raw serial logs, relay and router logs, images and the verified 2 MiB
-flash restore stay private with the bench owner. To repeat the run, build
-both engineering images.
+The board's 2 MiB flash was restored and verified afterwards. The raw
+serial logs, relay and router logs and images remain private with the bench
+owner.
+
+To repeat the run, build both engineering images.
 Use the [sensor probe setup](../Tests/sensor-probes/README.md) with a fresh
 build directory for each arm. Keep experimental publishing off. In the
 container pass the environment variables through to the build.
@@ -261,7 +271,7 @@ timeout on each TCP open. Use the router, line client and Linux relay setup
 from [Running the bench](#running-the-bench), with `--zenoh --backpressure`.
 Skip the C load build and its flash runner. Provision the sensor's
 [network settings](network-settings.md) for the relay. Use one dedicated
-board, a fresh relay, a fresh boot and a separate serial log per run. Keep
+board, a fresh relay, router and boot and a separate serial log per run. Keep
 the AP up. Once the sensor is serving and the relay shows one live client,
 run the following against the router directly, twice per arm with new logs.
 
