@@ -184,7 +184,7 @@ cannot establish a bound on ESP-IDF/lwIP or on sensor poll gaps.
 **Executed on 2 January 2027.** With the 250 ms send timeout the poll gaps while serving stayed near
 134 ms, but the failing publish still blocked for up to 739 ms and ended
 the session. Serving returned 20.7 s and 21.7 s after that failure. Without
-the timeout the session survived and one publish per run blocked for 7.3 s.
+the timeout the session survived and one publish per run blocked for about 7.3 s.
 Keep the default policy unchanged. The timeout stays a probe option. Revisit
 it only together with stream retirement in
 [#239](https://github.com/phynics/axoloty-embedded/issues/239) and a
