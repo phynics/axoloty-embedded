@@ -29,12 +29,16 @@ exit $?`;
 // flash_args that is not the recorded build, and a size report, when one is
 // given, of another image. Returns the provenance of the copy: a record takes its
 // checksum and revisions from there, never from a later read of the build.
-export function flashFirmware(esptool, device, proofRoot, sizeReport = null) {
+// A caller can require a match against the staged provenance before any write.
+export function flashFirmware(esptool, device, proofRoot, sizeReport = null, matchesBuild = null) {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "axoloty-flash."));
   try {
     const provenance = stageFlashImage(path.join(proofRoot, "build"), path.join(proofRoot, "working-evidence", "build-provenance.json"), stage);
     if (sizeReport !== null && sizeReport.image?.sha256 !== provenance.artifact.sha256) {
       throw new Error("the size report describes another image");
+    }
+    if (matchesBuild !== null && matchesBuild(provenance) !== true) {
+      throw new Error("refusing to flash: the staged build does not match the required provenance");
     }
     execFileSync("sh", ["-c", runInStage, "sh", stage, "python3",
       esptool, "--chip", "esp32c6", "--port", device,

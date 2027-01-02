@@ -210,13 +210,6 @@ if (fs.existsSync(evidenceDir)) {
     if (!name.endsWith(".json")) continue;
     const record = read(path.join(evidenceDir, name));
     if (record.profile !== profile.name) continue;
-    if (profile.name === "esp32c6-sensor-node-zenoh" && record.check === "sensor-node-recovery-cycles" && record.status === "passed") {
-      const metrics = record.runtimeResourceMetrics;
-      const loss = recoveryHeapLoss(metrics?.recovery);
-      if (metrics?.deviceBoots !== 1 || loss === null || loss > maximumHeapLossBytes) {
-        outstanding.push(`${name} needs 100 recoveries in one boot with at most ${maximumHeapLossBytes} B of heap loss`);
-      }
-    }
     const entry = {
       path: `docs/evidence/${name}`,
       check: record.check ?? null,
@@ -230,6 +223,25 @@ if (fs.existsSync(evidenceDir)) {
       entry.device = record.device ?? null;
     } else {
       entry.reason = record.reason ?? null;
+    }
+    if (profile.name === "esp32c6-sensor-node-zenoh" && record.check === "sensor-node-recovery-cycles" && record.status === "passed") {
+      const metrics = record.runtimeResourceMetrics;
+      const loss = recoveryHeapLoss(metrics?.recovery);
+      if (metrics?.deviceBoots !== 1 || loss === null || loss > maximumHeapLossBytes) {
+        outstanding.push(`${name} needs 100 recoveries in one boot with at most ${maximumHeapLossBytes} B of heap loss`);
+      }
+      // At least one admitted round for startup and one per observer per outage.
+      const trial = record.persistentTrial;
+      if (trial?.fault !== "router" || trial.cycles !== 100 || !Number.isSafeInteger(trial.admitted) ||
+          trial.admitted < 201 || trial.device !== record.device ||
+          trial.firmwareRevision !== provenance.firmware.revision || trial.firmwareRevision !== record.firmwareRevision ||
+          trial.coreRevision !== record.coreRevision || trial.releaseSHA256 !== record.firmwareSHA256 ||
+          trial.probeSHA256 === record.firmwareSHA256 ||
+          !["probeSHA256", "bundleSHA256", "traceSHA256", "eventsSHA256"].every(key =>
+            typeof trial[key] === "string" && /^[0-9a-f]{64}$/.test(trial[key]))) {
+        outstanding.push(`${name} needs a matching persistent router trial`);
+      }
+      entry.persistentTrial = trial;
     }
     evidence.push(entry);
   }

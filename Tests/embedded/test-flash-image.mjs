@@ -138,6 +138,11 @@ function assertNothingFlashed(name) {
 }
 
 try {
+  writeBuild();
+  assert.throws(() => flashFirmware("esptool.py", "/dev/none", root, size,
+    staged => staged.firmware.revision === "c".repeat(40)), /staged build/);
+  assertNothingFlashed("mismatched release revision");
+
   // An unchanged build, and one that is replaced once esptool has started. The
   // bytes on the board, and every record of them, are the recorded build's.
   for (const [name, onFlash] of [["an unchanged build", ""], ["a build replaced during the flash", swap]]) {

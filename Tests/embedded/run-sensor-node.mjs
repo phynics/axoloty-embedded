@@ -103,12 +103,25 @@ let size = null;
 let provenance = null;
 let validation = null;
 let boots = [];
+let persistentTrial;
 try {
   // Refuse an image that is not the release build before anything reaches the board.
   size = JSON.parse(fs.readFileSync(path.join(root, "build", "size.json"), "utf8"));
   const imageProblem = judgeImageReport(size);
   if (imageProblem) throw new Error(`refusing to flash: ${imageProblem}`);
-  provenance = flashFirmware(esptool, device, root, size);
+  // The 100-cycle release run still has to pass on its own image. Replay the
+  // corresponding probe series before flashing and keep its digest separate.
+  let matchesBuild = null;
+  if (profileName === "esp32c6-sensor-node-zenoh" && mode === "recovery" && cycles === 100) {
+    const { qualifySeries, matchesRelease } = await import("./sensor-trial/qualify.mjs");
+    persistentTrial = await qualifySeries(repoRoot);
+    matchesBuild = staged => matchesRelease(persistentTrial, staged, root);
+    const raw = fs.readFileSync(path.join(evidence, "device-info-raw.txt"), "utf8");
+    const base = [...raw.matchAll(/^(?:BASE )?MAC:[ \t]*((?:[0-9a-f]{2}:){5}[0-9a-f]{2})[ \t]*\r?$/gim)];
+    if (base.length !== 1 || base[0][1].toLowerCase() !== process.env.SENSOR_EXPECTED_MAC.toLowerCase())
+      throw new Error("persistent trial and release run need the same base MAC");
+  }
+  provenance = flashFirmware(esptool, device, root, size, matchesBuild);
   writeNetworkSettings(device, transport);
   await drainSerial(device);
   const capture = captureSerial(device, deadlineSeconds, line => {
@@ -221,5 +234,9 @@ function writeEvidence() {
     networkSettings: size.configuration.networkSettings,
   };
   record.firmwareImageBytes = size.image.bytes;
+  if (persistentTrial) {
+    record.persistentTrial = { ...persistentTrial, device: record.device, releaseSHA256: record.firmwareSHA256 };
+    record.protocol += "; separate probe image replayed across 100 router outages with one boot, one persistent A and 100 fresh B watches";
+  }
   return writeDeviceEvidence(record, path.join(repoRoot, "docs", "evidence", `${profileName}-${check}.json`));
 }
