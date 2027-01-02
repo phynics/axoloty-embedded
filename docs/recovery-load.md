@@ -181,7 +181,59 @@ cannot establish a bound on ESP-IDF/lwIP or on sensor poll gaps.
 
 ### Sensor bench for #238
 
-Device status **unexecuted**. The bench owner runs both engineering images.
+**Executed on 2 January 2027.** The 250 ms send timeout kept polling going
+but ended the session, and serving took about 21 s to return. Without the
+timeout the session survived and one publish blocked for 7.3 s. Keep the
+default policy unchanged. The timeout stays a probe option until
+[#239](https://github.com/phynics/axoloty-embedded/issues/239) retires a
+stream after an indeterminate send.
+
+Two runs per arm on one ESP32-C6 (base MAC `40:4C:CA:4E:52:DC`), firmware
+`2019974`, Core `0c266148`, zenoh-pico and zenohd 1.10.2. Arm 0 is image
+`12a3b200…090d1714` (777,136 B) and arm 1 is `bd363f77…c07c4a2b` (777,184 B).
+Each run had a fresh relay, router and boot. The AP stayed up. The relay
+paused for 9.0 s with a 2,304 B receive buffer and held 1,072 B (first pair)
+or 845 B (second pair) unread at resume.
+
+| Measurement | Off, run a | Off, run b | 250 ms, run a | 250 ms, run b |
+|---|---:|---:|---:|---:|
+| Longest publish call | 7,320.7 ms | 7,353.9 ms | 738.8 ms | 354.2 ms |
+| Result of that call | Accepted | Accepted | Failed | Failed |
+| Longest poll gap | 7,349.1 ms | 7,380.9 ms | 133.9 ms | 132.7 ms |
+| Session ends | 0 | 0 | 4 | 4 |
+| Failed publish to serving again | n/a | n/a | 20.7 s | 21.7 s |
+| Discover answered under pressure | 42/135 | 41/135 | 2/135 | 2/135 |
+| Discover answered in recovery | 369/375 | 370/375 | 162/375 | 151/375 |
+| Subscriber frames dropped | 99 | 99 | 7 | 1 |
+| Minimum free heap | 256,076 B | 259,012 B | 261,172 B | 263,288 B |
+| Worker stack remaining | 3,380 B | 3,304 B | 3,304 B | 3,296 B |
+
+Main stack remaining was 13,560 B in all four runs. No run reset or faulted.
+
+- **Timeout off.** The stream and the session survived. One Resolve publish
+  blocked for the time in the table and returned success. No other call
+  exceeded 200 ms. Both runs fail the 1,000 ms criterion. This reproduces
+  the 7,359.9 ms gap of [#219](https://github.com/phynics/axoloty-embedded/issues/219).
+- **Timeout on.** One Resolve publish failed after 739 ms and 354 ms, so
+  250 ms is no deadline on the call. The application ended the session on
+  that failure. Three further sessions ended at connect before the fifth
+  served.
+- **Old stream.** The relay saw the original stream end 10.0 s after resume
+  in both timeout runs, and it accepted the replacement 14.1 s and 14.8 s
+  after resume. The router log shows a transport close without a read error
+  at that time, consistent with lease expiry. The bench did not see the
+  device close that stream earlier.
+- **Limits.** The `--backpressure` relay accepts one stream, so it refused
+  three reconnects per timeout run while the old stream lasted. That
+  lengthens recovery in this bench. The probe image does not record bytes
+  written, so these runs cannot confirm a partial frame on the device. The
+  Linux diagnostic above remains the only byte-level evidence. Answered
+  counts are distinct requests at the observer and do not separate late
+  replies from fresh ones.
+
+The raw serial logs, relay and router logs, images and the verified 2 MiB
+flash restore stay private with the bench owner. To repeat the run, build
+both engineering images.
 Use the [sensor probe setup](../Tests/sensor-probes/README.md) with a fresh
 build directory for each arm. Keep experimental publishing off. In the
 container pass the environment variables through to the build.
