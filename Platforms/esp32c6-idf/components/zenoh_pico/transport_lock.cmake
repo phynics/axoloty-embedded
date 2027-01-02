@@ -26,4 +26,10 @@ function(axoloty_zenoh_pico_lock_transport zenoh_pico_dir)
     set_source_files_properties("${zenoh_pico_dir}/src/link/unicast/tcp.c" PROPERTIES COMPILE_DEFINITIONS
         "_z_tcp_open=axoloty_tcp_open;_z_tcp_read_exact=axoloty_tcp_read_exact"
     )
+    # The writer of one encoded batch. This renames zenoh-pico's definition, so
+    # that every caller reaches the one in transport_lock.c, which retires a
+    # stream after a write that may be partial.
+    set_source_files_properties("${zenoh_pico_dir}/src/link/link.c" PROPERTIES COMPILE_DEFINITIONS
+        "_z_link_send_wbuf=axoloty_replaced_link_send_wbuf"
+    )
 endfunction()

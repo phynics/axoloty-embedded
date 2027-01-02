@@ -20,6 +20,7 @@
 #include "axoloty_zenoh.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_host_test.h"
+#include "zenoh_link.h"
 #include "zenoh_sample_validation.h"
 
 #include <stddef.h>
@@ -61,6 +62,9 @@ enum {
     FAIL_ROUTER_COUNT_ERROR = 1 << 9,
     FAIL_ROUTER_DROP_RESTORE_BEFORE_ENTRY = 1 << 10,
     FAIL_ROUTER_APPEARS_AFTER_DEADLINE = 1 << 11,
+    // The transport lock is busy and no reopen attempt holds it: a count of
+    // zero without an observation.
+    FAIL_ROUTER_LOCK_BUSY = 1 << 12,
     // Report a delivered frame whose advisory encoding was not CBOR.
     REPORT_UNSUPPORTED_ENCODING = 1 << 14,
     // Report a frame that was dropped because its checksum did not match.
@@ -111,6 +115,14 @@ static uint32_t host_router_total_queries;
 static int host_router_zero_observed;
 static uint32_t host_router_query_count;
 static uint32_t host_scheduler_hz = 1000;
+// The reconnect generation, and the fake time at which one more reconnect
+// completes. A negative time means none is scheduled.
+static uint32_t host_generation;
+static bool host_ended;
+static int64_t host_reconnect_at_us = -1;
+// The cause the backend notes for a failed publish, if the test set one.
+static int host_publish_cause = -1;
+static bool host_publish_maybe_submitted;
 
 void host_zenoh_reset(void) {
     host_failures = 0;
@@ -130,6 +142,33 @@ void host_zenoh_reset(void) {
     host_router_query_count = 0;
     host_router_total_queries = 0;
     host_scheduler_hz = 1000;
+    host_generation = 0;
+    host_ended = false;
+    host_reconnect_at_us = -1;
+    host_publish_cause = -1;
+    host_publish_maybe_submitted = false;
+    zenoh_link_forget();
+    zenoh_publish_forget();
+}
+
+bool zenoh_link_ended(void) { return host_ended; }
+
+void host_zenoh_set_ended(int ended) { host_ended = ended != 0; }
+
+uint32_t zenoh_link_generation(void) {
+    return host_generation + (host_reconnect_at_us >= 0 && host_fake_time_us >= host_reconnect_at_us ? 1u : 0u);
+}
+
+void host_zenoh_set_generation(uint32_t generation) {
+    host_generation = generation;
+    host_reconnect_at_us = -1;
+}
+
+void host_zenoh_reconnect_at_us(int64_t time_us) { host_reconnect_at_us = time_us; }
+
+void host_zenoh_set_publish_cause(int cause, int maybe_submitted) {
+    host_publish_cause = cause;
+    host_publish_maybe_submitted = maybe_submitted != 0;
 }
 
 void host_zenoh_set_failures(unsigned failures) { host_failures = failures; }
@@ -244,8 +283,24 @@ axoloty_zenoh_result_t axoloty_zenoh_state(const axoloty_zenoh_session_t *sessio
     return AXOLOTY_ZENOH_OK;
 }
 
+static axoloty_zenoh_result_t count_routers(const axoloty_zenoh_session_t *session, uint32_t *out_count);
+
+// Notes what the device backend notes: a count under the lock is a fact, and
+// a failed count or a busy lock is none.
 axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_session_t *session,
                                                             uint32_t *out_count) {
+    if ((host_failures & FAIL_ROUTER_LOCK_BUSY) != 0 && out_count && decode_session(session) >= 0 &&
+        host_session_open[decode_session(session)]) {
+        ++host_router_total_queries;
+        *out_count = 0;
+        return AXOLOTY_ZENOH_OK;
+    }
+    axoloty_zenoh_result_t result = count_routers(session, out_count);
+    if (result == AXOLOTY_ZENOH_OK) zenoh_link_note(*out_count > 0u ? ZENOH_LINK_UP : ZENOH_LINK_DOWN);
+    return result;
+}
+
+static axoloty_zenoh_result_t count_routers(const axoloty_zenoh_session_t *session, uint32_t *out_count) {
     int session_index = decode_session(session);
     if (session_index < 0 || !out_count) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     *out_count = 0;
@@ -305,7 +360,11 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     }
     host_last_publish_key_length = key_length;
     host_last_publish_payload_length = payload_length;
-    return (host_failures & FAIL_PUBLISH) != 0 ? AXOLOTY_ZENOH_TRANSPORT_ERROR : AXOLOTY_ZENOH_OK;
+    if ((host_failures & FAIL_PUBLISH) == 0) return AXOLOTY_ZENOH_OK;
+    if (host_publish_cause >= 0) {
+        zenoh_publish_note((ZenohPublishCause)host_publish_cause, host_publish_maybe_submitted);
+    }
+    return AXOLOTY_ZENOH_TRANSPORT_ERROR;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *session,

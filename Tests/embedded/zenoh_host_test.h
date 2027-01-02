@@ -16,6 +16,9 @@
 // production counter implementation rather than a stand-in.
 #include "carrier_diagnostics.h"
 
+// What the backend notes beside the facade results, also as on the device.
+#include "zenoh_link.h"
+
 enum {
     HOST_ZENOH_FAIL_OPEN = 1 << 0,
     HOST_ZENOH_FAIL_SUBSCRIBE = 1 << 1,
@@ -29,6 +32,7 @@ enum {
     HOST_ZENOH_FAIL_ROUTER_COUNT_ERROR = 1 << 9,
     HOST_ZENOH_FAIL_ROUTER_DROP_RESTORE_BEFORE_ENTRY = 1 << 10,
     HOST_ZENOH_FAIL_ROUTER_APPEARS_AFTER_DEADLINE = 1 << 11,
+    HOST_ZENOH_FAIL_ROUTER_LOCK_BUSY = 1 << 12,
     HOST_ZENOH_REPORT_UNSUPPORTED_ENCODING = 1 << 14,
     HOST_ZENOH_REPORT_DAMAGED_FRAME = 1 << 15,
 };
@@ -61,6 +65,15 @@ uint32_t host_zenoh_router_query_count(void);
 /// Every router-count query since reset, in any failure mode. A query sends a
 /// keep-alive on the device backend.
 uint32_t host_zenoh_router_total_queries(void);
+/// Sets the reconnect generation and cancels a scheduled reconnect.
+void host_zenoh_set_generation(uint32_t generation);
+// The backend's reconnect attempts ended without a link.
+void host_zenoh_set_ended(int ended);
+/// Completes one more reconnect when the fake clock reaches `time_us`.
+void host_zenoh_reconnect_at_us(int64_t time_us);
+/// The cause the fake notes for a failed publish, as a `ZenohPublishCause`. A
+/// negative cause notes nothing, as a backend that names no cause.
+void host_zenoh_set_publish_cause(int cause, int maybe_submitted);
 uint32_t host_zenoh_scheduler_hz(void);
 void host_zenoh_set_scheduler_hz(uint32_t hz);
 
@@ -73,6 +86,11 @@ int host_zenoh_checksum_tests(void);
 /// The bounded receive queue, its drop counters, and the handle generations,
 /// checked against the real `zenoh_pico_queue` the device links.
 int host_zenoh_queue_tests(void);
+
+/// The optional tail of the carrier table, against the production table: short
+/// tables, missing functions, and the sized publisher's own checks.
+struct axoloty_carrier_v1;
+int host_carrier_tail_tests(const struct axoloty_carrier_v1 *production, int expects_tail);
 
 /// The transport-neutral carrier counters, checked against the real
 /// `carrier_diagnostics` the device links: bounded storage, saturating

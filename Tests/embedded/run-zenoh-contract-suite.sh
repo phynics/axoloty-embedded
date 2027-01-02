@@ -18,7 +18,8 @@
 #
 # This is a host check. It is not a device result.
 #
-# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only | --try-publish-only | --pressure-only]
+# Usage: run-zenoh-contract-suite.sh [--receive-only | --reconnect-only | --try-publish-only | --pressure-only |
+#                                     --retirement-only]
 #
 # Exit status: 0 passed, 1 failed, 69 required tool or input missing.
 
@@ -38,7 +39,8 @@ case "$only" in
     "") extra_tools="swift curl unzip pkg-config" ;;
     --receive-only|--try-publish-only) extra_tools="" ;;
     --reconnect-only|--pressure-only) extra_tools="curl unzip" ;;
-    *) echo "usage: $0 [--receive-only | --reconnect-only | --try-publish-only | --pressure-only]" >&2; exit 64 ;;
+    --retirement-only) extra_tools="swiftc curl unzip" ;;
+    *) echo "usage: $0 [--receive-only | --reconnect-only | --try-publish-only | --pressure-only | --retirement-only]" >&2; exit 64 ;;
 esac
 for tool in clang cmake node python3 git tar $extra_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
@@ -203,7 +205,10 @@ compile() {
         "$@" -o "$backend/$output"
 }
 compile facade.o -Daxoloty_zenoh_open=axoloty_zenoh_backend_open -c "$transport_main/zenoh_pico_facade.c"
+# The same source with its own open, for a program that is not the suite.
+compile facade-direct.o -c "$transport_main/zenoh_pico_facade.c"
 compile diagnostics.o -c "$transport_main/carrier_diagnostics.c"
+compile link.o -c "$transport_main/zenoh_link.c"
 compile queue.o -c "$transport_main/zenoh_pico_queue.c"
 compile checksum.o -c "$transport_main/zenoh_checksum.c"
 compile validation.o -c "$transport_main/zenoh_sample_validation.c"
@@ -216,7 +221,7 @@ if [ -z "$only" ] || [ "$only" = --try-publish-only ]; then
         "$transport_main/axoloty_carrier_v1.c" \
         "$component/transport_lock.c" -Wl,--wrap=_z_send_n_msg,--wrap=_z_link_send_wbuf \
         -Wl,--wrap=send,--wrap=_z_new_transport,--wrap=axoloty_transport_lock_within \
-        "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
+        "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" "$backend/checksum.o" \
         "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
     "$backend/try-publish"
     [ "$only" != --try-publish-only ] || exit 0
@@ -224,7 +229,7 @@ fi
 # Drive the callback directly so the failed allocation can only belong to
 # the conversion. Leave the shared library and the other tests untouched.
 compile receive-sample "$harness/receive-sample.c" -Wl,--wrap=z_malloc \
-    "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
+    "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" "$backend/checksum.o" \
     "$backend/transport-lock.o" "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
 "$backend/receive-sample"
 [ "$only" != --receive-only ] || exit 0
@@ -236,12 +241,93 @@ if [ "$only" = --pressure-only ]; then
     compile timeout.o -DAXOLOTY_PROBE_SEND_TIMEOUT=1 -c "$component/tcp_deadline.c"
     for variant in tcp-deadline timeout; do
         compile "pressure-$variant" "$harness/synchronous-pressure.c" -Wl,--wrap=send \
-            "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" \
+            "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" "$backend/checksum.o" \
             "$backend/transport-lock.o" "$backend/$variant.o" "$pico_library" -lpthread -lrt -lm
     done
     start_router "$work/pressure-router.log"
     python3 "$harness/synchronous-pressure.py" "$port" "$backend/pressure-tcp-deadline" "$backend/pressure-timeout"
     exit 0
+fi
+
+# --- Stream retirement through the carrier table ------------------------------
+# The production Swift carrier and C table over the backend above, against a
+# router. `send` is wrapped to cut one write short and count every
+# later write on that stream. The allocator is wrapped to fail on request,
+# and the open and the close to record their order. Embedded Swift, as in the
+# firmware.
+if [ -z "$only" ] || [ "$only" = --retirement-only ]; then
+    carrier="$work/carrier"
+    rm -rf "$carrier"
+    mkdir -p "$carrier"
+    swift_sources() {
+        for source in "$1"/*.swift; do
+            [ -f "$source" ] && printf '%s\n' "$source"
+        done
+    }
+    json_core_dir=$(node -p 'require(process.argv[1]).jsonCore.sourceDir' "$report")
+    wire_dir=$(node -p 'require(process.argv[1]).portablePackages[0].sourcePath' "$report")
+    zenoh_core_dir=$(node -p 'require(process.argv[1]).zenohCore.sourceDir' "$report")
+    facade_modulemap=$(node -p 'require(process.argv[1]).zenohCore.moduleMap' "$report")
+    # shellcheck disable=SC2016  # a JavaScript program; the shell must not expand it
+    unicode_tables=$(swiftc -print-target-info | node -e '
+const info = JSON.parse(require("fs").readFileSync(0, "utf8"));
+process.stdout.write(`${info.paths.runtimeResourcePath}/embedded/${info.target.moduleTriple}/libswiftUnicodeDataTables.a`);
+')
+    [ -f "$unicode_tables" ] || {
+        echo "Zenoh contract suite: the Swift toolchain has no Embedded Swift for this host" >&2
+        exit 69
+    }
+    embedded="-swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -parse-as-library -wmo"
+    # shellcheck disable=SC2046,SC2086  # source lists and options, split on purpose
+    {
+        swiftc $embedded -package-name IkigaJSON -module-name _JSONCore \
+            -emit-module -emit-module-path "$carrier/_JSONCore.swiftmodule" \
+            -c $(swift_sources "$json_core_dir") $(swift_sources "$json_core_dir/Parser") \
+            $(swift_sources "$json_core_dir/SIMD") -o "$carrier/_JSONCore.o" &&
+        swiftc $embedded -module-name AxolotyWire -I "$carrier" \
+            -emit-module -emit-module-path "$carrier/AxolotyWire.swiftmodule" \
+            -c $(swift_sources "$wire_dir") -o "$carrier/AxolotyWire.o" &&
+        swiftc $embedded -module-name AxolotyZenohCore -I "$carrier" \
+            -Xcc -fmodule-map-file="$facade_modulemap" \
+            -emit-module -emit-module-path "$carrier/AxolotyZenohCore.swiftmodule" \
+            -c $(swift_sources "$zenoh_core_dir") -o "$carrier/AxolotyZenohCore.o"
+    } > "$carrier/core-build.log" 2>&1 || {
+        tail -n 30 "$carrier/core-build.log" >&2
+        exit 1
+    }
+    cat > "$carrier/bridge.h" <<'BRIDGE'
+#include "axoloty_carrier_v1.h"
+#include "axoloty_platform_v1.h"
+#include "zenoh_host_test.h"
+BRIDGE
+    compile carrier-table.o -I "$repo_root/Interop" -c "$transport_main/axoloty_carrier_v1.c"
+    compile stream-retirement.o -I "$repo_root/Interop" -c "$harness/stream-retirement.c"
+    swiftc -enable-experimental-feature Embedded -parse-as-library -wmo -D EMBEDDED_ZENOH_HOST_TEST \
+        -I "$carrier" -I "$transport_main" -I "$script_dir" -I "$repo_root/Interop" \
+        -import-objc-header "$carrier/bridge.h" \
+        -Xcc -I"$transport_main" \
+        -Xcc -fmodule-map-file="$facade_modulemap" \
+        -Xcc -fmodule-map-file="$script_dir/zenoh_host_test.modulemap" \
+        "$transport_main/ZenohCarrier.swift" \
+        "$repo_root/Tests/host-carrier-bounds/Sources/HostCarrierBounds/CarrierBounds.swift" \
+        "$backend/stream-retirement.o" "$backend/carrier-table.o" "$backend/facade-direct.o" \
+        "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" "$backend/checksum.o" \
+        "$backend/transport-lock.o" "$backend/tcp-deadline.o" \
+        "$carrier/_JSONCore.o" "$carrier/AxolotyWire.o" "$carrier/AxolotyZenohCore.o" \
+        "$unicode_tables" "$pico_library" -Xlinker --wrap=send -Xlinker --wrap=z_malloc \
+        -Xlinker --wrap=z_open -Xlinker --wrap=z_close -Xlinker --wrap=axoloty_transport_forget_end \
+        -Xlinker -lpthread -Xlinker -lrt -Xlinker -lm \
+        -o "$backend/stream-retirement" > "$carrier/build.log" 2>&1 || {
+        grep -E 'error|undefined' "$carrier/build.log" >&2 || tail -n 30 "$carrier/build.log" >&2
+        exit 1
+    }
+    # The short lease makes the executor try a keep-alive within a second.
+    start_router "$work/retirement-router.log" --cfg 'transport/link/tx/lease:2000'
+    "$backend/stream-retirement" "$port" "${router_pids##* }" || {
+        tail -n 40 "$work/retirement-router.log" >&2
+        exit 1
+    }
+    [ "$only" != --retirement-only ] || exit 0
 fi
 
 # --- The facade against zenoh-pico's reconnect ------------------------------
@@ -253,7 +339,7 @@ compile reconnect-serialization -fsanitize=address -fuse-ld=lld "$harness/reconn
     -Wl,--wrap=connect,--wrap=poll \
     -Wl,--wrap=_z_client_reopen_task_fn,--wrap=_z_send_n_msg,--wrap=_z_transport_clear,--wrap=_zp_unicast_fetch_zid \
     "$transport_main/zenoh_pico_facade.c" "$transport_main/zenoh_pico_queue.c" \
-    "$transport_main/carrier_diagnostics.c" "$transport_main/zenoh_checksum.c" \
+    "$transport_main/carrier_diagnostics.c" "$transport_main/zenoh_link.c" "$transport_main/zenoh_checksum.c" \
     "$transport_main/zenoh_sample_validation.c" "$component/transport_lock.c" "$component/tcp_deadline.c" \
     "$(find "$work/pico-asan" -name 'libzenohpico*.a' | head -n 1)" -lpthread -lrt -lm
 start_router "$work/reconnect-router.log" --cfg 'transport/link/tx/lease:2000'
@@ -264,7 +350,7 @@ zenoh_c=$("$script_dir/provision-zenoh-c.sh" "$scratch/zenoh-host")
 compile contract.o -c "$harness/backend/contract_backend.c"
 clang -shared -Wl,--version-script="$work/exports.map" -Wl,--no-undefined \
     -o "$backend/libaxoloty_zenoh_pico.so" \
-    "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
+    "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" "$backend/checksum.o" "$backend/contract.o" \
     "$backend/transport-lock.o" "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
 
 # --- Build and run ----------------------------------------------------------
@@ -281,7 +367,7 @@ export AXOLOTY_ZENOH_CONTRACT_ROUTER="tcp/127.0.0.1:$port"
 
 # Link separately so only this test injects an undeclare failure.
 compile failed-undeclare "$harness/failed-undeclare.c" -Wl,--wrap=z_undeclare_subscriber \
-    "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/validation.o" \
+    "$backend/facade.o" "$backend/queue.o" "$backend/diagnostics.o" "$backend/link.o" "$backend/validation.o" \
     "$backend/checksum.o" "$backend/contract.o" "$backend/transport-lock.o" "$backend/tcp-deadline.o" "$pico_library" -lpthread -lrt -lm
 "$backend/failed-undeclare"
 

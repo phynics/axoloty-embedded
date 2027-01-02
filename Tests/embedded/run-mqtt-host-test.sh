@@ -92,4 +92,10 @@ for bounds_profile in esp32c6-mqtt esp32c6-sensor-node-mqtt; do
     "$out/mqtt-carrier-host-test"
     echo "embedded MQTT host seam tests passed at the bounds of $bounds_profile"
 done
+# The production MQTT table and the optional tail of the carrier table. MQTT
+# provides no function of the tail, and a caller must find each one absent.
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror -I "$repo_root/Interop" \
+    "$transport_main/axoloty_carrier_v1.c" "$script_dir/carrier-tail-test.c" \
+    "$script_dir/mqtt-carrier-table-test.c" -o "$tmp/mqtt-carrier-table-test"
+"$tmp/mqtt-carrier-table-test"
 echo "embedded MQTT host seam tests passed"

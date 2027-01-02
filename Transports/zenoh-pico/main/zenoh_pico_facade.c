@@ -35,6 +35,7 @@
 #include "transport_lock.h"
 #include "tcp_deadline.h"
 #include "zenoh_checksum.h"
+#include "zenoh_link.h"
 #include "zenoh_pico_queue.h"
 #include "zenoh_sample_validation.h"
 #ifdef AXOLOTY_TRY_PUBLISH
@@ -326,6 +327,9 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
         zenoh_pico_session_release(session);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
+    // No reopen attempt of this session has run yet, so a recorded end
+    // belongs to an earlier session at the same address.
+    axoloty_transport_forget_end(z_loan(zenoh_session));
     if (milliseconds_since(started) > ZENOH_PICO_OPEN_DEADLINE_MS) {
         z_drop(z_move(zenoh_session));
         zenoh_pico_session_release(session);
@@ -363,6 +367,10 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
     }
     // This waits for the executor, so never call it with the transport lock.
     int closed = z_close(session_loan_mutable(session_index), NULL);
+    // A reopen attempt can end during the close, so forget its end only now:
+    // the executor has stopped, and the session is allocated until the drop
+    // below. A later session can have this one's address.
+    axoloty_transport_forget_end(session_loan(session_index));
     // The session is closed, so this only frees memory and sends nothing.
     ZenohPicoHeldPrefixes *held = zenoh_pico_held_prefixes[session_index];
     for (int index = 0; index < ZENOH_PICO_MAX_HELD_PREFIXES; ++index) {
@@ -386,6 +394,18 @@ axoloty_zenoh_result_t axoloty_zenoh_state(const axoloty_zenoh_session_t *sessio
     return AXOLOTY_ZENOH_OK;
 }
 
+uint32_t zenoh_link_generation(void) { return axoloty_transport_reconnect_generation(); }
+
+// The carrier has one session, so any open session that ended is the carrier's.
+bool zenoh_link_ended(void) {
+    for (int index = 0; index < AXOLOTY_ZENOH_MAX_SESSIONS; ++index) {
+        // A slot without a session holds a null handle.
+        if (z_internal_check(zenoh_pico_open_sessions[index]) &&
+            axoloty_transport_ended(session_loan(index))) return true;
+    }
+    return false;
+}
+
 axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_session_t *session,
                                                             uint32_t *out_count) {
     if (!out_count) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
@@ -398,7 +418,10 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     if (zenoh_publish_pending()) return AXOLOTY_ZENOH_TRANSPORT_ERROR;
 #endif
     // No router is connected until a reopen has replayed every declaration.
+    // A reopen attempt that holds the lock is a fact about the link. Another
+    // holder is not, so the count is zero without an observation.
     if (!axoloty_transport_lock_within(session_loan(session_index), ZENOH_PICO_TRANSPORT_WAIT_MS)) {
+        if (axoloty_transport_reopening()) zenoh_link_note(ZENOH_LINK_DOWN);
         return AXOLOTY_ZENOH_OK;
     }
     uint32_t count = 0u;
@@ -417,9 +440,12 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     // detects the loss and reconnects. The public zp_send_keep_alive is
     // compiled only without Z_FEATURE_MULTI_THREAD, so this calls the internal
     // function it wraps, which is pinned with the zenoh-pico revision.
-    if (count > 0u && _zp_send_keep_alive(_Z_RC_IN_VAL(session_loan(session_index))) < 0) {
+    // A retired stream takes no probe: it may look sound after a partial write.
+    if (count > 0u && (axoloty_stream_retired(session_loan(session_index)) ||
+                       _zp_send_keep_alive(_Z_RC_IN_VAL(session_loan(session_index))) < 0)) {
         count = 0u;
     }
+    zenoh_link_note(count > 0u ? ZENOH_LINK_UP : ZENOH_LINK_DOWN);
     axoloty_transport_unlock(session_loan(session_index));
     *out_count = count;
     return AXOLOTY_ZENOH_OK;
@@ -451,7 +477,10 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     // Both values are Zenoh-owned before Zenoh sees them, so the borrowed
     // caller buffers are never retained.
     z_owned_keyexpr_t zenoh_key;
-    if (z_keyexpr_from_substr(&zenoh_key, (const char *)key, (size_t)key_length) < 0) {
+    z_result_t key_result = z_keyexpr_from_substr(&zenoh_key, (const char *)key, (size_t)key_length);
+    if (key_result < 0) {
+        zenoh_publish_note(key_result == _Z_ERR_SYSTEM_OUT_OF_MEMORY ? ZENOH_PUBLISH_RESOURCES
+                                                                     : ZENOH_PUBLISH_INVALID_KEY, false);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     z_owned_bytes_t zenoh_payload;
@@ -459,6 +488,7 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
         z_bytes_empty(&zenoh_payload);
     } else if (z_bytes_copy_from_buf(&zenoh_payload, payload, (size_t)payload_length) < 0) {
         z_drop(z_move(zenoh_key));
+        zenoh_publish_note(ZENOH_PUBLISH_RESOURCES, false);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     // Core's Zenoh binding labels every sample `application/cbor`; do the same.
@@ -472,6 +502,7 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     if (z_bytes_copy_from_buf(&attachment, checksum, sizeof(checksum)) < 0) {
         z_drop(z_move(zenoh_key));
         z_drop(z_move(zenoh_payload));
+        zenoh_publish_note(ZENOH_PUBLISH_RESOURCES, false);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     z_owned_encoding_t encoding;
@@ -479,6 +510,7 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
         z_drop(z_move(zenoh_key));
         z_drop(z_move(zenoh_payload));
         z_drop(z_move(attachment));
+        zenoh_publish_note(ZENOH_PUBLISH_RESOURCES, false);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     options.encoding = z_move(encoding);
@@ -496,12 +528,50 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
         z_drop(z_move(zenoh_payload));
         z_drop(z_move(attachment));
         z_drop(z_move(encoding));
+        zenoh_publish_note(ZENOH_PUBLISH_BUSY, false);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
+    // A retired stream takes no write, so this publish submits nothing. The
+    // next link is a new stream, after the replay of the declarations.
+    if (axoloty_stream_retired(session_loan(session_index))) {
+        axoloty_transport_unlock(session_loan(session_index));
+        z_drop(z_move(zenoh_key));
+        z_drop(z_move(zenoh_payload));
+        z_drop(z_move(attachment));
+        z_drop(z_move(encoding));
+        zenoh_publish_note(ZENOH_PUBLISH_OFFLINE, false);
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+    axoloty_stream_watch();
     int published = z_put(session_loan(session_index), z_loan(zenoh_key), z_move(zenoh_payload), &options);
+    // The write call has already retired a stream that may hold part of a
+    // batch, so the mark is in place before the lock is released.
+    axoloty_stream_write_t written = axoloty_stream_watched();
+    bool usable = axoloty_stream_usable(session_loan(session_index));
     axoloty_transport_unlock(session_loan(session_index));
     z_drop(z_move(zenoh_key));
-    return published == 0 ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    if (published == 0) return AXOLOTY_ZENOH_OK;
+    switch (written) {
+        case AXOLOTY_STREAM_UNTOUCHED:
+            // zenoh-pico attempted no write, so nothing was submitted. Without
+            // a usable link that is the cause. On a sound link the failure is
+            // zenoh-pico's own: an allocation, or a cause it does not name.
+            zenoh_publish_note(!usable ? ZENOH_PUBLISH_OFFLINE
+                               : published == _Z_ERR_SYSTEM_OUT_OF_MEMORY ? ZENOH_PUBLISH_RESOURCES
+                               : ZENOH_PUBLISH_UNKNOWN, false);
+            break;
+        case AXOLOTY_STREAM_BLOCKED:
+            zenoh_publish_note(ZENOH_PUBLISH_TRANSPORT, false);
+            break;
+        case AXOLOTY_STREAM_RETIRED:
+            zenoh_publish_note(ZENOH_PUBLISH_TRANSPORT, true);
+            break;
+        default:
+            // Whole batches left and the call still failed, or no watch was free.
+            zenoh_publish_note(ZENOH_PUBLISH_UNKNOWN, true);
+            break;
+    }
+    return AXOLOTY_ZENOH_TRANSPORT_ERROR;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *session,

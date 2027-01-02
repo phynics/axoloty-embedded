@@ -76,6 +76,7 @@ private struct EmbeddedZenohHostTest {
         probeRecords()
         facadeContract()
         carrierABIQuery()
+        carrierTableContract()
     }
 
     // MARK: - Production carrier ABI table
@@ -799,8 +800,17 @@ private struct EmbeddedZenohHostTest {
         metrics.main_stack_high_water = .max
         metrics.main_stack_size = .max
         var bytes = [UInt8](repeating: 0, count: sensorNodeMetricsLineCapacity)
+        // The application reads the carrier counters through the table.
+        let table = axoloty_carrier_get_v1()!
+        let read = axoloty_carrier_read_metric_v1(table)!
+        var dropped: UInt32 = 0
+        var oversized: UInt32 = 0
+        check(read(table.pointee.context, AXOLOTY_CARRIER_METRIC_FRAMES_DROPPED, &dropped) == AXOLOTY_ABI_STATUS_OK &&
+              read(table.pointee.context, AXOLOTY_CARRIER_METRIC_FRAMES_OVERSIZED, &oversized) == AXOLOTY_ABI_STATUS_OK,
+              "the carrier table reads the two counters of the metrics line")
         let count = bytes.withUnsafeMutableBufferPointer {
-            writeSensorNodeMetrics(into: $0, counters: counters, metrics: metrics)
+            writeSensorNodeMetrics(into: $0, counters: counters, metrics: metrics,
+                                   carrier: SensorNodeCarrierCounters(framesDropped: dropped, framesOversized: oversized))
         }
         return String(decoding: bytes.prefix(count), as: UTF8.self)
     }

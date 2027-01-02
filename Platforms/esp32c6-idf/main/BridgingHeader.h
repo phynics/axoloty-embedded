@@ -48,6 +48,11 @@ static inline unsigned int axoloty_scheduler_hz(void) {
 #if __has_include("carrier_diagnostics.h")
 #include "carrier_diagnostics.h"
 #endif
+// What the Zenoh backend learned in its last router count and publish. Present
+// only when that transport is selected.
+#if __has_include("zenoh_link.h")
+#include "zenoh_link.h"
+#endif
 
 // The engineering probes of the recovery trial. The build adds their include
 // path only with AXOLOTY_SENSOR_PROBES, so every other image is unaffected.

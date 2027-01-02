@@ -5,9 +5,11 @@ provides. A successful `wait_for_reconnect` has different meanings on the
 two carriers. Zenoh can return success on the original link. MQTT requires a
 connection after its recorded baseline.
 
-This reference covers the existing v1 calls. The [recovery proposal](https://github.com/phynics/axoloty-embedded/issues/239#issuecomment-8292880895)
-describes separate link queries, reconnect generations and refusal reasons.
-The v1 table exposes none of these.
+This reference covers the v1 calls and the optional tail that the
+[recovery proposal](https://github.com/phynics/axoloty-embedded/issues/239#issuecomment-8292880895)
+adds: a link state query, a wait for the next reconnect, a publish that reports
+its outcome and reason, and the carrier counters. The Zenoh table provides the
+tail. The MQTT table provides none of it. Every v1 call keeps its behaviour.
 
 ## Session ownership
 
@@ -61,10 +63,124 @@ before the next attempt. See [Calls during a reconnect](../docs/zenoh-embedded.m
 | `poll_one_event` | Checks local queues without waiting for new data. A queued frame can predate the outage. An empty poll says nothing about link health. |
 | `wait_for_reconnect` | Checks once even at zero milliseconds. A positive router count can satisfy the first query. Later queries must finish inside the budget. Timeout returns `FAILED`. |
 | `disconnect` | Waits for the attempt, removes declarations and closes the session. A failed removal does not stop cleanup. |
+| `link_state` | Reports `RECOVERING` after at most 50 ms. |
+| `wait_for_next_reconnect` | Waits without the lock. Returns `OK` when the attempt ends with the replay complete. |
+| `reporting_publisher->publish` | Waits as `publish` does, then reports `REFUSED` with `BUSY`. |
 
 Each router query can wait up to 50 ms for the lock. Contention can yield a
 count of zero. A query or a scheduler tick can extend the elapsed time of the
 wait. A successful wait alone proves neither an outage nor delivery after it.
+
+## Optional tail
+
+The tail follows `publisher` in the table. An older table ends before it, and
+a carrier can leave any function null. Reach each function through its
+accessor. The accessor checks the table version and the table length, and
+returns null for a short table and for a missing function.
+
+| Accessor | Function | Zenoh | MQTT |
+| --- | --- | --- | --- |
+| `axoloty_carrier_link_state_v1` | `link_state` | Provided | Null |
+| `axoloty_carrier_wait_for_next_reconnect_v1` | `wait_for_next_reconnect` | Provided | Null |
+| `axoloty_carrier_read_metric_v1` | `read_metric` | Provided | Null |
+| `axoloty_carrier_publisher_v2` | `reporting_publisher->publish` | Provided | Null |
+
+`axoloty_publisher_v1` has no size field and keeps its layout. The sized
+publisher `axoloty_publisher_v2` has its own version and size. Its accessor
+also requires the publish capability.
+
+### Link state
+
+`link_state` makes one observation and returns a state and a generation. The
+state does not depend on subscriptions.
+
+| State | Meaning on Zenoh |
+| --- | --- |
+| `AXOLOTY_LINK_CONNECTED` | The link is open, every declaration is replayed, and the link accepted a keep-alive. |
+| `AXOLOTY_LINK_RECOVERING` | The session is open. The link is down, a reopen attempt is running, or the stream is retired. |
+| `AXOLOTY_LINK_CLOSED` | No live session: before `connect`, after `disconnect`, or the backend session is not open. Also a session whose reconnect attempts ended without a link. |
+
+The query waits up to 50 ms for the transport lock. If another task than a
+reopen attempt holds the lock, or the router count fails, the call returns
+`FAILED` and writes nothing. A failed observation therefore reports no state
+and no generation. A connected link sends one keep-alive for the query.
+zenoh-pico ends its reopen attempts after an open error that it does not
+retry, for example a failed allocation. No reconnect follows, so the state is
+`CLOSED`. The carrier's phase does not change: `disconnect` and a new
+`connect` start a new session. Until then a publish is refused as `OFFLINE`.
+
+The generation changes only when a reopen attempt ends with an open link and
+every cached declaration replayed. The first open does not change it. The
+value is one counter for the image and can wrap, so compare for inequality.
+
+`wait_for_next_reconnect` takes a generation from an earlier `link_state` and
+a deadline. It reads the counter, never touches the link, and checks once even
+with a zero deadline.
+
+| Status | Meaning |
+| --- | --- |
+| `OK` | A reconnect finished its replay after the observed generation, including one that finished between the query and the wait. The output holds the new generation. |
+| `NO_EVENT` | No new generation before the deadline. A sound link with the observed generation returns this. Query the state separately. |
+| `CLOSED` | The carrier has no live session, or its reconnect attempts ended without a link. The wait returns at once. |
+| `INVALID_ARGUMENT` | The output pointer is null. |
+
+### Publish outcome and reason
+
+`reporting_publisher->publish` is the synchronous `publish` with a result. It
+returns the status that `publish` returns for the same call and updates the
+same counters. Every return writes the result. A null result pointer returns
+`INVALID_ARGUMENT` and submits nothing.
+
+| Outcome | Reason | What the Zenoh call established |
+| --- | --- | --- |
+| `ACCEPTED` | `NONE` | zenoh-pico wrote the whole publication to the socket. |
+| `REFUSED` | `WRONG_PHASE` | No subscription is installed, or the carrier has no session. |
+| `REFUSED` | `INVALID_KEY` | The key is null, empty or not a valid publication key. |
+| `REFUSED` | `TOO_LARGE` | The key or the payload exceeds the profile limit. |
+| `REFUSED` | `BUSY` | The transport lock was not free within 50 ms, or the background worker owns the link. |
+| `REFUSED` | `OFFLINE` | zenoh-pico attempted no write because the link is down, or the stream is retired. |
+| `REFUSED` | `RESOURCE_EXHAUSTION` | An allocation failed before any write. The link can be sound. |
+| `REFUSED` | `TRANSPORT_FAILURE` | The write would block and the socket accepted no byte of this publication. |
+| `REFUSED` | `UNKNOWN` | The payload pointer is null with a nonzero length, or the facade refused an argument. Also a failure in zenoh-pico before any write, on a usable link, without an allocation error. |
+| `INDETERMINATE` | `TRANSPORT_FAILURE` | A write was short or failed, and bytes may have left. The stream is retired. |
+| `INDETERMINATE` | `UNKNOWN` | The call failed after whole batches left, or the backend noted nothing about the call. |
+
+A refusal guarantees that the call submitted nothing. Never repeat an
+indeterminate publish automatically. The carrier does not repeat it. A refusal
+or an indeterminate result does not end the session. The sized publisher has
+no direct or background operation. Those stay on `axoloty_publisher_v1` with
+an outcome and no reason until [#220](https://github.com/phynics/axoloty-embedded/issues/220).
+
+### Stream retirement
+
+A TCP stream carries length-prefixed batches. After a partial batch, later
+bytes would complete it with unrelated data. The platform's batch writer
+therefore retires the stream in the same write call, before the caller can
+release the transport lock, in these cases:
+
+- the socket accepted part of a batch
+- a write failed after the socket accepted bytes of the same publication, including a write that would block after an earlier whole batch
+- a write failed with an error other than would-block, because lwIP can report an error after it copied bytes
+
+A retired stream takes no further write: no publish, no keep-alive probe from
+`link_state` or `wait_for_reconnect`, no executor keep-alive and no close
+message. The state is `RECOVERING` and a publish is refused as `OFFLINE`.
+zenoh-pico's keep-alive task fails on the stream, frees the link and starts a
+reopen attempt. Traffic resumes on the new stream after the declaration
+replay, under a new generation. With the 10 s lease of this profile the
+keep-alive task runs every 3.3 s, so the reopen can start up to 6.7 s after
+the retirement. A stream that looks sound again is not reused.
+
+The firmware sets no send timeout. `AXOLOTY_PROBE_SEND_TIMEOUT` remains a
+probe-only build option. Without it a write on a stalled connection blocks
+instead of returning a short count.
+
+### Counters
+
+`read_metric` reads one `AXOLOTY_CARRIER_METRIC_*` counter without a lock, in
+any phase. It returns `FAILED` for a number the carrier does not keep and
+`INVALID_ARGUMENT` for a null output. Applications read carrier counters only
+through this function.
 
 ## Status values
 
@@ -74,11 +190,11 @@ The names below omit the `AXOLOTY_ABI_STATUS_` prefix from
 | Status | Meaning at the table |
 | --- | --- |
 | `OK` | A poll copied one complete frame. Publish succeeded locally without a receipt from a peer. A probe payload copy can report zero bytes. |
-| `NO_EVENT` | This poll returned no frame, or the worker had no completion to consume. |
+| `NO_EVENT` | This poll returned no frame, the worker had no completion to consume, or no reconnect completed within the wait. |
 | `CLOSED` | Zenoh reports a disconnected carrier or a backend that is no longer open. MQTT also reports a lost broker link. |
 | `BUFFER_TOO_SMALL` | Zenoh holds the pending frame for the next poll. A larger buffer within the profile limit can retrieve it. Neither carrier returns this status for probe copies. |
 | `INVALID_ARGUMENT` | The ABI wrapper rejected an argument, such as a missing output pointer. |
-| `FAILED` | The call failed. Causes include a wrong phase, invalid key, unsupported operation or transport failure. A failed synchronous publish can have effects. |
+| `FAILED` | The call failed. Causes include a wrong phase, invalid key, unsupported operation, transport failure or a link observation that could not be made. A failed synchronous publish can have effects. The sized publisher reports whether it can. |
 | `TRACE_OVERFLOW` | Reserved for platform heap tracing. Carrier queue drops use separate diagnostics. |
 
 ## Experimental Zenoh publishing
@@ -115,6 +231,10 @@ and disconnect return `FAILED`. Polling remains available.
 | Connect and subscribe | Ignore caller deadlines | Wait for connection or subscription acknowledgement within the caller and network budgets |
 | Unsubscribe | Ignores caller deadline | Ignores caller deadline and submits removal without waiting for acknowledgement |
 | Reconnect wait | Tests current connectivity | Requires a later connection count with both the connected and subscribed flags set. Success advances the baseline by one. Both wait budgets apply. |
+| Link state and next-reconnect wait | Provided | Null. `wait_for_reconnect` is the only reconnect observation. |
+| Publish outcome and reason | Provided by the sized publisher | Null. A failed publish returns `FAILED` without a reason. |
+| Stream retirement | A possibly partial write retires the stream | Not applicable. ESP-MQTT owns the socket and its reconnect. |
+| Counters | `read_metric` | Null. The carrier keeps no counters. |
 | Loopback | Null pointer | Function present, subject to both budgets. Neither table advertises the loopback capability. |
 
 The network budget on MQTT counts down from network bring-up. The budgets

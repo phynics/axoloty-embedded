@@ -114,6 +114,10 @@ trap 'rm -rf "$tmp"' EXIT
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$transport_main" -I "$bounds_include" -I "$facade_include" \
     -c "$transport_main/zenoh_pico_queue.c" -o "$tmp/queue.o"
+# The fake facade notes its link facts in the production record.
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$transport_main" \
+    -c "$transport_main/zenoh_link.c" -o "$tmp/link.o"
 "$compiler" -std=c11 -O2 -Wall -Wextra -Werror \
     -I "$transport_main" -I "$bounds_include" -I "$facade_include" \
     -c "$script_dir/zenoh-host-hal.c" -o "$tmp/hal.o"
@@ -122,7 +126,7 @@ trap 'rm -rf "$tmp"' EXIT
     -c "$script_dir/zenoh-c-only-runner.c" -o "$tmp/runner.o"
 
 "$compiler" "$tmp/diagnostics.o" "$tmp/report.o" "$tmp/scenario.o" "$tmp/validation.o" \
-    "$tmp/queue.o" "$tmp/hal.o" "$tmp/runner.o" -o "$tmp/zenoh-c-only-runner"
+    "$tmp/queue.o" "$tmp/link.o" "$tmp/hal.o" "$tmp/runner.o" -o "$tmp/zenoh-c-only-runner"
 
 # The gate passes the measured flash size through here; a bare host run leaves
 # it zero and the summary records that no image was measured.

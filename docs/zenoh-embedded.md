@@ -414,8 +414,11 @@ before clearing the slot. While the slot is occupied, `axoloty_carrier_v1.c`
 refuses lifecycle changes, reconnect waits and synchronous publishes.
 Receive polling may continue. `--try-publish-only` tests these gates.
 Concurrent application callers or raw facade calls during handoff violate
-this contract. Any new entry point under [#239](https://github.com/phynics/axoloty-embedded/issues/239)
-that changes the registry must preserve the gates.
+this contract. The entry points of [#239](https://github.com/phynics/axoloty-embedded/issues/239)
+do not change the registry. The state query fails during a handoff, the
+reporting publish is refused as busy, and the wait and the counters read
+atomic words only. Any later entry point that changes the registry must
+preserve the gates.
 
 ## Calls during a reconnect
 
@@ -433,8 +436,8 @@ reopen attempt, from the open to the end of its cleanup, now holds the lock.
 
 | Call during a reopen attempt | Result |
 |---|---|
-| Publish | `AXOLOTY_ZENOH_TRANSPORT_ERROR` after at most 50 ms |
-| Connected-router count | `AXOLOTY_ZENOH_OK` with 0 routers after at most 50 ms |
+| Publish | `AXOLOTY_ZENOH_TRANSPORT_ERROR` after at most 50 ms. The carrier reports it as refused, busy. |
+| Connected-router count | `AXOLOTY_ZENOH_OK` with 0 routers after at most 50 ms. The carrier's link state is recovering. |
 | Subscribe, unsubscribe | Waits for the attempt to end, then runs |
 | Close | Waits for the attempt to end, as before |
 
@@ -460,6 +463,80 @@ not declare it again. A subscribe that finds no link fails as before.
 A caller that must not wait at all, such as a publish policy, can call
 `axoloty_transport_lock_within(session, 0)`. The lock is recursive, so `z_put` can
 run inside it.
+
+## Link state, reconnect generation and stream retirement
+
+[#239](https://github.com/phynics/axoloty-embedded/issues/239) gives link
+recovery three facts that the Core facade has no room for. The
+[carrier reference](../Interop/carrier-v1.md#optional-tail) states what a
+caller of the table can rely on. This section states where each fact comes from.
+
+**Reconnect generation.** `axoloty_transport_reopen` in `transport_lock.c`
+increments one counter when zenoh-pico's reopen task returns ready with an open
+transport. zenoh-pico returns that only after the open and the replay of every
+cached declaration. The increment happens before the attempt releases the
+lock. A failed open, a failed replay and the first open of a session do not
+count. The same function sets a flag for the length of the attempt, so a
+caller that finds the lock busy can tell a reopen attempt from another holder.
+
+**Link observation and publish cause.** `zenoh_link.c` holds the result of the
+last router count and the cause of the last failed publish. The backend notes
+them in `axoloty_zenoh_connected_router_count` and `axoloty_zenoh_publish`,
+and `ZenohCarrier.swift` reads them after the facade call returns. The
+carrier clears the record before each call, so a call that stops before the
+backend cannot read an old fact. The record needs no lock: one application
+task makes every carrier call, and in the experimental `both` mode the table
+refuses every synchronous publish while the worker owns the link.
+
+**Stream retirement.** `transport_lock.cmake` renames zenoh-pico's
+`_z_link_send_wbuf` in `link.c`, and `transport_lock.c` defines the writer
+that every caller reaches. It writes one encoded batch under the transport's
+send lock. After a short write, after a failure that follows accepted bytes,
+and after any failure other than would-block, it replaces the link's write
+function with one that refuses. The backend watches the writes of its own
+`z_put` through `axoloty_stream_watch` to tell a refusal from a possibly
+partial submission. When `z_put` fails without a write, the backend reports
+offline only if the session has no usable link. On a usable link the cause is
+zenoh-pico's own, an allocation or one it does not name. It checks `axoloty_stream_retired` before a publish and
+before the keep-alive probe of a router count. zenoh-pico's own keep-alive
+task then fails on the retired stream. Its failure path tries to send a close
+message, which the retired stream also refuses, frees the link and starts the
+reopen task. The executor sets the mark under the transport's send lock and
+the application reads it under the transport lock, so every read and write of
+the mark is one atomic word. The experimental direct mode in
+`zenoh_try_publish.c` sends on the socket itself. It reads and sets the same
+mark, so it never sends on a stream that a keep-alive retired.
+
+**End of the reopen attempts.** zenoh-pico's reopen task asks for another
+call after each failure that it retries. It returns ready without an open
+transport only when it gives up: after an open error outside its retry list,
+or for a session without a configuration. `axoloty_transport_reopen` records
+that session, and `axoloty_transport_ended` reports it. The transport state
+alone does not show the end, because `_z_transport_clear` sets the closed
+state for a moment inside every attempt. The backend answers
+`zenoh_link_ended` from the record, the carrier reports `CLOSED`, and the
+wait for the next reconnect returns at once. An attempt can end while the
+close waits for the executor, and a later session can have the same address.
+So the backend forgets the record after the close has returned and again
+after each open.
+
+zenoh-pico opens the new stream as soon as it has closed the old one. The
+router can attach that stream to the old transport while it closes the
+transport, and then closes the new stream too. The carrier then reports one
+more failure and one more generation. A publish that the first new stream
+accepted can be lost, as on any link that fails after a write.
+
+`Tests/embedded/zenoh-carrier-table-test.swift` checks the state, the wait, the
+outcome and reason, and the counters through the production table over the
+fake facade. `Tests/zenoh-contract/stream-retirement.c` checks the retirement
+through the same table over the real backend and a router. It cuts one write
+short, fails another after accepted bytes, and leaves the socket writable both
+times. It also blocks the second batch of a fragmented publication, fails each
+allocation of a publish in turn, stops the router to query the state during a
+reopen attempt, and fails the allocations of a reopen to end the attempts. To
+run it alone, pass `--retirement-only` to the contract runner.
+`Tests/embedded/carrier-tail-test.c` shortens the table and removes one function
+at a time, for both carriers.
 
 ## The carrier keep-alive workaround
 

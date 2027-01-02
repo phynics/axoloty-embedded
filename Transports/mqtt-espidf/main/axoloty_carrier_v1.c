@@ -81,6 +81,13 @@ static const axoloty_carrier_v1 carrier_table = {
     .disconnect = axoloty_mqtt_v1_disconnect,
     .copy_probe_topic = copy_probe_topic,
     .copy_probe_payload = copy_probe_payload,
+    // The optional tail of #239 is the Zenoh carrier's. MQTT is regression-only
+    // (#163) and provides none of it, so a caller finds each function absent.
+    // Interop/carrier-v1.md lists what that leaves an MQTT caller with.
+    .link_state = NULL,
+    .wait_for_next_reconnect = NULL,
+    .read_metric = NULL,
+    .reporting_publisher = NULL,
 };
 
 const axoloty_carrier_v1 *axoloty_carrier_get_v1(void) {
