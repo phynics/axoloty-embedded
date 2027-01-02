@@ -276,17 +276,15 @@ process.stdout.write(`${info.paths.runtimeResourcePath}/embedded/${info.target.m
         exit 69
     }
     embedded="-swift-version 6 -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -parse-as-library -wmo"
+    # shellcheck disable=SC2046,SC2086  # source lists and options, split on purpose
     {
-        # shellcheck disable=SC2046,SC2086  # source lists and options, split on purpose
         swiftc $embedded -package-name IkigaJSON -module-name _JSONCore \
             -emit-module -emit-module-path "$carrier/_JSONCore.swiftmodule" \
             -c $(swift_sources "$json_core_dir") $(swift_sources "$json_core_dir/Parser") \
             $(swift_sources "$json_core_dir/SIMD") -o "$carrier/_JSONCore.o" &&
-        # shellcheck disable=SC2046,SC2086
         swiftc $embedded -module-name AxolotyWire -I "$carrier" \
             -emit-module -emit-module-path "$carrier/AxolotyWire.swiftmodule" \
             -c $(swift_sources "$wire_dir") -o "$carrier/AxolotyWire.o" &&
-        # shellcheck disable=SC2046,SC2086
         swiftc $embedded -module-name AxolotyZenohCore -I "$carrier" \
             -Xcc -fmodule-map-file="$facade_modulemap" \
             -emit-module -emit-module-path "$carrier/AxolotyZenohCore.swiftmodule" \
